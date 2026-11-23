@@ -3,6 +3,7 @@
 #define SD_INTERPOLATE(member) output.member = patch[0].member * bary.x + patch[1].member * bary.y + patch[2].member * bary.z
 
 static const float PackedSnowDepth = 4.0;
+static const float SurfaceWetness[4] = { 0.0, 1.0, 0.45, 0.2 };
 
 [domain("tri")]
 ControlPoint main(PatchConstants constants, float3 bary : SV_DomainLocation, const OutputPatch<ControlPoint, 3> patch)
@@ -10,10 +11,12 @@ ControlPoint main(PatchConstants constants, float3 bary : SV_DomainLocation, con
 	ControlPoint output;
 
 	precise float4 clipPosition = patch[0].Position * bary.x + patch[1].Position * bary.y + patch[2].Position * bary.z;
-	precise float2 windowPosition = ToWindow(ToCameraRelative(clipPosition));
+	precise float3 cameraRelative = ToCameraRelative(clipPosition);
+	precise float2 windowPosition = ToWindow(cameraRelative);
 	precise float raise = BlanketAt(windowPosition);
 	precise float field = SampleField(windowPosition);
-	precise float displacement = SnowSurface(raise, field);
+	uint kind = FieldKind(windowPosition);
+	precise float displacement = CameraDuck(cameraRelative, SnowSurface(raise, field, kind));
 	precise float4 displacedPosition = DisplaceClipPosition(clipPosition, displacement);
 	output.Position = displacedPosition;
 
@@ -33,15 +36,17 @@ ControlPoint main(PatchConstants constants, float3 bary : SV_DomainLocation, con
 	output.WorldPosition.z += displacement;
 	output.PreviousWorldPosition.z += displacement;
 	// Packed snow in a print for the pixel shader, scaled by the Packed Snow Shading setting (BlanketWindow.z).
-	output.LandBlendWeights2.z = saturate(-field * (1.0 / PackedSnowDepth)) * BlanketWindow.z;
+	// Mud, sand and ash carry their wetness instead, as a negative weight.
+	float pressed = saturate(-field * (1.0 / PackedSnowDepth));
+	output.LandBlendWeights2.z = kind == SURFACE_SNOW ? pressed * BlanketWindow.z : -pressed * SurfaceWetness[kind];
 
 	// The blanket's own slope (its edges, the dips under roofs and rocks) is part of the surface's gradient.
 	float gradientStep = GradientStep(windowPosition);
 	float2 offsetX = float2(gradientStep, 0.0);
 	float2 offsetY = float2(0.0, gradientStep);
 	float2 gradient = float2(
-						  SnowSurface(BlanketAt(windowPosition + offsetX), SampleField(windowPosition + offsetX)) - SnowSurface(BlanketAt(windowPosition - offsetX), SampleField(windowPosition - offsetX)),
-						  SnowSurface(BlanketAt(windowPosition + offsetY), SampleField(windowPosition + offsetY)) - SnowSurface(BlanketAt(windowPosition - offsetY), SampleField(windowPosition - offsetY))) *
+						  SnowSurface(BlanketAt(windowPosition + offsetX), SampleField(windowPosition + offsetX), kind) - SnowSurface(BlanketAt(windowPosition - offsetX), SampleField(windowPosition - offsetX), kind),
+						  SnowSurface(BlanketAt(windowPosition + offsetY), SampleField(windowPosition + offsetY), kind) - SnowSurface(BlanketAt(windowPosition - offsetY), SampleField(windowPosition - offsetY), kind)) *
 	                  (0.5 / gradientStep);
 
 	float3 normal = float3(output.TBN0.z, output.TBN1.z, output.TBN2.z);

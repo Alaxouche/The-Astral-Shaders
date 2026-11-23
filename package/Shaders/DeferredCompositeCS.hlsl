@@ -340,7 +340,11 @@ Texture2D<float3> CausticTexture : register(t15);
 					skySpecular = 0;
 				}
 
-				finalIrradiance = envSpecular + skySpecular;
+				float3 reflectionsSpecular = ColorManagement::SceneToLinear(fullSample) * SharedData::iblSettings.SkySpecularIBLScale;
+#		if defined(SKYLIGHTING)
+				reflectionsSpecular *= skylightingSpecular;
+#		endif
+				finalIrradiance = ImageBasedLighting::ApplyAmbientReflectionFallback(envSpecular, skySpecular, reflectionsSpecular, positionWS.xyz);
 			} else
 #	endif
 			{
