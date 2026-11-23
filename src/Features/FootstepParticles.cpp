@@ -1052,7 +1052,7 @@ void FootstepParticles::Dispatch(float a_deltaTime, bool a_clear)
 	backup.Save(context);
 
 	auto profiler = globals::profiler;
-	profiler->BeginPass("FootstepParticles");
+	profiler->BeginPass("FootstepParticles::Particles");
 
 	if (a_clear) {
 		const UINT zeros[4] = {};

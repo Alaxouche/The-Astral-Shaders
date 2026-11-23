@@ -462,7 +462,7 @@ void CapsuleShadows::Draw()
 	frameConstants->Update(frame);
 
 	TracyD3D11Zone(globals::state->tracyCtx, "Capsule Shadows");
-	globals::profiler->BeginPass("CapsuleShadows");
+	globals::profiler->BeginPass("CapsuleShadows::Occlusion");
 
 	ID3D11Buffer* frameBuffer = frameConstants->CB();
 	ID3D11Buffer* sharedBuffers[2] = { globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };

@@ -521,7 +521,7 @@ void HeatHaze::Draw()
 	HazeStateBackup backup(context);
 
 	auto profiler = globals::profiler;
-	profiler->BeginPass("HeatHaze");
+	profiler->BeginPass("HeatHaze::Distortion");
 
 	context->OMSetRenderTargets(0, nullptr, nullptr);
 	if (partialCopy) {

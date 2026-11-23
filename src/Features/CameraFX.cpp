@@ -1275,7 +1275,7 @@ void CameraFX::DrawBeforeInterface()
 
 	StateBackup backup(context);
 	auto profiler = globals::profiler;
-	profiler->BeginPass("CameraFX");
+	profiler->BeginPass("CameraFX::Lens");
 
 	if (lensDraws)
 		EnsureLensTextures(frost > kActiveEpsilon, deltaTime);

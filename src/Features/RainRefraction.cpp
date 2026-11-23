@@ -452,7 +452,9 @@ void RainRefraction::CaptureBackground()
 	context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
 	context->CSSetSamplers(0, 1, &sampler);
 	context->CSSetConstantBuffers(0, 1, &buffer);
+	globals::profiler->BeginPass("RainRefraction::Background");
 	context->Dispatch((outputWidth + 7) / 8, (outputHeight + 7) / 8, 1);
+	globals::profiler->EndPass();
 
 	context->CSSetShaderResources(0, 1, &nullSRV);
 	ID3D11UnorderedAccessView* nullUAV = nullptr;

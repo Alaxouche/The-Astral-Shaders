@@ -793,7 +793,10 @@ void HiZOcclusion::Prepass()
 	status = HiZStatus::ResourcesReady;
 	statusMessage.clear();
 
-	if (!InitHiZResources()) {
+	globals::profiler->BeginPass("HiZOcclusion::Pyramid");
+	const bool pyramidReady = InitHiZResources();
+	globals::profiler->EndPass();
+	if (!pyramidReady) {
 		// InitHiZResources sets appropriate status - don't spam logs
 		return;
 	}
@@ -1583,7 +1586,9 @@ void HiZOcclusion::ExecuteVisibilityTests()
 		logger::debug("ExecuteVisibilityTests: Frame {} - Processing {} test entries", globals::state->frameCount, numGeometry);
 
 		// Execute HiZ Tests for this frame
+		globals::profiler->BeginPass("HiZOcclusion::Tests");
 		DispatchComputeShader();
+		globals::profiler->EndPass();
 
 		// Check if we have a free staging buffer
 		if (readbackState.numPendingReads >= AsyncReadbackState::BUFFER_COUNT) {

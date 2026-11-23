@@ -472,7 +472,7 @@ void ProceduralLightning::Draw()
 	backup.Save(context);
 
 	auto profiler = globals::profiler;
-	profiler->BeginPass("ProceduralLightning");
+	profiler->BeginPass("ProceduralLightning::Bolts");
 
 	if (temporalMaskDirty) {
 		const FLOAT clearColor[4] = {};

@@ -388,7 +388,7 @@ void Rainbows::Draw()
 	backup.Save(context);
 
 	auto profiler = globals::profiler;
-	profiler->BeginPass("Rainbows");
+	profiler->BeginPass("Rainbows::Arc");
 
 	const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, resolution.x, resolution.y, 0.0f, 1.0f };
 	context->RSSetViewports(1, &viewport);

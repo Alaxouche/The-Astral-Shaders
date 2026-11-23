@@ -288,6 +288,9 @@ float TreeWind::GetStorminess(const RE::TESWeather* a_weather) const
 void TreeWind::Reset()
 {
 	ZoneScoped;
+	// CPU work (weather, bend data); Reset runs on the render thread at Present, where the profiler may time it.
+	globals::profiler->BeginPass("TreeWind::Update");
+	const auto endPass = SKSE::stl::scope_exit([] { globals::profiler->EndPass(); });
 	// swayActive also gates the two draw paths, which read the same buffers.
 	if (!windOnCB || !windOffCB) {
 		swayActive = false;
