@@ -8,7 +8,7 @@
 // its own shadow map at the water, the surface normal from the G-buffer, and the result is irradiance that the
 // composite multiplies by the real albedo. Water comes from the engine's water objects (no Havok rays).
 //
-// Output: irradiance in the units of Lighting.hlsl's diffuse light, added by DeferredCompositeCS (t22).
+// Output: irradiance in the units of Lighting.hlsl's diffuse light, added by DeferredCompositeCS (t15).
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -76,8 +76,14 @@ namespace Caustic
 	static const float SunReflectScale = 1.07;
 	static const float FloorSpreadFactor = (1 - 1 / 1.33) / 2;
 	static const float BottomContrast = 3.2, BottomMaxContrast = 0.5;
-	static const int OcclusionSteps = 6;
-	static const float OcclusionBias = 8, OcclusionThickness = 150, OcclusionNear = 20;
+	static const int OcclusionSteps = 8;
+	static const float OcclusionBias = 8, OcclusionThickness = 150, OcclusionNear = 20, OcclusionSoftness = 16;
+	// The atlases keep a 4 texel gutter around each 248 texel frame: from mip 4 on a bilinear tap (and the mip itself)
+	// mixes in the neighbouring frames, which drew a grid of lines at the tile edges. Past mip 3 the blur is
+	// approximated by lowering the pattern's contrast instead.
+	static const float AtlasMaxLod = 3;
+	// A water point counts as covered when the scene in front of it, seen from the camera, is this much nearer.
+	static const float CoverBias = 24, CoverSoftness = 48;
 
 	float2 CellUV(float2 q, float frame)
 	{
@@ -123,6 +129,8 @@ namespace Caustic
 	float ReflMix(float2 q, float frame, float lod, float dist, float contrast)
 	{
 		float4 wt = ReflWeights(dist);
+		contrast *= exp2(-max(lod - AtlasMaxLod, 0));
+		lod = min(lod, AtlasMaxLod);
 		float dev = 0;
 		[branch] if (Layers.x > 0.01) dev += Layers.x * ReflDeviation(ReflCalm, q, frame, lod, wt, ReflMeanCalm);
 		[branch] if (Layers.y > 0.01) dev += Layers.y * ReflDeviation(ReflNormal, q, frame, lod, wt, ReflMeanNormal);
@@ -163,6 +171,7 @@ namespace Caustic
 	// more than the bias and less than the thickness is blocked. Off-screen samples count as clear.
 	float PathVisible(float3 fromRel, float3 toRel)
 	{
+		float visible = 1;
 		[loop] for (int k = 1; k <= OcclusionSteps; k++)
 		{
 			float f = 0.05 + 0.9 * k / (OcclusionSteps + 1);
@@ -176,10 +185,38 @@ namespace Caustic
 			float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 			int2 pixel = int2(uv / FrameBuffer::DynamicResolutionParams2.xy * SharedData::BufferDim.xy);
 			float sceneDepth = SharedData::GetScreenDepth(DepthTexture.Load(int3(pixel, 0)));
-			[branch] if (sceneDepth > OcclusionNear && sceneDepth < clip.w - OcclusionBias && sceneDepth > clip.w - OcclusionThickness)
-				return 0;
+			// Soft at both ends of the band, so the edge of a ledge does not flicker between lit and dark.
+			float behind = clip.w - sceneDepth;
+			float blocked = saturate((behind - OcclusionBias) / OcclusionSoftness) * saturate((OcclusionThickness - behind) / OcclusionSoftness);
+			visible = min(visible, sceneDepth > OcclusionNear ? 1 - blocked : 1);
 		}
-		return 1;
+		return visible;
+	}
+
+	// Whether the camera sees the water point: a floor, deck or wall standing between the water and the surface that
+	// is lit covers it. The surface inside a house over a canal took the canal's light through its floor otherwise.
+	// Off-screen points count as seen. Only scene points between the water's height and the surface's are taken as
+	// cover, so a wall far behind the water point or the river bed below it does not hide it.
+	float WaterPointSeen(float3 water, float surfaceZ)
+	{
+		float seen = 1;
+		float4 clip = mul(FrameBuffer::CameraViewProj, float4(water, 1));
+		float2 ndc = clip.xy / max(clip.w, 1e-3);
+		[branch] if (clip.w > OcclusionNear && all(abs(ndc) < 1))
+		{
+			float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+			int2 pixel = int2(uv / FrameBuffer::DynamicResolutionParams2.xy * SharedData::BufferDim.xy);
+			float rawDepth = DepthTexture.Load(int3(pixel, 0));
+			float covered = clip.w - SharedData::GetScreenDepth(rawDepth) - CoverBias;
+			[branch] if (rawDepth != FrameBuffer::FarPlaneDepth() && covered > 0)
+			{
+				float4 h = mul(FrameBuffer::CameraViewProjInverse, float4(ndc, rawDepth, 1));
+				float coverZ = h.z / h.w;
+				float between = saturate((coverZ - water.z - 8) / 16) * saturate((surfaceZ + 32 - coverZ) / 16);
+				seen = 1 - saturate(covered / CoverSoftness) * between;
+			}
+		}
+		return seen;
 	}
 
 	float SampleDirectionalShadow(float3 positionRel)
@@ -267,6 +304,8 @@ namespace Caustic
 				float blurR = lwp * (sun ? SunHalfAngle : LampRadius / dlw);
 				float lod = clamp(s.camLod + log2(1 + blurR / TexelWorld), 0, 5);
 				result = light * ReflMix(q, Pattern.x, lod, leff, Pattern.z) * rippleBoost * (sun ? SunReflectScale : 1);
+				[branch] if (Params.z > 0.5)
+					result *= WaterPointSeen(water, s.rel.z);
 
 				// The path from the water up to the surface is tested once per pixel, toward the strongest reflection.
 				[flatten] if (weight > occlusionWeight)
@@ -326,7 +365,8 @@ namespace Caustic
 			float xl = saturate(dEff / focus);
 			float contrast = min(BottomContrast * xl, BottomMaxContrast);
 			float lod = clamp(s.camLod + 4 * (1 - xl), 0, 5);
-			float pattern = FloorMix(wAbs / Tile, Pattern.x, lod) / PatternMean;
+			float pattern = FloorMix(wAbs / Tile, Pattern.x, min(lod, AtlasMaxLod)) / PatternMean;
+			pattern = 1 + (pattern - 1) * exp2(-max(lod - AtlasMaxLod, 0));
 			float streak = max(1 + Pattern.z * (pattern - 1), 0) - 1;
 			float fade = saturate((depth - 2) / 18) * exp(-depth / max(Params2.z, 1));
 			result = lightColor * (transmit * ndl * cover * fade * contrast * max(streak, 0) * Pattern.w);
@@ -462,8 +502,13 @@ namespace Caustic
 		}
 		else if (height <= -2 && Params2.y > 0.5)
 		{
+			// Only a floor with open water above it: a dry room under a canal (its ceiling between) gets nothing.
+			float floorOpen = Params.z > 0.5 ? Caustic::PathVisible(float3(s.rel.xy, waterRel), s.rel) : 1;
+			[branch] if (floorOpen <= 0.001)
+				continue;
+			float3 floorLight = 0;
 			[branch] if (sunUp && Sun.y > 0.5)
-				caustic += Caustic::Refract(s, level, waterRel, SharedData::DirLightDirection.xyz, true, sunColor) * Caustic::SampleDirectionalShadow(s.rel);
+				floorLight += Caustic::Refract(s, level, waterRel, SharedData::DirLightDirection.xyz, true, sunColor) * Caustic::SampleDirectionalShadow(s.rel);
 
 #if defined(LIGHT_LIMIT_FIX)
 			[loop] for (uint i = 0; i < lightCount; i++)
@@ -481,9 +526,10 @@ namespace Caustic
 				float3 refracted = Caustic::Refract(s, level, waterRel, source, false, color);
 				[branch] if (any(refracted > 0) && (light.lightFlags & LightLimitFix::LightFlags::LocalShadow))
 					refracted *= LightLimitFix::GetLocalShadow(LinearSampler, light.localShadowIndex, s.rel, FrameBuffer::CameraPosAdjust.xyz, normalize(source - s.rel), false, shadowNoise);
-				caustic += refracted;
+				floorLight += refracted;
 			}
 #endif
+			caustic += floorLight * floorOpen;
 		}
 	}
 

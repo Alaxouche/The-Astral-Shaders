@@ -50,7 +50,7 @@ namespace
 	void SanitizeSettings(CausticLight::Settings& s)
 	{
 		auto finite = [](float v, float fallback) { return std::isfinite(v) ? v : fallback; };
-		s.Strength = std::clamp(finite(s.Strength, 4.0f), 0.0f, 20.0f);
+		s.Strength = std::clamp(finite(s.Strength, 2.0f), 0.0f, 20.0f);
 		s.FloorStrength = std::clamp(finite(s.FloorStrength, 1.0f), 0.0f, 5.0f);
 		s.RippleContrast = std::clamp(finite(s.RippleContrast, 1.0f), 0.0f, 3.0f);
 		s.Reach = std::clamp(finite(s.Reach, 800.0f), 100.0f, 2000.0f);
@@ -295,15 +295,6 @@ ID3D11ComputeShader* CausticLight::GetCausticCS()
 		}
 	}
 	return causticCS;
-}
-
-void CausticLight::CaptureDirectionalShadowMap()
-{
-	ID3D11ShaderResourceView* shadowMap = nullptr;
-	globals::d3d::context->PSGetShaderResources(4, 1, &shadowMap);
-	directionalShadowMap.copy_from(shadowMap);
-	if (shadowMap)
-		shadowMap->Release();
 }
 
 ID3D11ShaderResourceView* CausticLight::GetOutputSRV() const
@@ -602,7 +593,11 @@ void CausticLight::Draw()
 	auto& lightLimitFix = globals::features::lightLimitFix;
 	const bool localLights = settings.LocalLights && lightLimitFix.loaded && lightLimitFix.lights && lightLimitFix.lightIndexList && lightLimitFix.lightGrid;
 	const bool localShadows = localLights && lightLimitFix.IsLocalShadowCacheActive() && lightLimitFix.localShadowBuffer;
-	const bool sun = settings.SunAndMoon && directionalShadowMap && globals::deferred->directionalShadowLights;
+	// Deferred's capture: this frame's cascades, checked to be the cascade array, matching the shadow data at t98. Our own
+	// capture took whatever PS t4 held at a shadow-mask draw and kept it across frames, so the sun's shadow at the water
+	// could be read from the wrong texture.
+	ID3D11ShaderResourceView* sunShadowMap = globals::deferred->GetDirectionalShadowMap();
+	const bool sun = settings.SunAndMoon && sunShadowMap && globals::deferred->directionalShadowLights;
 
 	CausticCB data{};
 	for (int i = 0; i < kMaxLevels; ++i) {
@@ -635,7 +630,7 @@ void CausticLight::Draw()
 		atlasSRVs[3].get(),
 		atlasSRVs[4].get(),
 		atlasSRVs[5].get(),
-		sun ? directionalShadowMap.get() : nullptr,
+		sun ? sunShadowMap : nullptr,
 	};
 	context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 	ID3D11ShaderResourceView* shadowData = sun ? globals::deferred->directionalShadowLights->srv.get() : nullptr;
@@ -661,7 +656,7 @@ void CausticLight::Draw()
 	context->CSSetShader(shader, nullptr, 0);
 
 	const auto dispatch = Util::GetScreenDispatchCount(true);
-	globals::profiler->BeginPass("CausticLight");
+	globals::profiler->BeginPass("CausticLight::Irradiance");
 	context->Dispatch(dispatch.x, dispatch.y, 1);
 	globals::profiler->EndPass();
 

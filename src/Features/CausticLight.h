@@ -44,7 +44,7 @@ struct CausticLight : Feature
 		bool PoolFloors = true;
 		bool OcclusionTest = true;
 		/** @brief Multiplier of the physical reflection (1 = physical). */
-		float Strength = 4.0f;
+		float Strength = 2.0f;
 		float FloorStrength = 1.0f;
 		/** @brief Ripple pattern contrast (0 = an even glow, 1 = physical). */
 		float RippleContrast = 1.0f;
@@ -89,8 +89,6 @@ struct CausticLight : Feature
 	/** @brief The irradiance written this frame, or nullptr when the pass did not run (the composite then adds nothing). */
 	ID3D11ShaderResourceView* GetOutputSRV() const;
 
-	/** @brief Keeps the directional shadow cascades bound by the shadow mask pass (PS t4). */
-	void CaptureDirectionalShadowMap();
 
 private:
 	static constexpr int kMaskSize = 128;
@@ -129,7 +127,6 @@ private:
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 6> atlasSRVs;
 	winrt::com_ptr<ID3D11SamplerState> linearSampler;
 	winrt::com_ptr<ID3D11SamplerState> shadowSampler;
-	winrt::com_ptr<ID3D11ShaderResourceView> directionalShadowMap;
 	ID3D11ComputeShader* causticCS = nullptr;
 	bool atlasesReady = false;
 	bool shaderFailed = false;  // a failed compile is not retried every frame (cleared with the shader cache)
