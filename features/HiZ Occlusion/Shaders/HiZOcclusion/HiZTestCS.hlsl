@@ -98,6 +98,9 @@ float SampleFarthestLinearDepth(float2 uvMin, float2 uvMax)
 		if (all(span <= 1))
 			level -= 1;
 	}
+	// Mip 0 is only written for debug views; mip 1 holds the farthest depth of each 2x2, so starting there can only
+	// keep an object visible (a sub-pixel one), never hide one wrongly.
+	level = max(level, min(1, (int)HiZSettings.x - 1));
 
 	uint mipW, mipH, mipLevels;
 	HiZBuffer.GetDimensions(level, mipW, mipH, mipLevels);

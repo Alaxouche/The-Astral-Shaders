@@ -287,6 +287,9 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(StrictLightDataCB);
 
 	StrictLightDataCB strictLightDataTemp;
+	/** @brief The strict-light data last uploaded, so a draw with the same lights skips the upload. */
+	StrictLightDataCB strictLightDataUploaded{};
+	bool strictLightDataUploadedValid = false;
 
 	ConstantBuffer* strictLightDataCB = nullptr;
 

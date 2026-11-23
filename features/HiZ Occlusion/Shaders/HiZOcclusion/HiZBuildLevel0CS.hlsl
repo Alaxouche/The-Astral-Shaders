@@ -39,12 +39,12 @@ float FarthestDepth(float a, float b)
 		srcLast.y += 1;
 	srcLast = min(srcLast, uint2(sw - 1, sh - 1));
 
+	// Mip 0 is not written here: the occlusion test starts at mip 1 (HiZTestCS), and debug views build the pyramid
+	// through the unfused path, which does write it. That saves a full-resolution write every frame.
 	float farthest = DepthTex.Load(int3(srcBase, 0));
 	for (uint y = srcBase.y; y <= srcLast.y; ++y) {
 		for (uint x = srcBase.x; x <= srcLast.x; ++x) {
-			float d = DepthTex.Load(int3(x, y, 0));
-			OutMip0[uint2(x, y)] = d;
-			farthest = FarthestDepth(farthest, d);
+			farthest = FarthestDepth(farthest, DepthTex.Load(int3(x, y, 0)));
 		}
 	}
 

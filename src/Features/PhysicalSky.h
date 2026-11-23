@@ -596,8 +596,48 @@ struct PhysicalSky final : public Feature
 	CloudWindState volHistoryWind;
 	float4x4 volHistoryViewProj = {};
 	float3 volHistoryCamera = {};
-	std::string volCloudSettingsKey;
-	std::string volCloudHistoryKey;
+	// What last changed the cloud weather and the cloud history. They held JSON dumps of the same fields, built and
+	// compared every frame (hundreds of allocations on the render thread); the fields are now kept and compared as values.
+	struct CloudSettingsKey
+	{
+		bool valid = false;
+		NdfSettings map;
+		bool skipShapeNoise = false;
+		bool useVoxelNoise = false;
+		LowCloudSettings low;
+		MidCloudSettings middle;
+		CirrusSettings cirrus;
+		CloudLightingSettings lighting;
+		uint64_t stormRevision = 0;
+		float range = 0.f;
+		float step = 0.f;
+		bool froxel = false;
+		float planet = 0.f;
+		float bottom = 0.f;
+	};
+	struct CloudHistoryKey
+	{
+		bool valid = false;
+		NdfType type = NdfType::Procedural;
+		TexNdfSettings texture;
+		std::array<NdfNoiseInput, 4> noise;
+		uint64_t textures = 0;
+		bool skipShapeNoise = false;
+		bool useVoxelNoise = false;
+		bool cloudAmbientSHOnly = false;
+		bool cloudHalfResTrace = false;
+		bool cloudFastReconstruction = false;
+		bool middleEnabled = false;
+		uint32_t middleDetailMode = 0;
+		bool cirrusEnabled = false;
+		uint64_t stormRevision = 0;
+		bool froxel = false;
+		float planet = 0.f;
+		float bottom = 0.f;
+		std::string worldspace;
+	};
+	CloudSettingsKey volCloudSettingsKey;
+	CloudHistoryKey volCloudHistoryKey;
 
 	// Static low-cloud cross-section shown on the Clouds page.
 	static constexpr uint32_t kCloudCrossSectionW = 512;

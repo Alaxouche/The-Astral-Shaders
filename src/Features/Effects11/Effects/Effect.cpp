@@ -1168,17 +1168,20 @@ void Effect::EnumerateAllVariables()
 	}
 }
 
-ID3DX11EffectVariable* Effect::GetCachedVariable(const std::string& name)
+ID3DX11EffectVariable* Effect::GetCachedVariable(std::string_view name)
 {
 	if (!effect)
 		return nullptr;
 
+	// Looked up by view: the common variables are set by literal every frame, and a std::string key would be built
+	// (and, past 15 characters, allocated) for each of them.
 	auto it = variableCache.find(name);
 	if (it != variableCache.end())
 		return it->second;
 
-	auto variable = effect->GetVariableByName(name.c_str());
-	variableCache[name] = variable;
+	std::string key(name);
+	auto variable = effect->GetVariableByName(key.c_str());
+	variableCache.emplace(std::move(key), variable);
 	return variable;
 }
 
@@ -1200,7 +1203,7 @@ void Effect::ClearVariableCache()
 	rtvDimensionCache.clear();
 }
 
-bool Effect::SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource)
+bool Effect::SetShaderResourceVariable(std::string_view variableName, ID3D11ShaderResourceView* resource)
 {
 	auto variable = GetCachedVariable(variableName);
 	if (variable) {
@@ -1239,7 +1242,7 @@ bool Effect::SetVectorVariable(ID3DX11Effect* effect, const std::string& variabl
 	return false;
 }
 
-bool Effect::SetVectorVariable(const std::string& variableName, const void* data, uint32_t size)
+bool Effect::SetVectorVariable(std::string_view variableName, const void* data, uint32_t size)
 {
 	auto variable = GetCachedVariable(variableName);
 	if (variable && variable->IsValid()) {
@@ -1352,12 +1355,14 @@ void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 	D3DX11_TECHNIQUE_DESC techDesc;
 	technique->GetDesc(&techDesc);
 
+	// The label is formatted only when something reads it: otherwise BeginPass would do nothing with it.
+	const bool timed = profiler && profiler->NeedsPassNames();
 	for (UINT p = 0; p < techDesc.Passes; p++) {
-		if (profiler)
+		if (timed)
 			profiler->BeginPass(std::format("Effects11::{} Pass {}", GetName(), passOffset + p));
 		technique->GetPassByIndex(p)->Apply(0, context);
 		context->Draw(4, 0);
-		if (profiler)
+		if (timed)
 			profiler->EndPass();
 	}
 }

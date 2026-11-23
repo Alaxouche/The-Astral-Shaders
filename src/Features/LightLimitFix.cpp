@@ -511,8 +511,12 @@ void LightLimitFix::BSLightingShader_SetupGeometry_After(RE::BSRenderPass*)
 	const bool isFirstPerson = strictLightDataTemp.FirstPerson != 0;
 	const bool worldEyeMoved = isFirstPerson && eyePositionCached != previousWorldEyePosition;
 
-	if (!isEmpty || (isEmpty && !wasEmpty) || isWorld != wasWorld || previousRoomIndex != roomIndex || shadowBitMask != previousShadowBitMask || isFirstPerson != wasFirstPerson || worldEyeMoved) {
+	// Non-world draws (first person, inventory) carry strict lights on every draw; most repeat the previous upload.
+	const bool lightsChanged = !strictLightDataUploadedValid || std::memcmp(&strictLightDataTemp, &strictLightDataUploaded, sizeof(StrictLightDataCB)) != 0;
+	if ((!isEmpty && lightsChanged) || (isEmpty && !wasEmpty) || isWorld != wasWorld || previousRoomIndex != roomIndex || shadowBitMask != previousShadowBitMask || isFirstPerson != wasFirstPerson || worldEyeMoved) {
 		strictLightDataCB->Update(strictLightDataTemp);
+		strictLightDataUploaded = strictLightDataTemp;
+		strictLightDataUploadedValid = true;
 		wasEmpty = isEmpty;
 		wasWorld = isWorld;
 		previousRoomIndex = roomIndex;

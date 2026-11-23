@@ -1134,7 +1134,8 @@ bool HiZOcclusion::InitHiZResources()
 		stats.recreateDurationMS = static_cast<float>(recreateDuration);
 	}
 
-	const bool fusedMip1 = hiZBuildMip01CS && hiZMipCount >= 2 && hiZUAVs.size() >= 2 && hiZUAVs[1];
+	// The fused pass skips mip 0 (the test never reads it); debug views take the unfused path, which writes it.
+	const bool fusedMip1 = hiZBuildMip01CS && hiZMipCount >= 2 && hiZUAVs.size() >= 2 && hiZUAVs[1] && !settings.debugMode && !settings.enableBoundsViewer;
 
 	// Build level 0 from depth with safety checks
 	{

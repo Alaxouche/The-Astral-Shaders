@@ -237,6 +237,101 @@ namespace
 		return cell && cell->IsInteriorCell();
 	}
 
+	// Field-for-field equality over exactly the fields the cloud keys used to serialise. Floats compare by bit pattern,
+	// as their JSON text did (a NaN matches itself, -0 and +0 differ), so the keys change exactly when they used to.
+	namespace CloudKey
+	{
+		bool Same(float a, float b) { return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b); }
+		bool Same(const float2& a, const float2& b) { return Same(a.x, b.x) && Same(a.y, b.y); }
+		bool Same(const float4& a, const float4& b) { return Same(a.x, b.x) && Same(a.y, b.y) && Same(a.z, b.z) && Same(a.w, b.w); }
+		template <class T>
+			requires(std::is_integral_v<T> || std::is_enum_v<T>)
+		bool Same(T a, T b)
+		{
+			return a == b;
+		}
+		bool Same(const std::string& a, const std::string& b) { return a == b; }
+		bool Same(const SceneBlend& a, const SceneBlend& b) { return a.states == b.states; }
+		bool Same(const TexNdfSettings& a, const TexNdfSettings& b) { return a.heightPath == b.heightPath && a.modelingPath == b.modelingPath; }
+		bool Same(const NdfNoiseParameters& a, const NdfNoiseParameters& b)
+		{
+			return a.type == b.type && a.seed == b.seed && a.frequency == b.frequency && a.octaves == b.octaves && Same(a.persistence, b.persistence) &&
+			       a.lacunarity == b.lacunarity && Same(a.contrast, b.contrast) && Same(a.bias, b.bias) && a.repetitions == b.repetitions &&
+			       Same(a.responseExponent, b.responseExponent);
+		}
+		bool Same(const NdfNoiseInput& a, const NdfNoiseInput& b) { return Same(a.parameters, b.parameters) && a.texturePath == b.texturePath; }
+		bool Same(const NdfNoiseLayer& a, const NdfNoiseLayer& b)
+		{
+			return a.noise == b.noise && Same(a.frequency, b.frequency) && Same(a.exponent, b.exponent) && Same(a.offset, b.offset) && Same(a.range, b.range);
+		}
+		bool Same(const NdfGenerationParameters& a, const NdfGenerationParameters& b)
+		{
+			return Same(a.primary, b.primary) && Same(a.secondary, b.secondary) && Same(a.coverageGain, b.coverageGain) && Same(a.modeling, b.modeling) &&
+			       Same(a.modelingGain, b.modelingGain) && Same(a.heightVariation, b.heightVariation) && Same(a.heightAuxiliaryRange, b.heightAuxiliaryRange) &&
+			       Same(a.bottomTypeRange, b.bottomTypeRange) && Same(a.baseHeight, b.baseHeight) && Same(a.bottomTypeExponent, b.bottomTypeExponent) &&
+			       a.heightFromCoverage == b.heightFromCoverage && a.localBlendMode == b.localBlendMode && Same(a.localModelingWeight, b.localModelingWeight) &&
+			       Same(a.localHeightWeight, b.localHeightWeight) && Same(a.localWindScale, b.localWindScale) && Same(a.windOffset, b.windOffset);
+		}
+		bool Same(const ProceduralNdfSettings& a, const ProceduralNdfSettings& b)
+		{
+			for (size_t i = 0; i < a.noise.size(); ++i)
+				if (!Same(a.noise[i], b.noise[i]))
+					return false;
+			return Same(a.parameters, b.parameters) && Same(a.local, b.local) && a.localMaskPath == b.localMaskPath;
+		}
+		/** @brief The cloud map without its local clouds, which the settings key left out. */
+		bool SameExceptLocalCloud(const NdfSettings& a, const NdfSettings& b)
+		{
+			return a.type == b.type && Same(a.texture, b.texture) && Same(a.procedural, b.procedural) && Same(a.localTexelSize, b.localTexelSize);
+		}
+		bool Same(const LowCloudSettings& a, const LowCloudSettings& b)
+		{
+			return Same(a.ndfAltitudeOffset, b.ndfAltitudeOffset) && Same(a.ndfAltitudeScale, b.ndfAltitudeScale) && Same(a.curvatureRadius, b.curvatureRadius) &&
+			       Same(a.ndfScale, b.ndfScale) && Same(a.bottomSpreadScale, b.bottomSpreadScale) && Same(a.bottomSpreadHeight, b.bottomSpreadHeight) &&
+			       Same(a.bottomSoftness, b.bottomSoftness) && Same(a.bottomSoftnessHeight, b.bottomSoftnessHeight) &&
+			       Same(a.topExpansionScale, b.topExpansionScale) && Same(a.densityScale, b.densityScale);
+		}
+		bool Same(const MidCloudBands& a, const MidCloudBands& b)
+		{
+			return Same(a.direction, b.direction) && Same(a.wavelength, b.wavelength) && Same(a.warp, b.warp) && Same(a.coverage, b.coverage) &&
+			       Same(a.thickness, b.thickness) && Same(a.displacement, b.displacement);
+		}
+		bool Same(const MidCloudSettings& a, const MidCloudSettings& b)
+		{
+			return a.enabled == b.enabled && Same(a.altitude, b.altitude) && Same(a.thickness, b.thickness) && Same(a.densityScale, b.densityScale) &&
+			       Same(a.uvSize, b.uvSize) && Same(a.edgeSoftness, b.edgeSoftness) && Same(a.cellFrequency, b.cellFrequency) &&
+			       Same(a.cellStrength, b.cellStrength) && Same(a.stratusCellStrength, b.stratusCellStrength) && Same(a.warpStrength, b.warpStrength) &&
+			       Same(a.detailScale, b.detailScale) && a.detailMode == b.detailMode && Same(a.heightPower, b.heightPower) && Same(a.bands, b.bands) &&
+			       Same(a.weather, b.weather);
+		}
+		bool Same(const CirrusSettings& a, const CirrusSettings& b)
+		{
+			return a.enabled == b.enabled && Same(a.altitude, b.altitude) && Same(a.uvSize, b.uvSize) && Same(a.densityScale, b.densityScale) &&
+			       Same(a.weather, b.weather);
+		}
+		bool Same(const CloudLightingSettings& a, const CloudLightingSettings& b)
+		{
+			return Same(a.brightness, b.brightness) && Same(a.sunExtinction, b.sunExtinction) && Same(a.viewExtinction, b.viewExtinction) &&
+			       Same(a.dropletDiameter, b.dropletDiameter) && Same(a.phaseForwardG, b.phaseForwardG) && Same(a.phaseBackwardG, b.phaseBackwardG) &&
+			       Same(a.msAlbedo, b.msAlbedo) && Same(a.msStrength, b.msStrength) && Same(a.msBoundaryWidth, b.msBoundaryWidth) &&
+			       Same(a.ambientStrength, b.ambientStrength) && Same(a.scatterDensityThreshold, b.scatterDensityThreshold) &&
+			       Same(a.scatterDensityPower, b.scatterDensityPower) && Same(a.cirrusLightThickness, b.cirrusLightThickness);
+		}
+		/** @brief The noise inputs' topology: the history key held only these fields of each input. */
+		bool SameNoiseTopology(const std::array<NdfNoiseInput, 4>& a, const std::array<NdfNoiseInput, 4>& b)
+		{
+			for (size_t i = 0; i < a.size(); ++i) {
+				const auto& x = a[i];
+				const auto& y = b[i];
+				if (x.texturePath != y.texturePath || x.parameters.type != y.parameters.type || x.parameters.seed != y.parameters.seed ||
+					x.parameters.frequency != y.parameters.frequency || x.parameters.octaves != y.parameters.octaves ||
+					x.parameters.lacunarity != y.parameters.lacunarity || x.parameters.repetitions != y.parameters.repetitions)
+					return false;
+			}
+			return true;
+		}
+	}
+
 	std::string GetCurrentWorldspaceEditorID()
 	{
 		auto* worldspace = GetCurrentWorldspace();
@@ -2235,29 +2330,26 @@ void PhysicalSky::Prepass()
 			if (cameraDx * cameraDx + cameraDy * cameraDy > 32.f * 32.f)
 				cloudCrossSectionDirty = true;
 
-			auto historyCloudMap = nlohmann::json(settings.cloudMap);
-			historyCloudMap.erase("localCloud");
-			const auto cloudSettingsKey = nlohmann::json{
-				{ "map", historyCloudMap },
-				{ "skipShapeNoise", settings.cloudNoise.skipShapeNoise },
-				{ "useVoxelNoise", settings.cloudNoise.useVoxelNoise },
-				{ "low", settings.cloudLayer.low },
-				{ "middle", settings.cloudLayer.middle },
-				{ "cirrus", settings.cloudLayer.cirrus },
-				{ "lighting", settings.cloudLayer.lighting },
-				{ "stormRevision", cloudStormManager.Revision() },
-				{ "range", settings.rayMarchRange },
-				{ "step", settings.marchStepScale },
-				{ "froxel", globals::features::viewAtmosphere.IsPrepared() },
-				{ "planet", settings.planetRadius },
-				{ "bottom", cbData.zBottom }
-			}.dump();
-			cloudWeatherChanged = cloudSettingsKey != volCloudSettingsKey;
+			const uint64_t stormRevision = cloudStormManager.Revision();
+			const bool froxel = globals::features::viewAtmosphere.IsPrepared();
+			{
+				using namespace CloudKey;
+				const auto& key = volCloudSettingsKey;
+				const auto& layer = settings.cloudLayer;
+				cloudWeatherChanged = !key.valid || !SameExceptLocalCloud(key.map, settings.cloudMap) ||
+				                      key.skipShapeNoise != settings.cloudNoise.skipShapeNoise || key.useVoxelNoise != settings.cloudNoise.useVoxelNoise ||
+				                      !Same(key.low, layer.low) || !Same(key.middle, layer.middle) || !Same(key.cirrus, layer.cirrus) ||
+				                      !Same(key.lighting, layer.lighting) || key.stormRevision != stormRevision || !Same(key.range, settings.rayMarchRange) ||
+				                      !Same(key.step, settings.marchStepScale) || key.froxel != froxel || !Same(key.planet, settings.planetRadius) ||
+				                      !Same(key.bottom, cbData.zBottom);
+			}
 			if (cloudWeatherChanged) {
 				// A continuous weather blend changes values every frame. Keep the
 				// accumulated image and transport solution, but refresh weather bounds.
 				cloudHeightBoundsDirty = true;
-				volCloudSettingsKey = cloudSettingsKey;
+				volCloudSettingsKey = { true, settings.cloudMap, settings.cloudNoise.skipShapeNoise, settings.cloudNoise.useVoxelNoise,
+					settings.cloudLayer.low, settings.cloudLayer.middle, settings.cloudLayer.cirrus, settings.cloudLayer.lighting, stormRevision,
+					settings.rayMarchRange, settings.marchStepScale, froxel, settings.planetRadius, cbData.zBottom };
 				cloudCrossSectionDirty = true;
 			}
 			if (ndfManager.UpdateNdf(settings.cloudMap, ndfTexManager)) {
@@ -2271,34 +2363,23 @@ void PhysicalSky::Prepass()
 
 			// Resource/layer switches and reference-frame changes still invalidate
 			// history. Map regeneration and continuous appearance changes do not.
-			auto noiseTopology = nlohmann::json::array();
-			for (const auto& input : settings.cloudMap.procedural.noise) {
-				const auto& noise = input.parameters;
-				noiseTopology.push_back({ input.texturePath, noise.type, noise.seed,
-					noise.frequency, noise.octaves, noise.lacunarity, noise.repetitions });
-			}
-			const auto historyKey = nlohmann::json{
-				{ "ndfSource", { settings.cloudMap.type, settings.cloudMap.texture } },
-				{ "noiseTopology", noiseTopology },
-				{ "textures", ndfTexManager.revision },
-				{ "skipShapeNoise", settings.cloudNoise.skipShapeNoise },
-				{ "useVoxelNoise", settings.cloudNoise.useVoxelNoise },
-				{ "cloudAmbientSHOnly", settings.cloudAmbientSHOnly },
-				{ "cloudHalfResTrace", settings.cloudHalfResTrace },
-				{ "cloudFastReconstruction", settings.cloudFastReconstruction },
-				{ "middleEnabled", settings.cloudLayer.middle.enabled },
-				{ "middleDetailMode", settings.cloudLayer.middle.detailMode },
-				{ "cirrusEnabled", settings.cloudLayer.cirrus.enabled },
-				{ "stormRevision", cloudStormManager.Revision() },
-				{ "froxel", globals::features::viewAtmosphere.IsPrepared() },
-				{ "planet", settings.planetRadius },
-				{ "bottom", cbData.zBottom },
-				{ "worldspace", GetCurrentWorldspaceEditorID() }
-			}.dump();
-			if (historyKey != volCloudHistoryKey) {
+			auto worldspace = GetCurrentWorldspaceEditorID();
+			const auto& history = volCloudHistoryKey;
+			const auto& map = settings.cloudMap;
+			if (!history.valid || history.type != map.type || !CloudKey::Same(history.texture, map.texture) ||
+				!CloudKey::SameNoiseTopology(history.noise, map.procedural.noise) || history.textures != ndfTexManager.revision ||
+				history.skipShapeNoise != settings.cloudNoise.skipShapeNoise || history.useVoxelNoise != settings.cloudNoise.useVoxelNoise ||
+				history.cloudAmbientSHOnly != settings.cloudAmbientSHOnly || history.cloudHalfResTrace != settings.cloudHalfResTrace ||
+				history.cloudFastReconstruction != settings.cloudFastReconstruction || history.middleEnabled != settings.cloudLayer.middle.enabled ||
+				history.middleDetailMode != settings.cloudLayer.middle.detailMode || history.cirrusEnabled != settings.cloudLayer.cirrus.enabled ||
+				history.stormRevision != stormRevision || history.froxel != froxel || !CloudKey::Same(history.planet, settings.planetRadius) ||
+				!CloudKey::Same(history.bottom, cbData.zBottom) || history.worldspace != worldspace) {
 				volMainHistoryValid = false;
 				cloudAmbientValid = false;
-				volCloudHistoryKey = historyKey;
+				volCloudHistoryKey = { true, map.type, map.texture, map.procedural.noise, ndfTexManager.revision, settings.cloudNoise.skipShapeNoise,
+					settings.cloudNoise.useVoxelNoise, settings.cloudAmbientSHOnly, settings.cloudHalfResTrace, settings.cloudFastReconstruction,
+					settings.cloudLayer.middle.enabled, settings.cloudLayer.middle.detailMode, settings.cloudLayer.cirrus.enabled, stormRevision, froxel,
+					settings.planetRadius, cbData.zBottom, std::move(worldspace) };
 			}
 			if (cloudCrossSectionDirty)
 				RenderCloudCrossSection();

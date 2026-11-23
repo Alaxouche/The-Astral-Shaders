@@ -161,6 +161,9 @@ public:
 	/** @brief True while a consumer asked for timings within its KeepActive window. */
 	bool IsActive() const { return frameCounter.load(std::memory_order_relaxed) <= activeUntilFrame.load(std::memory_order_relaxed); }
 
+	/** @brief True when a pass name would be used: timings are recorded, or perf events (RenderDoc, Nsight) are forwarded. */
+	bool NeedsPassNames() const { return IsActive() || beginPerfEvent; }
+
 	/** @brief Gets the live timings and history from the last collected frame. Rolling statistics are left at zero; see GetStatistics. */
 	const std::vector<TimerResult>& GetResults() const { return results; }
 

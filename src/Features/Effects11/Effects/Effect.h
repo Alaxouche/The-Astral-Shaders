@@ -278,7 +278,7 @@ public:
 	ID3DX11Effect* GetEffect() const { return effect.get(); }
 
 	// Helper function to set shader resource variables (non-static version for this effect)
-	bool SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource);
+	bool SetShaderResourceVariable(std::string_view variableName, ID3D11ShaderResourceView* resource);
 
 	// Texture creation helper
 	static TextureManager::Texture CreateTexture(uint32_t width, uint32_t height, DXGI_FORMAT format, const std::string& debugName);
@@ -288,7 +288,7 @@ public:
 	static bool SetVectorVariable(ID3DX11Effect* effect, const std::string& variableName, const void* data, uint32_t size);
 
 	// Helper function for safe vector variable access
-	bool SetVectorVariable(const std::string& variableName, const void* data, uint32_t size);
+	bool SetVectorVariable(std::string_view variableName, const void* data, uint32_t size);
 
 	void UpdateExternBindings();
 	void RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
@@ -298,7 +298,7 @@ public:
 	static std::string GetTechniqueAnnotation(ID3DX11EffectTechnique* technique, const std::string& annotationName);
 	static std::string GetGroupAnnotation(ID3DX11EffectGroup* group, const std::string& annotationName);
 
-	ID3DX11EffectVariable* GetCachedVariable(const std::string& name);
+	ID3DX11EffectVariable* GetCachedVariable(std::string_view name);
 	TextureManager::Texture* GetCachedCommonTexture(const std::string& name);
 	void ClearVariableCache();
 
@@ -308,7 +308,12 @@ private:
 	bool LoadFXFile();
 	void ReflectCompiledEffect();
 
-	std::unordered_map<std::string, ID3DX11EffectVariable*> variableCache;
+	struct VariableNameHash
+	{
+		using is_transparent = void;
+		size_t operator()(std::string_view a_name) const noexcept { return std::hash<std::string_view>{}(a_name); }
+	};
+	std::unordered_map<std::string, ID3DX11EffectVariable*, VariableNameHash, std::equal_to<>> variableCache;
 	std::unordered_map<std::string, TextureManager::Texture*> commonTexturePointerCache;
 	std::unordered_map<ID3D11RenderTargetView*, std::pair<uint32_t, uint32_t>> rtvDimensionCache;
 
