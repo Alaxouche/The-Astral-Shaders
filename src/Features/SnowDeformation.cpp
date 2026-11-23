@@ -1935,7 +1935,9 @@ void SnowDeformation::UpdateLevel(uint32_t a_index, const RE::NiPoint3& a_positi
 
 		updateParams.Control = { a_decay, static_cast<float>(frameStampCount), level.cellSize, kShoulder };
 		updateParams.Shape = { kRimWidth, kRimNoise, kChurn, std::lerp(kReposeSlope, kSnowfallReposeSlope, a_snowfall) };
-		const float reposeRate = 1.0f - std::pow(1.0f - std::lerp(kReposeRate, kSnowfallReposeRate, a_snowfall), static_cast<float>(reposeFrames));
+		// The repose rates are per step at 60 fps, compounded over the time this dispatch stands for (a decay batch covers
+		// several frames). Print walls slump at the same speed at any frame rate and hold still while the game is paused.
+		const float reposeRate = 1.0f - std::pow(1.0f - std::lerp(kReposeRate, kSnowfallReposeRate, a_snowfall), reposeSeconds * 60.0f);
 		updateParams.Options = { a_gateSnowCover ? 1.0f : 0.0f, a_skylightingReady ? 1.0f : 0.0f, seeding ? 1.0f : 0.0f, reposeRate };
 		updateParams.EyeOffset = { static_cast<float>(originX - snapshotEye.x), static_cast<float>(originY - snapshotEye.y), -snapshotEye.z, 0.0f };
 		updateParams.Probe = { level.tileSize * 0.5f, level.fadeStart, 1.0f / (level.fadeEnd - level.fadeStart), kProbeSpan };
@@ -2097,11 +2099,13 @@ void SnowDeformation::UpdateField()
 	}
 	const float keepPerSecond = std::pow(0.1f, 1.0f / std::clamp(settings.Lifetime, 10.0f, 1800.0f)) * (1.0f - kSnowfallRefill * snowfall);
 	pendingDecay *= deltaTime > 0.0f ? std::pow(keepPerSecond, deltaTime) : 1.0f;
+	pendingReposeSeconds += deltaTime;
 	float decay = 1.0f;
-	reposeFrames = 1;
+	reposeSeconds = deltaTime;
 	if (++decayFrames >= kDecayBatchFrames || pendingDecay < 0.98f) {
 		decay = pendingDecay;
-		reposeFrames = decayFrames;
+		reposeSeconds = pendingReposeSeconds;
+		pendingReposeSeconds = 0.0f;
 		pendingDecay = 1.0f;
 		decayFrames = 0;
 	}

@@ -452,8 +452,9 @@ private:
 	// dispatched instead of every active tile on every frame.
 	float pendingDecay = 1.0f;
 	uint32_t decayFrames = 0;
-	// Repose relaxes slopes by a share per dispatch; a batch frame stands for this many frames of it.
-	uint32_t reposeFrames = 1;
+	// Repose relaxes slopes over time; a batch frame stands for all the seconds since the last batch.
+	float pendingReposeSeconds = 0.0f;
+	float reposeSeconds = 0.0f;
 	std::unordered_set<const RE::TESLandTexture*> roadTextures;
 	bool grassControlFound = false;
 	eastl::unique_ptr<Buffer> probeBuffer;
