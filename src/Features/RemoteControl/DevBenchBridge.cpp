@@ -1,5 +1,7 @@
 #include "Features/RemoteControl/DevBenchBridge.h"
 
+#include "Features/RemoteControl.h"
+
 // Registers our tools into the devbench test bench over its C-ABI. Gated by
 // DEVBENCH_BRIDGE_ENABLED (set by CMake when the devbench-api port is available);
 // otherwise this file compiles to an empty Install(). Inert at runtime when no
@@ -280,7 +282,7 @@ namespace
 					g_toggledOffFeatures.insert(target);
 				target->loaded = applied;
 				globals::shaderCache->ResetActiveShaderTracking();
-				if (auto* dvb = DevBenchAPI::GetDevBenchInterface001()) {
+				if (auto* dvb = RemoteControl::GetDevBenchHost()) {
 					const std::string payload = DumpForDevBench(json{ { "shortName", shortName }, { "enabled", applied } });
 					dvb->EmitEvent("communityshaders.feature.changed", payload.c_str());
 				}
@@ -970,7 +972,7 @@ namespace DevBenchBridge
 	 */
 	void Install()
 	{
-		auto* dvb = DevBenchAPI::GetDevBenchInterface001();
+		auto* dvb = RemoteControl::GetDevBenchHost();
 		if (!dvb) {
 			logger::info("DevBenchBridge: devbench not present; CS tools not registered");
 			return;
@@ -1002,7 +1004,7 @@ namespace DevBenchBridge
 			R"({"description":"NVIDIA Nsight Perf GPU hardware counters per render pass (D3D11; builds with NVPERF_SUPPORT, NVIDIA GPUs only). Ranges are the perf events Community Shaders emits (engine passes need Frame Annotations enabled at startup). Action-dispatched. status -> {built,available,gpuSupported,device,chip,deviceError,library,capture:{state,captureId,sample,samples,pass,passes,error}}. metrics -> {defaults:[{metric,label}],kinds}. capture: optional metrics (array of name[:counter|ratio|throughput|active|elapsed|percycle] strings, default the defaults), ranges (array of names, trailing * = prefix; default every outermost range), samples (1-64, default 1), delayFrames (default 0), nestingLevels (1-8, default 1; each level multiplies the passes) -> {queued,captureId}; runs over the next frames, one profiler pass per frame. cancel: stop the running capture. result: optional captureId (default latest), detail (boolean: include every range of every sample) -> {pending,capture} while running, else {captureId,success,error,chip,startFrame,endFrame,samples,passesPerSample,metrics:[{metric,label}],unsupportedMetrics,summary:[{range,perFrame,incomplete,values:{label:value},perSample:{label:[one value per sample]}}],csvPath}. Summary values are per frame: counters summed (gpu__time_duration in ns), rates weighted by range time. perSample: the same per sample (counters 0 in a sample without the range, rates null). Event communityshaders.nvperf.completed {captureId,success,error} fires when a capture ends.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["status","metrics","capture","cancel","result"]},"metrics":{"type":"array","items":{"type":"string"}},"ranges":{"type":"array","items":{"type":"string"}},"samples":{"type":"number"},"delayFrames":{"type":"number"},"nestingLevels":{"type":"number"},"captureId":{"type":"number"},"detail":{"type":"boolean"}},"required":["action"]}})";
 		dvb->RegisterTool("communityshaders.nvperf", nvperfDesc, &NvPerfToolHandler, nullptr);
 		NvPerf::SetCompletionCallback([](const NvPerf::CaptureResult& a_result) {
-			if (auto* host = DevBenchAPI::GetDevBenchInterface001()) {
+			if (auto* host = RemoteControl::GetDevBenchHost()) {
 				const std::string payload = DumpForDevBench(json{ { "captureId", a_result.id }, { "success", a_result.success }, { "error", a_result.error } });
 				host->EmitEvent("communityshaders.nvperf.completed", payload.c_str());
 			}

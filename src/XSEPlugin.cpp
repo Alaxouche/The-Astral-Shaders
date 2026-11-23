@@ -31,7 +31,8 @@ void KeepPreviousLogs()
 	if (!directory)
 		return;
 
-	for (const std::string_view name : { "CommunityShaders"sv, "BottledShaders"sv }) {
+	// AstralShaders is the current log; the older names are rotated too, so a stale one never looks like the latest.
+	for (const std::string_view name : { "AstralShaders"sv, "CommunityShaders"sv, "BottledShaders"sv }) {
 		std::error_code ec;
 		const auto current = *directory / std::format("{}.log", name);
 		if (!std::filesystem::exists(current, ec))
@@ -55,7 +56,7 @@ void InitializeLog([[maybe_unused]] spdlog::level::level_enum a_level = spdlog::
 		util::report_and_fail("Failed to find standard logging directory"sv);
 	}
 
-	*path /= "BottledShaders.log"sv;
+	*path /= "AstralShaders.log"sv;
 	auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path->string(), true);
 #endif
 

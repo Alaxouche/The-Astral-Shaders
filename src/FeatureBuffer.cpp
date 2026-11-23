@@ -63,7 +63,7 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 	// can be seen rather than guessed at.
 	static std::once_flag reportOnce;
 	std::call_once(reportOnce, [] {
-		logger::warn("[FeatureBuffer] tail struct sizes: SnowCover {}, PhysicalSky {}, LivingWindows {}",
+		logger::info("[FeatureBuffer] tail struct sizes: SnowCover {}, PhysicalSky {}, LivingWindows {}",
 			sizeof(SnowCover::PerFrame),
 			sizeof(PhysicalSky::CbData),
 			sizeof(LivingWindows::GPUSettings));

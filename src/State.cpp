@@ -247,8 +247,6 @@ void State::Draw()
 					globals::deferred->CaptureDirectionalShadowMap();
 					if (skylighting.loaded)
 						skylighting.CaptureShadowCascadeSRV();
-					if (globals::features::causticLight.loaded)
-						globals::features::causticLight.CaptureDirectionalShadowMap();
 				}
 			}
 		}
@@ -695,8 +693,8 @@ void State::Load(bool a_allowReload)
 				}
 			} catch (const std::exception& e) {
 				feature->failedLoadedMessage = feature->failedLoadedMessage.empty() ?
-				                                   (feature->GetName() + " failed to load. Check BottledShaders.log") :
-				                                   (feature->failedLoadedMessage + "\n" + feature->GetName() + " failed to load. Check BottledShaders.log");
+				                                   (feature->GetName() + " failed to load. Check AstralShaders.log") :
+				                                   (feature->failedLoadedMessage + "\n" + feature->GetName() + " failed to load. Check AstralShaders.log");
 				logger::warn("Error loading setting for feature '{}': {}", feature->GetShortName(), e.what());
 			}
 		}

@@ -145,7 +145,7 @@ namespace
 		if (id == Ids::kDeveloper)
 			return T("menu.advanced.desc_developer", "Developer mode, shader compiler flags and build statistics, for working on Community Shaders itself.");
 		if (id == Ids::kLogging)
-			return T("menu.advanced.desc_logging", "How much goes into BottledShaders.log, extra shader defines, and quick access to the logs.");
+			return T("menu.advanced.desc_logging", "How much goes into AstralShaders.log, extra shader defines, and quick access to the logs.");
 		if (id == Ids::kShaderDebug)
 			return T("menu.advanced.desc_shader_debug", "Choose which game shaders Community Shaders replaces, to compare against vanilla or isolate a problem.");
 		if (id == Ids::kActiveShaders)

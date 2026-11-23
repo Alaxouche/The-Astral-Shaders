@@ -98,6 +98,12 @@ RemoteControl* RemoteControl::GetSingleton()
 	return &globals::features::remoteControl;
 }
 
+namespace
+{
+	// Set at DataLoaded: devbench publishes its interface at kPostLoad, so a lookup before then would remember a miss.
+	std::atomic<bool> devBenchLookupReady = false;
+}
+
 /**
  * @brief Registers the plugin's tools into the devbench host.
  *
@@ -109,16 +115,25 @@ void RemoteControl::DataLoaded()
 	// DataLoaded rather than Load because devbench publishes its cross-plugin interface at
 	// kPostLoad — by DataLoaded it's ready. Inert (logged) when no host is present or the
 	// bridge was built disabled; idempotent on the devbench side (re-registering replaces).
+	devBenchLookupReady.store(true, std::memory_order_release);
 	DevBenchBridge::Install();
+}
+
+DevBenchAPI::IDevBenchInterface001* RemoteControl::GetDevBenchHost()
+{
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (!devBenchLookupReady.load(std::memory_order_acquire))
+		return nullptr;
+	static DevBenchAPI::IDevBenchInterface001* const host = DevBenchAPI::GetDevBenchInterface001();
+	return host;
+#else
+	return nullptr;
+#endif
 }
 
 bool RemoteControl::IsDevBenchHostPresent()
 {
-#ifdef DEVBENCH_BRIDGE_ENABLED
-	return DevBenchAPI::GetDevBenchInterface001() != nullptr;
-#else
-	return false;
-#endif
+	return GetDevBenchHost() != nullptr;
 }
 
 bool RemoteControl::IsDevBenchBridgeBuilt()
@@ -168,7 +183,7 @@ void RemoteControl::DrawDevBenchPanel()
 	ImGui::Spacing();
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	auto* dvb = DevBenchAPI::GetDevBenchInterface001();
+	auto* dvb = GetDevBenchHost();
 	if (dvb) {
 		ImGui::TextColored(theme.SuccessColor, T("feature.remote_control.devbench.host_present", "devbench host present (build %u)"), dvb->GetBuildNumber());
 

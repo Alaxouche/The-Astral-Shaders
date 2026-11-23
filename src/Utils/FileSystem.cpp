@@ -352,7 +352,7 @@ namespace Util
 			if (!path) {
 				return {};
 			}
-			*path /= "BottledShaders.log";
+			*path /= "AstralShaders.log";
 			return *path;
 		}
 	}
@@ -438,9 +438,12 @@ namespace Util
 			// MO2's USVFS fails a rename now and then while other threads create files in the same folder (several Unified
 			// Water caches failed together that way), and an antivirus scan can hold a fresh file for a moment: retry, then
 			// write the target directly, which a virtual filesystem accepts where it rejects the replace.
+			// MO2's USVFS cannot rename a file into some redirected folders at all (path or file not found): once seen, write
+			// directly from then on, which it accepts, instead of failing a temporary and a rename for every file.
+			static std::atomic<bool> renameUnsupported = false;
 			constexpr int kAttempts = 5;
 			DWORD error = 0;
-			for (int attempt = 0; attempt < kAttempts; ++attempt) {
+			for (int attempt = 0; attempt < kAttempts && !renameUnsupported.load(std::memory_order_relaxed); ++attempt) {
 				if (attempt)
 					std::this_thread::sleep_for(std::chrono::milliseconds(20 << attempt));
 				error = WriteParts(temp, a_parts);
@@ -450,13 +453,21 @@ namespace Util
 					error = GetLastError();
 				}
 				DeleteFileW(temp.c_str());
+				if (error == ERROR_PATH_NOT_FOUND || error == ERROR_FILE_NOT_FOUND) {
+					if (!renameUnsupported.exchange(true, std::memory_order_relaxed))
+						logger::info("Files under '{}' are written directly: the virtual filesystem refuses to rename into it (Win32 error {})",
+							Util::PathHelpers::ToUtf8(a_path.parent_path()), error);
+					error = 0;
+					break;
+				}
 				if (!IsTransientWriteError(error))
 					break;
 			}
 
 			const DWORD directError = WriteParts(target, a_parts);
 			if (!directError) {
-				logger::warn("Replaced '{}' by direct write (rename failed with Win32 error {})", Util::PathHelpers::ToUtf8(a_path), error);
+				if (error)
+					logger::warn("Replaced '{}' by direct write (rename failed with Win32 error {})", Util::PathHelpers::ToUtf8(a_path), error);
 				return true;
 			}
 			logger::error("Could not write '{}' (Win32 error {}, direct write {})", Util::PathHelpers::ToUtf8(a_path), error, directError);

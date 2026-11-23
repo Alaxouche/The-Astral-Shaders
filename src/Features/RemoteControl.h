@@ -6,6 +6,11 @@
 #include <string>
 #include <vector>
 
+namespace DevBenchAPI
+{
+	struct IDevBenchInterface001;
+}
+
 namespace NvPerf
 {
 	struct CaptureResult;
@@ -33,6 +38,12 @@ public:
 
 	/** @brief True when the devbench host's cross-plugin interface is present. */
 	static bool IsDevBenchHostPresent();
+
+	/**
+	 * @brief The devbench host's interface, looked up once from DataLoaded on and remembered (null when absent).
+	 * @note Each raw lookup dispatches an SKSE message, which logs a warning whenever devbench is not installed.
+	 */
+	static DevBenchAPI::IDevBenchInterface001* GetDevBenchHost();
 
 	/** @brief True when this build was compiled with the devbench bridge. */
 	static bool IsDevBenchBridgeBuilt();

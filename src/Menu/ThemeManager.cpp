@@ -129,6 +129,23 @@ namespace
 		return std::ranges::any_of(text, [](unsigned char ch) { return ch >= 0x80; });
 	}
 
+	/** @brief True when the UTF-8 text has a character past Latin-1, which the default glyph ranges already hold (Español, Français). */
+	bool NeedsGlyphsBeyondLatin1(std::string_view text)
+	{
+		for (std::size_t i = 0; i < text.size(); ++i) {
+			const auto lead = static_cast<unsigned char>(text[i]);
+			if (lead < 0x80)
+				continue;
+			// A two-byte sequence led by 0xC2 or 0xC3 encodes U+0080..U+00FF; anything else is past Latin-1.
+			if ((lead == 0xC2 || lead == 0xC3) && i + 1 < text.size()) {
+				++i;
+				continue;
+			}
+			return true;
+		}
+		return false;
+	}
+
 	const ImWchar* GetPrimaryCJKGlyphRanges(ImFontAtlas* atlas, const std::string& locale)
 	{
 		if (locale.starts_with("zh")) {
@@ -512,7 +529,7 @@ bool ThemeManager::ReloadFont(const Menu& menu, float& cachedFontSize)
 
 		std::vector<SupplementalGlyphMerge> supplementalGlyphMerges;
 		for (const auto& [availableLocale, displayName] : i18n->GetAvailableLocales()) {
-			if (!ContainsNonAscii(displayName)) {
+			if (!NeedsGlyphsBeyondLatin1(displayName)) {
 				continue;
 			}
 			if (availableLocale == locale && primaryGlyphRanges) {

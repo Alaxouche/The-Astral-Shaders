@@ -203,7 +203,11 @@ void Streamline::CheckFeatures(IDXGIAdapter* a_adapter)
 		outAvailable = false;
 		bool loaded = false;
 		if (SL_FAILED(result, slIsFeatureLoaded(feature, loaded))) {
-			logger::warn("[Streamline {}] {} load-state query failed: {}", instanceTag, featureName, magic_enum::enum_name(result));
+			// A feature this GPU cannot run (DLSS-G before RTX 40) is reported as missing: that is a status, not a fault.
+			if (result == sl::Result::eErrorFeatureMissing)
+				logger::info("[Streamline {}] {} is not available on this system", instanceTag, featureName);
+			else
+				logger::warn("[Streamline {}] {} load-state query failed: {}", instanceTag, featureName, magic_enum::enum_name(result));
 			return;
 		}
 		if (!loaded) {
@@ -317,13 +321,19 @@ void Streamline::PostDevice()
 		slPCLSetMarker = nullptr;
 
 		if (slGetFeatureFunction) {
-			bool dlssgFnsBound = true;
-			dlssgFnsBound &= BindFeatureFunction(sl::kFeatureDLSS_G, "slDLSSGGetState", (void*&)slDLSSGGetState);
-			dlssgFnsBound &= BindFeatureFunction(sl::kFeatureDLSS_G, "slDLSSGSetOptions", (void*&)slDLSSGSetOptions);
+			// Only bind on a GPU that runs DLSS-G: elsewhere the binds fail by design and only added warnings.
+			bool dlssgFnsBound = dlssgSupported;
+			if (dlssgSupported) {
+				dlssgFnsBound &= BindFeatureFunction(sl::kFeatureDLSS_G, "slDLSSGGetState", (void*&)slDLSSGGetState);
+				dlssgFnsBound &= BindFeatureFunction(sl::kFeatureDLSS_G, "slDLSSGSetOptions", (void*&)slDLSSGSetOptions);
+			}
 			featureDLSSG = dlssgSupported && dlssgFnsBound && slDLSSGGetState && slDLSSGSetOptions;
 
 			if (!featureDLSSG) {
-				logger::warn("[Streamline DX12] DLSS-G {}; DLSS-G runtime controls will be disabled", dlssgSupported ? "functions missing" : "not supported on this system");
+				if (dlssgSupported)
+					logger::warn("[Streamline DX12] DLSS-G functions missing; DLSS-G runtime controls will be disabled");
+				else
+					logger::info("[Streamline DX12] DLSS-G is not supported on this system; its runtime controls are disabled");
 				dlssgMaxFramesToGenerate = 1;
 			} else {
 				logger::info("[Streamline DX12] DLSS-G runtime controls are available");

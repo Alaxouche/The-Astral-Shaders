@@ -23,6 +23,7 @@
 #include "Features/LandscapeSeams.h"
 #include "Features/LightLimitFix.h"
 #include "Features/RenderDoc.h"
+#include "Features/RemoteControl.h"
 #include "Features/ReverseZ.h"
 #include "Features/SnowCover.h"
 #include "Features/WetnessEffects.h"
@@ -3974,7 +3975,7 @@ namespace SIE
 			// Emit one summary event so a benchmark scenario can split its A/B window
 			// precisely on the moment a recompiled shader went live, and detect failures
 			// without polling. Guarded on the devbench host being present.
-			if (auto* dvb = DevBenchAPI::GetDevBenchInterface001()) {
+			if (auto* dvb = RemoteControl::GetDevBenchHost()) {
 				const nlohmann::json payload{
 					{ "completedTasks", completedSnapshot },
 					{ "failedTasks", failedSnapshot },

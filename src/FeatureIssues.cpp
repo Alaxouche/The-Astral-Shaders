@@ -466,7 +466,7 @@ namespace FeatureIssues
 			if (!logPath.empty()) {
 				if (Util::LabeledButton("##OpenLogs", Icons::TI(MenuIcons::kLogs), logsLabel, buttonSize))
 					openPath(logPath);
-				Util::HoverTip(T("menu.issues.open_logs_tooltip", "Opens the BottledShaders.log file for manual review."));
+				Util::HoverTip(T("menu.issues.open_logs_tooltip", "Opens the AstralShaders.log file for manual review."));
 			}
 			if (Util::LabeledButton("##ClearIssues", Icons::TI(ICON_TI_TRASH), clearLabel, buttonSize))
 				ClearFeatureIssues();
