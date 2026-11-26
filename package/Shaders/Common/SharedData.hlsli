@@ -574,6 +574,7 @@ namespace SharedData
 		float4 fuzzParams;
 		float4 physicalParams;
 		float4 wetParams;
+		float4 shadowParams;
 	};
 
 	struct VanillaFresnelSettings
@@ -793,7 +794,7 @@ namespace SharedData
 		uint dirLightDiskIndex;
 		float4 dirLightDisc;
 		float4 diskBillboardScale;
-		float4 diskBrightness;
+		float4 moonDiscRadiance[2];  // Masser, Secunda; w = 0: rgb is radiance per texture colour, 1: rgb is mean * solid angle / light Y for the glare tint, -1: vanilla
 	};
 
 	struct RainRefractionSettings
@@ -825,7 +826,8 @@ namespace SharedData
 		float auroraTime;
 
 		float auroraLighting;
-		float3 pad0;
+		float riftIntensity;
+		float2 pad0;
 
 		float3 shootingStarHead;
 		float shootingStarIntensity;
