@@ -37,6 +37,7 @@
 #include "Features/PhysicalSky.h"
 #include "Features/PostProcessing.h"
 #include "Features/LivingWindows.h"
+#include "Features/ActorSnow.h"
 #include "Features/ProceduralLightning.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/RainRefraction.h"
@@ -269,6 +270,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::physicalSky,
 		&globals::features::postProcessing,
 		&globals::features::livingWindows,
+		&globals::features::actorSnow,
 		&globals::features::skin,
 		&globals::features::snowCover,
 		&globals::features::footstepParticles,

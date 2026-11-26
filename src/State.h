@@ -543,6 +543,10 @@ public:
 		// across a facade; zero when the draw is not window glass.
 		float4 LivingWindowBound;
 
+		// Actor Snow: snow on the actor being drawn (x amount, y pattern seed, z slush, w strength);
+		// zero when the draw is not an actor or it carries no snow.
+		float4 ActorSnow;
+
 		bool operator==(const PermutationCB& other) const
 		{
 			return VertexShaderDescriptor == other.VertexShaderDescriptor &&
@@ -550,7 +554,7 @@ public:
 			       ExtraShaderDescriptor == other.ExtraShaderDescriptor &&
 			       ExtraFeatureDescriptor == other.ExtraFeatureDescriptor &&
 			       EffectRadius == other.EffectRadius && BaseTextureIsWorking == other.BaseTextureIsWorking && RenderToUI == other.RenderToUI &&
-			       LivingWindowBound == other.LivingWindowBound &&
+			       LivingWindowBound == other.LivingWindowBound && ActorSnow == other.ActorSnow &&
 			       GrassCanopyHeight == other.GrassCanopyHeight;
 		}
 	};

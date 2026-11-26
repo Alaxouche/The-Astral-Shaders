@@ -37,6 +37,11 @@
 #	undef SNOW_COVER
 #endif
 
+// Actor Snow covers what actors wear and their fur or hair; bare skin and eyes stay clear.
+#if defined(ACTOR_SNOW) && (!(defined(SKINNED) || defined(HAIR)) || defined(SKIN) || defined(EYE) || defined(LOD))
+#	undef ACTOR_SNOW
+#endif
+
 #if defined(SNOW_COVER)
 #	if defined(TRUE_PBR)
 #		define GLINT
@@ -1118,6 +1123,10 @@ bool UseSkylightingShadowVisibility()
 
 #	if defined(CS_SKIN)
 #		include "Skin/Skin.hlsli"
+#	endif
+
+#	if defined(ACTOR_SNOW)
+#		include "ActorSnow/ActorSnow.hlsli"
 #	endif
 
 #	if defined(PHYSICAL_SKY)
@@ -2855,6 +2864,40 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif  // SNOW_COVER
 
+#	if defined(ACTOR_SNOW)
+	float actorSnowFactor = 0;
+	[branch] if (Permutation::ActorSnow.x > 0.001)
+	{
+		actorSnowFactor = ActorSnow::GetCoverage(vertexNormal, worldNormal, uv, Permutation::ActorSnow);
+		[branch] if (actorSnowFactor > 0.001)
+		{
+			const float slush = Permutation::ActorSnow.z;
+#		if defined(TRUE_PBR)
+			float3 actorSnowAlbedo = Color::Albedo(Color::LinearSRGBToWorking(ActorSnow::Albedo)) * lerp(1.0, 0.75, slush);
+			material.BaseColor = lerp(material.BaseColor, actorSnowAlbedo, actorSnowFactor);
+			material.Roughness = lerp(material.Roughness, lerp(0.8, 0.35, slush), actorSnowFactor);
+			material.Metallic = lerp(material.Metallic, 0.0, actorSnowFactor);
+			material.F0 = lerp(material.F0, 0.02, actorSnowFactor);
+#		else
+			float3 actorSnowAlbedo = Color::Albedo(ColorManagement::DiffuseToWorking(TransferFunctions::LinearToGamma22(ActorSnow::Albedo))) * Color::PBRLightingScale * lerp(1.0, 0.75, slush);
+			material.BaseColor = lerp(material.BaseColor, actorSnowAlbedo, actorSnowFactor);
+			material.Roughness = lerp(material.Roughness, lerp(0.8, 0.35, slush), actorSnowFactor);
+			material.Shininess = lerp(material.Shininess, lerp(30.0, 90.0, slush), actorSnowFactor);
+			material.Glossiness = lerp(material.Glossiness, lerp(0.15, 0.5, slush), actorSnowFactor);
+			material.SpecularColor = lerp(material.SpecularColor, 1.0, actorSnowFactor);
+			material.F0 = lerp(material.F0, 0.02, actorSnowFactor);
+#		endif
+#		if defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX)
+			// Snow hides the metal under it, so its cubemap reflection goes too.
+			envMask *= 1.0 - actorSnowFactor;
+			envColor *= 1.0 - actorSnowFactor;
+#		endif
+			// Snow fills the fine relief of the surface it covers.
+			worldNormal = normalize(lerp(worldNormal, vertexNormal, actorSnowFactor * 0.6));
+		}
+	}
+#	endif  // ACTOR_SNOW
+
 #	if defined(LANDSCAPE)
 	[branch] if (input.LandBlendWeights2.z > 0.0)
 	{
@@ -3658,6 +3701,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(SNOW_COVER) && !defined(MODELSPACENORMALS)
 	vertexColor.rgb = snowFactor + (1 - snowFactor) * vertexColor.rgb;
+#	endif
+#	if defined(ACTOR_SNOW)
+	vertexColor.rgb = actorSnowFactor + (1 - actorSnowFactor) * vertexColor.rgb;
 #	endif
 
 #	if defined(IBL)

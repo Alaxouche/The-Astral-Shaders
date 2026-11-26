@@ -39,6 +39,7 @@
 #include "Features/PhysicalSky.h"
 #include "Features/PostProcessing.h"
 #include "Features/LivingWindows.h"
+#include "Features/ActorSnow.h"
 #include "Features/ProceduralLightning.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/RainRefraction.h"
@@ -102,6 +103,7 @@ namespace globals
 		HorizonFix horizonFix{};
 		InteriorSun interiorSun{};
 		LivingWindows livingWindows{};
+		ActorSnow actorSnow{};
 		PhysicalSky physicalSky{};
 		RainRefraction rainRefraction{};
 		NRD nrd{};

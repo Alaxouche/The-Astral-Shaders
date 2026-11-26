@@ -133,6 +133,9 @@ namespace Permutation
 		// Living Windows: world-space bounding sphere of the drawn glass shape (xyz centre, w radius;
 		// negative w marks a facade shape, zero a draw that is not window glass).
 		float4 LivingWindowBound;
+
+		// Actor Snow: x amount, y pattern seed, z slush, w strength; zero off actors.
+		float4 ActorSnow;
 	};
 
 }
