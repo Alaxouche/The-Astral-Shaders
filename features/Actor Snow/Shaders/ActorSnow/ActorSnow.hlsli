@@ -40,7 +40,9 @@ namespace ActorSnow
 		float2 p = uv * 28.0 + snow.y * 61.0;
 		float n = ValueNoise(p) * 0.65 + ValueNoise(p * 2.7) * 0.35;
 		float settled = exposure * (0.55 + 0.45 * n);
-		float threshold = 1.0 - snow.x;
+		// Falls fast at first, so a light dusting already shows on shoulders and hoods, then spreads down.
+		float bare = 1.0 - saturate(snow.x);
+		float threshold = 0.92 * bare * sqrt(bare);
 		return smoothstep(threshold, threshold + 0.12, settled) * snow.w;
 	}
 }

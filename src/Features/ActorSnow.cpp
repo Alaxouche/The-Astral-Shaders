@@ -13,6 +13,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	AffectPlayer,
 	AffectNPCs,
 	AffectCreatures,
+	SnowyGroundDusting,
 	Strength,
 	AccumulationTime,
 	IndoorMeltTime,
@@ -32,6 +33,10 @@ namespace
 	constexpr std::size_t kPruneSize = 512;
 	// Seconds an actor may go undrawn before its entry is dropped once the map is large.
 	constexpr float kPruneAge = 600.0f;
+	// Snow kept between snowfalls where the ground is fully snowed over: blown snow and what falls off branches.
+	constexpr float kGroundDusting = 0.35f;
+	// Snowfall an actor met for the first time is assumed to have been out in, as a share of full accumulation.
+	constexpr float kFirstSightMin = 0.5f;
 
 	float WeatherShare(const RE::TESWeather* a_weather, RE::TESWeather::WeatherDataFlag a_flag)
 	{
@@ -95,6 +100,9 @@ void ActorSnow::UpdateScene()
 		rainfall = WeatherShare(sky->currentWeather, Flag::kRainy) * pct + WeatherShare(sky->lastWeather, Flag::kRainy) * (1.0f - pct);
 	}
 
+	const auto& snowCover = globals::features::snowCover;
+	snowyGround = settings.SnowyGroundDusting && snowCover.loaded && snowCover.wsettings.EnableSnowCover;
+
 	if (actors.size() > kPruneSize) {
 		const float now = clock;
 		std::erase_if(actors, [now](const auto& a_entry) { return now - a_entry.second.lastClock > kPruneAge; });
@@ -117,6 +125,14 @@ bool ActorSnow::IsNearFire(const RE::NiPoint3& a_position) const
 	return false;
 }
 
+float ActorSnow::GetGroundSnow(RE::Actor* a_actor) const
+{
+	if (!snowyGround)
+		return 0.0f;
+	const float env = globals::features::snowCover.GetEnvironmentSnowAmount(a_actor->GetPosition());
+	return std::isfinite(env) ? std::clamp(env, 0.0f, 1.0f) : 0.0f;
+}
+
 float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 {
 	const std::uint32_t frame = globals::state->frameCount;
@@ -131,11 +147,11 @@ float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 		return state.output;
 	state.frame = frame;
 
+	const std::uint32_t hash = a_actor->GetFormID() * 2654435761u;
 	if (inserted) {
 		state.lastClock = clock;
 		state.isNPC = a_actor->HasKeywordString("ActorTypeNPC");
 		// A stable per-actor offset for the coverage pattern, so two guards side by side do not match.
-		const std::uint32_t hash = a_actor->GetFormID() * 2654435761u;
 		state.seed = static_cast<float>(hash >> 8) / static_cast<float>(1u << 24);
 	}
 
@@ -143,27 +159,44 @@ float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 	const float elapsed = std::clamp(clock - state.lastClock, 0.0f, kMaxElapsed);
 	state.lastClock = clock;
 
-	// Signed rate in amount per second: positive settles, negative melts.
-	float rate = 0.0f;
 	const auto* cell = a_actor->GetParentCell();
 	const bool interior = !cell || cell->IsInteriorCell();
-	if (!wanted)
-		rate = -1.0f / kWaterWashTime;
-	else if (a_actor->IsInWater())
+	const bool inWater = a_actor->IsInWater();
+	const bool nearFire = !interior && !inWater && IsNearFire(a_actor->GetPosition());
+	const bool exposed = wanted && !interior && !inWater && !nearFire;
+	state.ground = exposed ? GetGroundSnow(a_actor) : 0.0f;
+	const float dusting = kGroundDusting * state.ground;
+
+	// An actor seen for the first time was not born now: out in a snowfall or on snowy ground, it carries the snow
+	// it would have gathered there. Otherwise the guard met in a blizzard stayed clean for the first minute.
+	if (inserted && exposed) {
+		const float share = kFirstSightMin + (1.0f - kFirstSightMin) * static_cast<float>(hash & 0xFF) / 255.0f;
+		state.amount = std::max(dusting, snowfall * share);
+	}
+
+	// Signed rate in amount per second: positive settles, negative melts.
+	float rate = 0.0f;
+	if (!wanted || inWater)
 		rate = -1.0f / kWaterWashTime;
 	else if (interior)
 		rate = -1.0f / settings.IndoorMeltTime;
-	else if (IsNearFire(a_actor->GetPosition()))
+	else if (nearFire)
 		rate = -1.0f / settings.FireMeltTime;
 	else if (snowfall > 0.0f)
 		rate = snowfall / settings.AccumulationTime - rainfall / settings.RainMeltTime;
 	else if (rainfall > 0.0f)
 		rate = -rainfall / settings.RainMeltTime;
-	else
+	else if (state.amount > dusting)
 		rate = -1.0f / settings.ClearSkyMeltTime;
+	else
+		rate = 0.5f / settings.AccumulationTime;  // snow blown about on snowy ground settles up to the dusting
 
-	state.amount = std::clamp(state.amount + rate * elapsed, 0.0f, 1.0f);
-	const float slushTarget = (rate < 0.0f && state.amount > 0.0f) ? 1.0f : 0.0f;
+	float amount = state.amount + rate * elapsed;
+	// The dry clear-sky cases settle on the dusting instead of crossing it.
+	if (exposed && snowfall <= 0.0f && rainfall <= 0.0f)
+		amount = state.amount > dusting ? std::max(amount, dusting) : std::min(amount, dusting);
+	state.amount = std::clamp(amount, 0.0f, 1.0f);
+	const float slushTarget = (rate < 0.0f && state.amount > dusting + 0.01f) ? 1.0f : 0.0f;
 	const float slushStep = std::min(elapsed / kSlushTime, 1.0f);
 	state.slush += (slushTarget - state.slush) * slushStep;
 
@@ -196,6 +229,11 @@ void ActorSnow::DrawSettings()
 	ImGui::Checkbox(T(TKEY("affect_npcs"), "Characters"), &settings.AffectNPCs);
 	ImGui::Checkbox(T(TKEY("affect_creatures"), "Creatures"), &settings.AffectCreatures);
 
+	ImGui::SeparatorText(T(TKEY("snow_cover"), "Snow Cover"));
+	ImGui::Checkbox(T(TKEY("snowy_ground_dusting"), "Dusting on Snowy Ground"), &settings.SnowyGroundDusting);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("snowy_ground_dusting_tooltip"), "Outdoors where Snow Cover lays snow on the ground, characters keep a light dusting between snowfalls. Needs Snow Cover in this worldspace."));
+
 	ImGui::SeparatorText(T(TKEY("look"), "Look"));
 	ImGui::SliderFloat(T(TKEY("strength"), "Strength"), &settings.Strength, 0.0f, 1.0f, "%.2f");
 	if (auto _tt = Util::HoverTooltipWrapper())
@@ -221,9 +259,10 @@ void ActorSnow::DrawDebugSection()
 
 	ImGui::Text(T(TKEY("debug_snowfall"), "Snowfall: %.2f  Rain: %.2f"), snowfall, rainfall);
 	ImGui::Text(T(TKEY("debug_tracked"), "Tracked actors: %u"), static_cast<std::uint32_t>(actors.size()));
+	ImGui::Text("%s", snowyGround ? T(TKEY("debug_snow_cover_on"), "Snow Cover ground snow: used") : T(TKEY("debug_snow_cover_off"), "Snow Cover ground snow: not available here"));
 	if (auto* player = RE::PlayerCharacter::GetSingleton()) {
 		if (auto it = actors.find(player->GetFormID()); it != actors.end())
-			ImGui::Text(T(TKEY("debug_player"), "Player snow: %.2f  slush: %.2f"), it->second.amount, it->second.slush);
+			ImGui::Text(T(TKEY("debug_player_ground"), "Player snow: %.2f  slush: %.2f  ground: %.2f"), it->second.amount, it->second.slush, it->second.ground);
 	}
 	if (Util::Button(T(TKEY("debug_clear"), "Clear All Snow")))
 		actors.clear();

@@ -39,10 +39,12 @@ struct ActorSnow : Feature
 		bool AffectPlayer = true;
 		bool AffectNPCs = true;
 		bool AffectCreatures = true;
+		/** @brief Outdoors where Snow Cover lays snow on the ground, characters keep a light dusting between snowfalls. */
+		bool SnowyGroundDusting = true;
 		/** @brief Coverage reached at full accumulation, 0 to 1. */
 		float Strength = 1.0f;
 		/** @brief Seconds of snowfall to reach full accumulation. */
-		float AccumulationTime = 180.0f;
+		float AccumulationTime = 120.0f;
 		/** @brief Seconds to melt completely indoors. */
 		float IndoorMeltTime = 90.0f;
 		/** @brief Seconds to melt completely next to a fire. */
@@ -78,6 +80,7 @@ private:
 	{
 		float amount = 0.0f;
 		float slush = 0.0f;
+		float ground = 0.0f;
 		float lastClock = 0.0f;
 		float seed = 0.0f;
 		std::uint32_t frame = UINT32_MAX;
@@ -93,8 +96,11 @@ private:
 	float lastHoursPassed = -1.0f;
 	float snowfall = 0.0f;
 	float rainfall = 0.0f;
+	bool snowyGround = false;
 
 	void UpdateScene();
+	/** @brief Snow Cover's ground snow at the actor, 0 to 1; 0 where Snow Cover has no snow map. */
+	float GetGroundSnow(RE::Actor* a_actor) const;
 	float4 GetActorSnow(RE::Actor* a_actor);
 	bool IsNearFire(const RE::NiPoint3& a_position) const;
 };

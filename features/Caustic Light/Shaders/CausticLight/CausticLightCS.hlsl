@@ -13,6 +13,7 @@
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
+#include "Common/NeuralRenderingCategory.hlsli"
 #include "Common/SharedData.hlsli"
 
 #if defined(TERRAIN_BLENDING)
@@ -29,6 +30,7 @@ Texture2D<float4> FloorCalm : register(t6);  // pool floors: A = the refracted p
 Texture2D<float4> FloorNormal : register(t7);
 Texture2D<float4> FloorRough : register(t8);
 Texture2DArray<float4> DirectionalShadowMap : register(t9);
+Texture2D<float2> Masks2Texture : register(t10);  // g: material category (Lighting.hlsl), which tells actors apart
 
 struct DirectionalShadowLightData
 {
@@ -82,8 +84,18 @@ namespace Caustic
 	// mixes in the neighbouring frames, which drew a grid of lines at the tile edges. Past mip 3 the blur is
 	// approximated by lowering the pattern's contrast instead.
 	static const float AtlasMaxLod = 3;
-	// A water point counts as covered when the scene in front of it, seen from the camera, is this much nearer.
-	static const float CoverBias = 24, CoverSoftness = 48;
+	// A water point counts as covered when the scene in front of it, seen from the camera, is this much nearer, and
+	// no more than CoverThickness nearer: a floor or deck over the water sits just in front of it, while a quay
+	// edge or a pillar far in front of it only hides it from this camera, not from the light.
+	static const float CoverBias = 24, CoverSoftness = 48, CoverThickness = 512;
+
+	// Characters (the player in third person, a passer-by) stand in front of the reflection from one view only; they
+	// are not taken as cover or as a blocked path, or the light on a wall vanished whenever someone walked past it.
+	bool IsActorPixel(int2 pixel)
+	{
+		uint category = NeuralRenderingCategory::Decode(Masks2Texture.Load(int3(pixel, 0)).y);
+		return category != NeuralRenderingCategory::None && category != NeuralRenderingCategory::Foliage && category != NeuralRenderingCategory::Landscape;
+	}
 
 	float2 CellUV(float2 q, float frame)
 	{
@@ -184,6 +196,8 @@ namespace Caustic
 				continue;
 			float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 			int2 pixel = int2(uv / FrameBuffer::DynamicResolutionParams2.xy * SharedData::BufferDim.xy);
+			[branch] if (IsActorPixel(pixel))
+				continue;
 			float sceneDepth = SharedData::GetScreenDepth(DepthTexture.Load(int3(pixel, 0)));
 			// Soft at both ends of the band, so the edge of a ledge does not flicker between lit and dark.
 			float behind = clip.w - sceneDepth;
@@ -193,9 +207,9 @@ namespace Caustic
 		return visible;
 	}
 
-	// Whether the camera sees the water point: a floor, deck or wall standing between the water and the surface that
-	// is lit covers it. The surface inside a house over a canal took the canal's light through its floor otherwise.
-	// Off-screen points count as seen. Only scene points between the water's height and the surface's are taken as
+	// Whether the camera sees the water point: a floor, deck or wall standing just above the water, between it and the
+	// surface that is lit, covers it. The surface inside a house over a canal took the canal's light through its floor
+	// otherwise. Off-screen points, characters and anything far in front of the water point count as seen. Only scene points between the water's height and the surface's are taken as
 	// cover, so a wall far behind the water point or the river bed below it does not hide it.
 	float WaterPointSeen(float3 water, float surfaceZ)
 	{
@@ -208,12 +222,13 @@ namespace Caustic
 			int2 pixel = int2(uv / FrameBuffer::DynamicResolutionParams2.xy * SharedData::BufferDim.xy);
 			float rawDepth = DepthTexture.Load(int3(pixel, 0));
 			float covered = clip.w - SharedData::GetScreenDepth(rawDepth) - CoverBias;
-			[branch] if (rawDepth != FrameBuffer::FarPlaneDepth() && covered > 0)
+			[branch] if (rawDepth != FrameBuffer::FarPlaneDepth() && covered > 0 && covered < CoverThickness && !IsActorPixel(pixel))
 			{
 				float4 h = mul(FrameBuffer::CameraViewProjInverse, float4(ndc, rawDepth, 1));
 				float coverZ = h.z / h.w;
 				float between = saturate((coverZ - water.z - 8) / 16) * saturate((surfaceZ + 32 - coverZ) / 16);
-				seen = 1 - saturate(covered / CoverSoftness) * between;
+				float band = saturate(covered / CoverSoftness) * saturate((CoverThickness - covered) / CoverSoftness);
+				seen = 1 - band * between;
 			}
 		}
 		return seen;

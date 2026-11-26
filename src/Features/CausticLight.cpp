@@ -619,8 +619,9 @@ void CausticLight::Draw()
 	auto context = globals::d3d::context;
 	auto renderer = globals::game::renderer;
 	auto normalRoughness = renderer->GetRuntimeData().renderTargets[NORMALROUGHNESS];
+	auto masks2 = renderer->GetRuntimeData().renderTargets[MASKS2];
 
-	ID3D11ShaderResourceView* srvs[10]{
+	ID3D11ShaderResourceView* srvs[11]{
 		Util::GetCurrentSceneDepthSRV(false),
 		normalRoughness.SRV,
 		maskSRV.get(),
@@ -631,6 +632,7 @@ void CausticLight::Draw()
 		atlasSRVs[4].get(),
 		atlasSRVs[5].get(),
 		sun ? sunShadowMap : nullptr,
+		masks2.SRV,  // t10: material category, so characters are not taken as occluders
 	};
 	context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 	ID3D11ShaderResourceView* shadowData = sun ? globals::deferred->directionalShadowLights->srv.get() : nullptr;
@@ -660,7 +662,7 @@ void CausticLight::Draw()
 	context->Dispatch(dispatch.x, dispatch.y, 1);
 	globals::profiler->EndPass();
 
-	ID3D11ShaderResourceView* nullSrvs[10]{};
+	ID3D11ShaderResourceView* nullSrvs[11]{};
 	context->CSSetShaderResources(0, ARRAYSIZE(nullSrvs), nullSrvs);
 	ID3D11ShaderResourceView* nullSrv = nullptr;
 	context->CSSetShaderResources(98, 1, &nullSrv);
