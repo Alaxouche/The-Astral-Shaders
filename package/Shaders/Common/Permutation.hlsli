@@ -94,6 +94,8 @@ namespace Permutation
 		static const uint ProjectedTextureIsSRGB = (1 << 21);
 		static const uint GrassPBR = (1 << 22);
 		static const uint IsSecunda = (1 << 23);
+		static const uint IsStarField = (1 << 24);
+		static const uint IsGalaxyLayer = (1 << 25);
 		// Character rain flags reserve the high end so upstream's next sequential flag never collides.
 		static const uint IsCharacterRainSurface = (1u << 30);
 		static const uint IsHeldWeapon = (1u << 29);
