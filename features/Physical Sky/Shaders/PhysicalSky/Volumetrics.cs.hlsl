@@ -183,7 +183,8 @@ CloudLayer GetCloudLayer(VolumetricCloudData info)
 {
 	CloudLayer cloud;
 	cloud.lowestAltitude = info.lowCloudTraceBottomAltitude;
-#ifdef NO_CLOUD_STORMS
+// The reflection trace keeps the full volume top: it also spans the middle layer and voxels.
+#if defined(NO_CLOUD_STORMS) && !defined(CLOUD_REFLECTION)
 	cloud.highestAltitude = info.lowCloudTraceTopAltitude;
 #else
 	cloud.highestAltitude = info.shadowVolumeTop;

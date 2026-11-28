@@ -730,6 +730,8 @@ struct PhysicalSky final : public Feature
 	winrt::com_ptr<ID3D11ComputeShader> csVolShadowResample = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> csCloudShadowMean, csCloudShadowMeanVolcanic, csCloudShadowMeanVoxel;
 	winrt::com_ptr<ID3D11ComputeShader> csVolCubemap = nullptr;
+	// Storm-free cube traces (identical output while no storm is active, fewer registers on a latency-bound pass).
+	winrt::com_ptr<ID3D11ComputeShader> csVolCubemapWithoutStorm, csVolCubemapWeather;
 	winrt::com_ptr<ID3D11ComputeShader> csVolAmbientSH = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientReduce;
 	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientLighting = nullptr;

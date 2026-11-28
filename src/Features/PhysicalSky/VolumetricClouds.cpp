@@ -845,6 +845,8 @@ void PhysicalSky::CompileVolumetricShaders()
 		ShaderInfo{ &csCloudShadowMeanVolcanic, "Volumetrics.cs.hlsl", { { "VOLCANIC_STORMS_ONLY", "" } }, "buildCloudShadowMean" },
 		ShaderInfo{ &csCloudShadowMeanVoxel, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "buildCloudShadowMean" },
 		ShaderInfo{ &csVolCubemap, "Volumetrics.cs.hlsl", { { "CLOUD_REFLECTION", "" } }, "renderCubemap" },
+		ShaderInfo{ &csVolCubemapWithoutStorm, "Volumetrics.cs.hlsl", { { "CLOUD_REFLECTION", "" }, { "NO_CLOUD_STORMS", "" } }, "renderCubemap" },
+		ShaderInfo{ &csVolCubemapWeather, "Volumetrics.cs.hlsl", { { "CLOUD_REFLECTION", "" }, { "NO_CLOUD_STORMS", "" }, { "NO_LOCAL_NDF", "" } }, "renderCubemap" },
 		ShaderInfo{ &csCloudCrossSection, "CloudCrossSection.cs.hlsl", {} },
 		ShaderInfo{ &csLightningQuery, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "findLightningSource" },
 		ShaderInfo{ &csLightningComposite, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "compositeLightning" },
@@ -1978,7 +1980,16 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		auto* stormMotionOutput = texVolCubeStormMotion->uav.get();
 		context->CSSetUnorderedAccessViews(7, 1, &stormMotionOutput, nullptr);
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		context->CSSetShader(voxelActive ? csVolCubemapVoxel.get() : (cloudStormManager.VolcanicOnly() && csVolCubemapVolcanic ? csVolCubemapVolcanic.get() : csVolCubemap.get()), nullptr, 0);
+		ID3D11ComputeShader* cubeShader = csVolCubemap.get();
+		if (voxelActive)
+			cubeShader = csVolCubemapVoxel.get();
+		else if (cloudData.stormCount == 0u) {
+			auto* stormFree = cloudData.localNdfAltitude.z <= 0.f ? csVolCubemapWeather.get() : csVolCubemapWithoutStorm.get();
+			if (stormFree)
+				cubeShader = stormFree;
+		} else if (cloudStormManager.VolcanicOnly() && csVolCubemapVolcanic)
+			cubeShader = csVolCubemapVolcanic.get();
+		context->CSSetShader(cubeShader, nullptr, 0);
 		globals::profiler->BeginPass("PhysicalSky::VolumetricCubemap");
 		context->Dispatch(kVolCubeSize / 4u, kVolCubeSize / 4u, 6);
 		globals::profiler->EndPass();

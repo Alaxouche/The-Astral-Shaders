@@ -13,7 +13,10 @@ namespace InteriorSunOpenings
 		constexpr UINT kGroupSize = 8;
 		constexpr UINT kReduction = 4;
 		constexpr UINT kMaximumGrid = 1024;
-		constexpr float kDirectionToleranceSquared = 1.0e-10f;
+		// A grid fitted along an older sun direction misplaces a shell point by about angle * depth.
+		// Refit only once that error reaches this fraction of a grid cell; the sun moves ~2e-5 rad a
+		// frame at the default timescale, so a fixed 1e-5 rad tolerance rebuilt the openings every frame.
+		constexpr float kRefitCellFraction = 0.25f;
 
 		struct alignas(16) Constants
 		{
@@ -214,7 +217,8 @@ namespace InteriorSunOpenings
 				failed = true;
 				return false;
 			}
-			if (fitDirty || width != minimumWidth || (direction - ray).LengthSquared() > kDirectionToleranceSquared)
+			const float tolerance = depthRange > 0 ? kRefitCellFraction * pitch / depthRange : 0.0f;
+			if (fitDirty || width != minimumWidth || (direction - ray).LengthSquared() > tolerance * tolerance)
 				FitGrid(ray, minimumWidth);
 		} catch (const std::exception& e) {
 			logger::error("[Interior Sun] Could not prepare physical opening detection: {}", e.what());

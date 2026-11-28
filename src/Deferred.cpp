@@ -816,7 +816,7 @@ ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 
 		if (globals::features::screenSpaceGI.loaded) {
 			defines.push_back({ "SSGI", nullptr });
-			if (globals::features::screenSpaceGI.settings.EnableSH && globals::features::screenSpaceGI.settings.EnableGI)
+			if (globals::features::screenSpaceGI.UsesSH())
 				defines.push_back({ "SSGI_SH", nullptr });
 		}
 
@@ -861,7 +861,7 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 
 		if (globals::features::screenSpaceGI.loaded) {
 			defines.push_back({ "SSGI", nullptr });
-			if (globals::features::screenSpaceGI.settings.EnableSH && globals::features::screenSpaceGI.settings.EnableGI)
+			if (globals::features::screenSpaceGI.UsesSH())
 				defines.push_back({ "SSGI_SH", nullptr });
 		}
 

@@ -119,7 +119,11 @@ void Profiler::BeginPass(std::string_view name)
 	if (!frameActive)
 		BeginFrame();
 
-	if (frameActive) {
+	// A pass opened inside another belongs to the outer one: timing it in the same slot would
+	// drop the outer pass and leave the outer work after the inner pass untimed.
+	if (frameActive && passOpen) {
+		nestedDepth++;
+	} else if (frameActive) {
 		auto& frame = frames[writeFrame];
 		if (frame.activeCount < kMaxTimers) {
 			auto& timer = frame.timers[frame.activeCount];
@@ -141,7 +145,9 @@ void Profiler::EndPass()
 	if (!initialized || !context)
 		return;
 
-	if (frameActive) {
+	if (frameActive && nestedDepth > 0) {
+		nestedDepth--;
+	} else if (frameActive) {
 		auto& frame = frames[writeFrame];
 		if (frame.activeCount < kMaxTimers && std::exchange(passOpen, false)) {
 			auto& timer = frame.timers[frame.activeCount];
@@ -203,6 +209,7 @@ void Profiler::EndFrame()
 
 	frameActive = false;
 	passOpen = false;
+	nestedDepth = 0;
 	context->End(frames[writeFrame].disjoint.get());
 	writeFrame = (writeFrame + 1) % kFrameLatency;
 	pendingFrames++;
@@ -239,7 +246,8 @@ void Profiler::CollectResults()
 		activeCpuTotalMs = 0.0f;
 
 		// A skip needs no GPU timing, so it counts on disjoint frames too. A pass that began this frame ran, timed or not.
-		if (!frame.overflowed) {
+		// Timed frames zero every pass that did not run below; this only covers disjoint frames.
+		if (!frame.overflowed && disjointData.Disjoint) {
 			const auto ran = std::span(frame.timers).first(frame.activeCount);
 			for (const auto& name : std::span(frame.skipped.names).first(frame.skipped.count)) {
 				auto it = knownTimerIndex.find(name);
@@ -286,6 +294,18 @@ void Profiler::CollectResults()
 			known.gpu.PushSample(data.gpuMs);
 			known.cpu.PushSample(data.cpuMs);
 			known.lastSampleFrame = collectedFrames;
+		}
+
+		// A pass that skipped this frame cost nothing in it. Without the zero, a pass that runs one
+		// frame in six (cubemap stages, occlusion captures) would report six frames of work per frame.
+		// lastSampleFrame stays, so a pass that stopped running still retires.
+		if (!frame.overflowed) {
+			for (auto& known : knownTimers) {
+				if (!activeTimers.contains(known.name)) {
+					known.gpu.PushSample(0.0f);
+					known.cpu.PushSample(0.0f);
+				}
+			}
 		}
 	}
 

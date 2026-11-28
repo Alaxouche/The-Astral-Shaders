@@ -52,6 +52,12 @@ void CloudShadows::RestoreDefaultSettings()
 	settings = {};
 }
 
+bool CloudShadows::IsRedundant() const
+{
+	const auto& sky = globals::features::physicalSky;
+	return loaded && sky.loaded && sky.VolumetricCloudsEnabled() && !sky.settings.enableVanillaClouds;
+}
+
 CloudShadows::Settings CloudShadows::GetCommonBufferData()
 {
 	if (!loaded)
@@ -68,6 +74,10 @@ CloudShadows::Settings CloudShadows::GetCommonBufferData()
 			data.Opacity = 0.0f;
 		}
 	}
+
+	// The occlusion is empty while redundant; zero opacity lets the shading skip the lookup.
+	if (IsRedundant())
+		data.Opacity = 0.0f;
 
 	return data;
 }
@@ -240,6 +250,9 @@ void CloudShadows::ModifySky(RE::BSRenderPass* Pass)
 	if (skyProperty->uiSkyObjectType != RE::BSSkyShaderProperty::SkyObject::SO_CLOUDS)
 		return;
 
+	if (IsRedundant())
+		return;
+
 	int layer = FindCloudLayer(Pass);
 	if (layer < 0)
 		return;
@@ -260,6 +273,24 @@ void CloudShadows::ReflectionsPrepass()
 			return;
 
 		auto context = globals::d3d::context;
+
+		if (IsRedundant()) {
+			// Effects11 sun rays read the occlusion without the opacity, so it must hold "no cloud".
+			if (!occlusionClearedWhileRedundant) {
+				float black[4] = { 0, 0, 0, 0 };
+				for (auto& layerRTVs : cloudShadowLayerRTVs)
+					for (auto* rtv : layerRTVs)
+						if (rtv)
+							context->ClearRenderTargetView(rtv, black);
+				context->CopyResource(texCubemapCloudOccCopy->resource.get(), texCloudShadowLayers[kMaxCloudLayers - 1]->resource.get());
+				occlusionClearedWhileRedundant = true;
+			}
+			ID3D11ShaderResourceView* srv = texCubemapCloudOccCopy->srv.get();
+			context->PSSetShaderResources(25, 1, &srv);
+			context->CSSetShaderResources(25, 1, &srv);
+			return;
+		}
+		occlusionClearedWhileRedundant = false;
 
 		globals::profiler->BeginPass("CloudShadows::OcclusionCopy");
 		// No cloud layer draws, so nothing would overwrite the last weather's occlusion

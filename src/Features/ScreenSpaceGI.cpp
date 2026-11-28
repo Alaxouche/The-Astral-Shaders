@@ -633,7 +633,7 @@ void ScreenSpaceGI::SetupNRDResources()
 	hasMultiBounceHistory = false;
 	hasFullResolutionMultiBounceHistory = false;
 	multiBounceHistoryUsesNRDOutput = false;
-	const bool useSH = settings.EnableGI && settings.EnableSH;
+	const bool useSH = UsesSH();
 	const bool modeChanged = nrdReblurUsesSH != useSH || !texNRDInput;
 	if (nrdReblurUsesSH != useSH)
 		recompileFlag = true;
@@ -756,7 +756,7 @@ void ScreenSpaceGI::CompileComputeShaders()
 
 	for (auto& info : shaderInfos) {
 		if (info.programPtr == &compositeCompute) {
-			if (settings.EnableSH && settings.EnableGI)
+			if (UsesSH())
 				info.defines.push_back({ "SSGI_SH", "" });
 			if (globals::features::terrainBlending.loaded)
 				info.defines.push_back({ "TERRAIN_BLENDING", "" });
@@ -765,7 +765,7 @@ void ScreenSpaceGI::CompileComputeShaders()
 
 		if (settings.EnableGI)
 			info.defines.push_back({ "GI", "" });
-		if (settings.EnableSH && settings.EnableGI)
+		if (UsesSH())
 			info.defines.push_back({ "SSGI_SH", "" });
 		if (tracedQuarterRes)
 			info.defines.push_back({ "SSGI_QUARTER", "" });
@@ -795,7 +795,7 @@ bool ScreenSpaceGI::CanDenoise() const
 
 bool ScreenSpaceGI::ShadersOK()
 {
-	const bool useSH = settings.EnableGI && settings.EnableSH;
+	const bool useSH = UsesSH();
 	return texNoise && texWorkingDepth && texRadiance && texNormal && texNRDInput &&
 	       prefilterDepthsCompute && prefilterRadianceCompute && prefilterNormalCompute && giCompute &&
 	       (!settings.EnableGI || compositeCompute) && (!useSH || texNRDInputSH1);
@@ -850,7 +850,7 @@ void ScreenSpaceGI::DrawSSGI()
 	if (BSImagespaceShaderISSAOBlurH)
 		BSImagespaceShaderISSAOBlurH->enableSAO = settings.EnableVanillaSSAO;
 
-	const bool useSH = settings.EnableGI && settings.EnableSH;
+	const bool useSH = UsesSH();
 	const bool trackMultiBounce = settings.EnableGI && settings.EnableMultiBounce;
 	uint32_t nrdWidth = 0;
 	uint32_t nrdHeight = 0;
@@ -1192,7 +1192,7 @@ ID3D11ShaderResourceView* ScreenSpaceGI::GetDiffuseOutputTexture()
 
 ID3D11ShaderResourceView* ScreenSpaceGI::GetDiffuseSH1Texture()
 {
-	if (!outputReady || !loaded || !settings.Enabled || !settings.EnableGI || !settings.EnableSH)
+	if (!outputReady || !loaded || !settings.Enabled || !UsesSH())
 		return nullptr;
 	if (settings.EnableREBLUR && nrdReblur.IsValid() && globals::features::nrd.loaded && globals::features::nrd.AreGuidesReady() && texNRDOutputSH1)
 		return texNRDOutputSH1->srv.get();

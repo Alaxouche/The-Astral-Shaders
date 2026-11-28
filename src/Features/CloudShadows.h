@@ -61,6 +61,15 @@ public:
 	int previouslyRenderedSide = -1;
 	/** @brief Set once the occlusion has been cleared for a weather without cloud layers. */
 	bool occlusionClearedWithoutClouds = false;
+	/** @brief Set once the occlusion has been cleared after Physical Sky took the clouds over (IsRedundant). */
+	bool occlusionClearedWhileRedundant = false;
+
+	/**
+	 * @brief True while Physical Sky's volumetric clouds replace the hidden vanilla layers.
+	 * The layers then draw with zero alpha, so their occlusion is empty and the capture, copies and
+	 * shading reads would only produce "no cloud"; they are skipped and the occlusion kept cleared.
+	 */
+	bool IsRedundant() const;
 
 	ID3D11BlendState* cloudShadowBlendState = nullptr;
 

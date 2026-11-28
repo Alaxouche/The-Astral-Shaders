@@ -250,6 +250,8 @@ private:
 	bool initialized = false;
 	bool frameActive = false;
 	bool passOpen = false;
+	// Passes begun while another was open; they are folded into the outer pass.
+	uint32_t nestedDepth = 0;
 	// Ring was full at BeginFrame; the whole frame is unprofiled.
 	bool frameSkipped = false;
 	static double QpcTicksToMs();

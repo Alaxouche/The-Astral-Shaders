@@ -62,6 +62,12 @@ public:
 	/** @brief Checks whether all required compute shaders and the noise texture loaded successfully. */
 	bool ShadersOK();
 	bool CanDenoise() const;
+	/**
+	 * @brief True when the tracer stores the SH directional moment (SH1).
+	 * Only REBLUR reads SH1: without it the composite and AO read SH0 alone, which packs exactly
+	 * like the non-SH output, so the SH1 target, its writes and the direction maths are skipped.
+	 */
+	bool UsesSH() const { return settings.EnableGI && settings.EnableSH && settings.EnableREBLUR; }
 
 	/** @brief Executes the full SSGI pipeline: depth prefilter, radiance fetch, GI, and denoising. */
 	void DrawSSGI();
