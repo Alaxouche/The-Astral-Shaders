@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include <zlib.h>
 
+#include "LoadWatchdog.h"
 #include "Utils/WinApi.h"
 
 namespace
@@ -464,7 +465,7 @@ std::vector<RE::TESWorldSpace*> WaterCache::FindStaleWorldSpaces()
 
 bool WaterCache::RegenerateCaches()
 {
-	logger::info("[Unified Water] [Cache] Clearing and regenerating caches...");
+	LoadWatchdog::SetStep("clearing old worldspace caches", "file access to the water cache folder is blocked (mod manager virtual file system or antivirus)");
 
 	namespace fs = std::filesystem;
 	const fs::path dir = Util::PathHelpers::GetUnifiedWaterCachePath();
@@ -494,6 +495,8 @@ bool WaterCache::RegenerateCaches()
 bool WaterCache::LoadCaches()
 {
 	const auto t0 = std::chrono::steady_clock::now();
+
+	LoadWatchdog::SetStep("loading worldspace caches", "a cache file in the water cache folder can't be read");
 
 	auto worldSpaces = GetValidWorldSpaces();
 
@@ -607,6 +610,8 @@ bool WaterCache::GenerateCaches(const std::vector<RE::TESWorldSpace*>& worldSpac
 	async.failed.store(false);
 	buildProgress.Start(static_cast<uint32_t>(worldSpaces.size()));
 	async.running.store(true);
+	// Published before the monitor starts so it cannot overwrite the monitor's own loading step
+	LoadWatchdog::SetStep("building worldspace caches", "the worldspace with a 'Building disk cache' line but no 'Cache generated' line is stuck; check the plugins that edit it");
 
 	logger::info("[Unified Water] [Cache] Starting async disk cache build for {} WorldSpaces on {} threads", buildProgress.total.load(), threads);
 
@@ -1140,7 +1145,7 @@ bool WaterCache::BuildDiskCache(RE::TESWorldSpace* worldSpace, DiskCache& diskCa
 		return true;
 	}
 
-	logger::debug("[Unified Water] [Cache] {}: Building disk cache...", editorID.c_str());
+	logger::info("[Unified Water] [Cache] {}: Building disk cache...", editorID.c_str());
 
 	const auto files = worldSpace->sourceFiles.array;
 
