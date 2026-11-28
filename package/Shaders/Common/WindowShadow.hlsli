@@ -3,9 +3,20 @@
 
 namespace WindowShadow
 {
-	Texture2D<float> NearEntry : register(t110);
-	Texture2D<float> FarEntry : register(t111);
-	Texture2D<float> DistantEntry : register(t112);
+// Engine compute shaders (volumetric lighting) read Physical Sky's cloud shadow volume at t112, so the
+// receivers move to t120-t122 there; InteriorSun::BindVolumetricWindowShadows binds them per dispatch.
+#if defined(CSHADER)
+#	define WINDOW_SHADOW_NEAR t120
+#	define WINDOW_SHADOW_FAR t121
+#	define WINDOW_SHADOW_DISTANT t122
+#else
+#	define WINDOW_SHADOW_NEAR t110
+#	define WINDOW_SHADOW_FAR t111
+#	define WINDOW_SHADOW_DISTANT t112
+#endif
+	Texture2D<float> NearEntry : register(WINDOW_SHADOW_NEAR);
+	Texture2D<float> FarEntry : register(WINDOW_SHADOW_FAR);
+	Texture2D<float> DistantEntry : register(WINDOW_SHADOW_DISTANT);
 	Texture2D<float> CasterEntry : register(t113);
 
 	// Positive floats sort by depth under MAX blending. The low bit records whether the selected pane admits sun.

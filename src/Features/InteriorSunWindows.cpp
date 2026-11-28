@@ -12,11 +12,13 @@
 
 namespace
 {
-	// Must match WindowShadow.hlsli. t110-t113 are free in every Lighting, Utility and volumetric
-	// lighting permutation; other features bind them only in the compute stage, so the compute
-	// copy is rebound right before ISVolumetricLightingGenerateCS (BindVolumetricWindowShadows).
+	// Must match WindowShadow.hlsli. t110-t113 are free in every Lighting and Utility permutation;
+	// other features bind them only in the compute stage. The volumetric lighting shader reads its
+	// receivers at t120-t122 instead, rebound around ISVolumetricLightingGenerateCS.
 	constexpr UINT kReceiverSlot = 110;
 	constexpr UINT kCasterSlot = 113;
+	// WindowShadow.hlsli CSHADER receivers: the volumetric lighting shader reads Physical Sky's t112.
+	constexpr UINT kComputeReceiverSlot = 120;
 	constexpr size_t kCascadeCount = kCasterSlot - kReceiverSlot;
 	constexpr wchar_t kShader[] = L"Data\\Shaders\\InteriorSun\\WindowShadow.hlsl";
 	constexpr auto kRescanInterval = std::chrono::seconds(2);
@@ -685,7 +687,7 @@ void InteriorSun::BindVolumetricWindowShadows(bool bind)
 	if (!windows.receiverBound)
 		return;
 	ID3D11ShaderResourceView* none[kCascadeCount]{};
-	globals::d3d::context->CSSetShaderResources(kReceiverSlot, UINT(kCascadeCount), bind ? windows.receiverEntries.data() : none);
+	globals::d3d::context->CSSetShaderResources(kComputeReceiverSlot, UINT(kCascadeCount), bind ? windows.receiverEntries.data() : none);
 }
 
 void InteriorSun::OnSceneTransitionReset(bool)
