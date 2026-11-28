@@ -76,6 +76,18 @@ struct ActorSnow : Feature
 	void UpdatePermutation(RE::BSRenderPass* a_pass);
 
 private:
+	/** @brief Which rule set an actor's snow rate on its last update, shown in the Debug section. */
+	enum class Condition : std::uint8_t
+	{
+		NotAffected,
+		Swimming,
+		Interior,
+		NearFire,
+		Snowfall,
+		Rain,
+		Clear,
+	};
+
 	struct ActorState
 	{
 		float amount = 0.0f;
@@ -85,6 +97,7 @@ private:
 		float seed = 0.0f;
 		std::uint32_t frame = UINT32_MAX;
 		bool isNPC = false;
+		Condition condition = Condition::Clear;
 		float4 output{ 0.0f, 0.0f, 0.0f, 0.0f };
 	};
 
@@ -97,6 +110,10 @@ private:
 	float snowfall = 0.0f;
 	float rainfall = 0.0f;
 	bool snowyGround = false;
+	// Debug only, not saved: every actor drawn fully covered, to tell a rendering fault from the weather rules.
+	bool debugForceSnow = false;
+	std::uint32_t snowyActors = 0;
+	std::uint32_t snowyActorsFrame = UINT32_MAX;
 
 	void UpdateScene();
 	/** @brief Snow Cover's ground snow at the actor, 0 to 1; 0 where Snow Cover has no snow map. */

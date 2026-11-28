@@ -787,6 +787,10 @@ NDFInfo sampleNDF(float2 worldXY, float2 anchoredXY, float profileAltitude)
 	ndf.height_fraction = saturate((profileAltitude - minAltitude) / (maxAltitude - minAltitude));
 	const float3 model = SampleWeatherCloudModel(worldXY, anchoredXY, ndf.height_fraction, info);
 	ndf.coverage = model.r;
+	// Astral, keep on syncs: weather coverage factor from PhysicalSky::UpdateWeatherClouds (middleShape.y, 0 = off).
+	// Below 1 only the map's densest clouds remain (clear sky), above 1 the whole sky fills in (rain, snow).
+	const float weatherCoverage = info.middleShape.y > 0.0 ? info.middleShape.y : 1.0;
+	ndf.coverage = saturate((ndf.coverage + weatherCoverage - 1.0) / weatherCoverage);
 	if (ndf.coverage < 1e-8)
 		return ndf;
 	ndf.in_layer = true;

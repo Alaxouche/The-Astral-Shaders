@@ -161,7 +161,10 @@ float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 
 	const auto* cell = a_actor->GetParentCell();
 	const bool interior = !cell || cell->IsInteriorCell();
-	const bool inWater = a_actor->IsInWater();
+	// Swimming, not TESObjectREFR::IsInWater: that compares the cell's water height with the feet and is true
+	// on land wherever a cell's water plane sits above the ground, which washed the snow off every 3 s.
+	const auto* actorState = a_actor->AsActorState();
+	const bool inWater = actorState && actorState->IsSwimming();
 	const bool nearFire = !interior && !inWater && IsNearFire(a_actor->GetPosition());
 	const bool exposed = wanted && !interior && !inWater && !nearFire;
 	state.ground = exposed ? GetGroundSnow(a_actor) : 0.0f;
@@ -176,20 +179,29 @@ float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 
 	// Signed rate in amount per second: positive settles, negative melts.
 	float rate = 0.0f;
-	if (!wanted || inWater)
+	if (!wanted) {
 		rate = -1.0f / kWaterWashTime;
-	else if (interior)
+		state.condition = Condition::NotAffected;
+	} else if (inWater) {
+		rate = -1.0f / kWaterWashTime;
+		state.condition = Condition::Swimming;
+	} else if (interior) {
 		rate = -1.0f / settings.IndoorMeltTime;
-	else if (nearFire)
+		state.condition = Condition::Interior;
+	} else if (nearFire) {
 		rate = -1.0f / settings.FireMeltTime;
-	else if (snowfall > 0.0f)
+		state.condition = Condition::NearFire;
+	} else if (snowfall > 0.0f) {
 		rate = snowfall / settings.AccumulationTime - rainfall / settings.RainMeltTime;
-	else if (rainfall > 0.0f)
+		state.condition = Condition::Snowfall;
+	} else if (rainfall > 0.0f) {
 		rate = -rainfall / settings.RainMeltTime;
-	else if (state.amount > dusting)
-		rate = -1.0f / settings.ClearSkyMeltTime;
-	else
-		rate = 0.5f / settings.AccumulationTime;  // snow blown about on snowy ground settles up to the dusting
+		state.condition = Condition::Rain;
+	} else {
+		// Snow blown about on snowy ground settles up to the dusting; above it, the snow melts slowly.
+		rate = state.amount > dusting ? -1.0f / settings.ClearSkyMeltTime : 0.5f / settings.AccumulationTime;
+		state.condition = Condition::Clear;
+	}
 
 	float amount = state.amount + rate * elapsed;
 	// The dry clear-sky cases settle on the dusting instead of crossing it.
@@ -200,7 +212,16 @@ float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 	const float slushStep = std::min(elapsed / kSlushTime, 1.0f);
 	state.slush += (slushTarget - state.slush) * slushStep;
 
-	state.output = state.amount > 0.0f ? float4(state.amount, state.seed, state.slush, settings.Strength) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+	if (debugForceSnow && wanted)
+		state.output = float4(1.0f, state.seed, 0.0f, 1.0f);
+	else
+		state.output = state.amount > 0.0f ? float4(state.amount, state.seed, state.slush, settings.Strength) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+	if (snowyActorsFrame != frame) {
+		snowyActorsFrame = frame;
+		snowyActors = 0;
+	}
+	if (state.output.x > 0.0f)
+		++snowyActors;
 	return state.output;
 }
 
@@ -258,12 +279,40 @@ void ActorSnow::DrawDebugSection()
 		return;
 
 	ImGui::Text(T(TKEY("debug_snowfall"), "Snowfall: %.2f  Rain: %.2f"), snowfall, rainfall);
-	ImGui::Text(T(TKEY("debug_tracked"), "Tracked actors: %u"), static_cast<std::uint32_t>(actors.size()));
+	ImGui::Text(T(TKEY("debug_tracked_snowy"), "Tracked actors: %u, drawn with snow last frame: %u"), static_cast<std::uint32_t>(actors.size()), snowyActors);
 	ImGui::Text("%s", snowyGround ? T(TKEY("debug_snow_cover_on"), "Snow Cover ground snow: used") : T(TKEY("debug_snow_cover_off"), "Snow Cover ground snow: not available here"));
 	if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-		if (auto it = actors.find(player->GetFormID()); it != actors.end())
+		if (auto it = actors.find(player->GetFormID()); it != actors.end()) {
 			ImGui::Text(T(TKEY("debug_player_ground"), "Player snow: %.2f  slush: %.2f  ground: %.2f"), it->second.amount, it->second.slush, it->second.ground);
+			const char* condition = T(TKEY("debug_condition_clear"), "clear sky");
+			switch (it->second.condition) {
+			case Condition::NotAffected:
+				condition = T(TKEY("debug_condition_not_affected"), "not affected (Who settings)");
+				break;
+			case Condition::Swimming:
+				condition = T(TKEY("debug_condition_swimming"), "swimming");
+				break;
+			case Condition::Interior:
+				condition = T(TKEY("debug_condition_interior"), "interior");
+				break;
+			case Condition::NearFire:
+				condition = T(TKEY("debug_condition_fire"), "near a fire");
+				break;
+			case Condition::Snowfall:
+				condition = T(TKEY("debug_condition_snowfall"), "snowfall");
+				break;
+			case Condition::Rain:
+				condition = T(TKEY("debug_condition_rain"), "rain");
+				break;
+			default:
+				break;
+			}
+			ImGui::Text(T(TKEY("debug_player_condition"), "Player condition: %s"), condition);
+		}
 	}
+	ImGui::Checkbox(T(TKEY("debug_force_snow"), "Force Full Snow"), &debugForceSnow);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("debug_force_snow_tooltip"), "Draws every affected actor fully covered, whatever the weather. If nothing shows with this on, the problem is in the rendering, not in the weather rules. Not saved."));
 	if (Util::Button(T(TKEY("debug_clear"), "Clear All Snow")))
 		actors.clear();
 }

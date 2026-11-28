@@ -985,6 +985,73 @@ void CloudStormManager::UpdateLighting(float dropletDiameter)
 	lightingDiameter = dropletDiameter;
 }
 
+void PhysicalSky::UpdateWeatherClouds(double a_elapsed)
+{
+	auto& state = weatherCloudState;
+	const auto& config = weatherClouds;
+	if (!config.enabled) {
+		state = {};
+		return;
+	}
+
+	const auto finiteClamp = [](float a_value, float a_min, float a_max, float a_fallback) {
+		return std::isfinite(a_value) ? std::clamp(a_value, a_min, a_max) : a_fallback;
+	};
+	const auto sanitize = [&](const WeatherCloudClass& a_class) {
+		return WeatherCloudClass{ finiteClamp(a_class.coverage, 0.05f, 3.f, 1.f), finiteClamp(a_class.density, 0.f, 4.f, 1.f),
+			finiteClamp(a_class.cirrus, 0.f, 4.f, 1.f) };
+	};
+	const auto classOf = [&](const RE::TESWeather* a_weather) {
+		using Flag = RE::TESWeather::WeatherDataFlag;
+		if (!a_weather)
+			return sanitize(config.cloudy);
+		if (a_weather->data.flags.any(Flag::kSnow))
+			return sanitize(config.snow);
+		if (a_weather->data.flags.any(Flag::kRainy))
+			return sanitize(config.rain);
+		if (a_weather->data.flags.any(Flag::kCloudy))
+			return sanitize(config.cloudy);
+		if (a_weather->data.flags.any(Flag::kPleasant))
+			return sanitize(config.clear);
+		return sanitize(config.cloudy);
+	};
+
+	// Indoors and on the map the sky is not drawn: keep the last state, so stepping outside does not ease from scratch.
+	const auto* sky = RE::Sky::GetSingleton();
+	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull || !sky->currentWeather)
+		return;
+
+	const float pct = std::isfinite(sky->currentWeatherPct) ? std::clamp(sky->currentWeatherPct, 0.f, 1.f) : 1.f;
+	const WeatherCloudClass from = sky->lastWeather ? classOf(sky->lastWeather) : classOf(sky->currentWeather);
+	const WeatherCloudClass to = classOf(sky->currentWeather);
+	const WeatherCloudClass target{ std::lerp(from.coverage, to.coverage, pct), std::lerp(from.density, to.density, pct),
+		std::lerp(from.cirrus, to.cirrus, pct) };
+
+	// The game's wind, already blended between the two weathers: speed 0..1, angle in radians (world XY).
+	const float windStrength = finiteClamp(sky->windSpeed, 0.f, 1.f, 0.f);
+	const float windAngle = std::isfinite(sky->windAngle) ? sky->windAngle : 0.f;
+	const float lowSpeed = std::lerp(finiteClamp(config.windSpeedCalm, 0.f, 80.f, 2.f), finiteClamp(config.windSpeedStorm, 0.f, 80.f, 30.f), windStrength);
+	const float highSpeed = std::min(lowSpeed * finiteClamp(config.highWindScale, 0.f, 4.f, 1.6f), 80.f);
+	const float2 direction = { std::cos(windAngle), std::sin(windAngle) };
+	const float2 lowTarget = direction * lowSpeed;
+	const float2 highTarget = direction * highSpeed;
+
+	if (!state.valid) {
+		state.current = target;
+		state.lowVelocity = lowTarget;
+		state.highVelocity = highTarget;
+		state.valid = true;
+		return;
+	}
+	const float response = finiteClamp(config.responseTime, 1.f, 300.f, 20.f);
+	const float k = static_cast<float>(-std::expm1(-std::max(a_elapsed, 0.0) / response));
+	state.current.coverage += (target.coverage - state.current.coverage) * k;
+	state.current.density += (target.density - state.current.density) * k;
+	state.current.cirrus += (target.cirrus - state.current.cirrus) * k;
+	state.lowVelocity += (lowTarget - state.lowVelocity) * k;
+	state.highVelocity += (highTarget - state.highVelocity) * k;
+}
+
 void PhysicalSky::UpdateCloudWind()
 {
 	auto* ui = globals::game::ui;
@@ -995,8 +1062,11 @@ void PhysicalSky::UpdateCloudWind()
 		return;
 
 	const auto& layer = settings.cloudLayer;
-	const float2 lowVelocity = CloudVelocity(layer.wind.lowVelocity);
-	const float2 highVelocity = CloudVelocity(layer.wind.highVelocity);
+	UpdateWeatherClouds(elapsed);
+	// Astral: with Clouds Follow the Weather, the game's wind carries the clouds instead of the fixed velocities.
+	const bool weatherWind = weatherClouds.enabled && weatherClouds.followWind && weatherCloudState.valid;
+	const float2 lowVelocity = CloudVelocity(weatherWind ? weatherCloudState.lowVelocity : layer.wind.lowVelocity);
+	const float2 highVelocity = CloudVelocity(weatherWind ? weatherCloudState.highVelocity : layer.wind.highVelocity);
 	volWind.lowOffset[0] += lowVelocity.x * elapsed;
 	volWind.lowOffset[1] += lowVelocity.y * elapsed;
 	volWind.highOffset[0] += highVelocity.x * elapsed;
@@ -1176,6 +1246,12 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 	const CloudMiePhase lowCloudPhase(lighting.dropletDiameter);
 	auto* ndfVoxelNoise = settings.cloudNoise.useVoxelNoise ? voxelCloudManager.Noise() : nullptr;
 
+	// Astral: weather cloud factors (1 when Clouds Follow the Weather is off).
+	const bool weatherDriven = weatherClouds.enabled && weatherCloudState.valid;
+	const float weatherCoverage = weatherDriven ? weatherCloudState.current.coverage : 1.f;
+	const float weatherDensity = weatherDriven ? weatherCloudState.current.density : 1.f;
+	const float weatherCirrus = weatherDriven ? weatherCloudState.current.cirrus : 1.f;
+
 	VolumetricCloudCB cloudData = {
 		.rayMarchRange = KilometersToGameUnits(std::clamp(settings.rayMarchRange, 1.f, 64.f)),
 		.shadowVolumeRange = KilometersToGameUnits(settings.shadowVolumeRange),
@@ -1218,12 +1294,12 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		.cirrusAltitude = KilometersToGameUnits(cirrus.GetAltitudeKm()),
 		.cirrusUvInvSize = 1.f / cirrus.GetUvSize(),
 
-		.cirrusDensityScale = std::max(cirrus.densityScale, 0.f),
+		.cirrusDensityScale = std::max(cirrus.densityScale, 0.f) * weatherCirrus,
 		.cirrusLightThickness = std::max(lighting.cirrusLightThickness, 1.f),
 		.phaseForwardG = std::clamp(lighting.phaseForwardG, 0.f, 0.95f),
 		.phaseBackwardG = std::clamp(lighting.phaseBackwardG, -0.95f, 0.f),
 
-		.lowDensityScale = std::max(low.densityScale, 0.f),
+		.lowDensityScale = std::max(low.densityScale, 0.f) * weatherDensity,
 		.coverageBottomPower = 1.f - 0.75f * std::clamp(low.bottomSpreadScale, 0.f, 1.f),
 		.coverageHeightRange = std::clamp(low.bottomSpreadHeight, 0.001f, 1.f),
 		.bottomDensityPower = 2.f + 4.f * std::clamp(low.bottomSoftness, 0.f, 1.f),
@@ -1260,7 +1336,7 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 			middleWeather && std::isfinite(middle.densityScale) ? std::clamp(middle.densityScale, 0.f, 1.f) : 0.f,
 			Util::Units::GAME_UNIT_TO_M / (16384.f * (std::isfinite(middle.uvSize) ? std::clamp(middle.uvSize, .01f, 100.f) : 1.f)) },
 		.middleShape = { std::isfinite(middle.edgeSoftness) ? std::clamp(middle.edgeSoftness, .01f, .49f) : .1f,
-			0.f,
+			weatherCoverage,  // Astral: low-cloud coverage factor, remapped in Volumetrics.cs.hlsl sampleNDF
 			Util::Units::GAME_UNIT_TO_M / (std::isfinite(middle.detailScale) ? std::clamp(middle.detailScale, 200.f, 4000.f) : 256.f),
 			static_cast<float>(std::min(middle.detailMode, 1u)) },
 		.middleCells = { std::isfinite(middle.cellFrequency) ? std::clamp(middle.cellFrequency, .25f, 16.f) : 2.f,

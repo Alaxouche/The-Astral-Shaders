@@ -41,6 +41,8 @@ UNCATALOGED_PERSISTED_AGGREGATE_TYPES = {
     "DebugSettings",
     # Tonemap ownership switch arbitrated by State::GetTonemapOwner, not a per-scene look.
     "PostProcessing::Settings",
+    # Astral: Physical Sky's weather-driven clouds follow the live weather themselves; scenes must not blend them.
+    "PhysicalSky::WeatherCloudSettings",
 }
 
 PRIMITIVE_TYPES = {

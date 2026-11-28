@@ -84,6 +84,11 @@ void from_json(const nlohmann::json& j, NdfSettings& value)
 	value.localTexelSize = j.value("localTexelSize", 32.f);
 }
 
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(PhysicalSky::WeatherCloudClass, coverage, density, cirrus)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
+	PhysicalSky::WeatherCloudSettings,
+	enabled, clear, cloudy, rain, snow, followWind, windSpeedCalm, windSpeedStorm, highWindScale, responseTime)
+
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	LowCloudSettings,
 	ndfAltitudeOffset,
@@ -650,6 +655,8 @@ void PhysicalSky::DataLoaded()
 void PhysicalSky::RestoreDefaultSettings()
 {
 	settings = {};
+	weatherClouds = {};
+	weatherCloudState = {};
 	// The scene picker mirrors the inputs it seeds from, so it goes back with them.
 	sceneAerosolPicker = {};
 }
@@ -673,6 +680,15 @@ void PhysicalSky::LoadSettings(json& o_json)
 	const auto loadedLoading = settings.aerosolLoading;
 	const auto loadedHumidity = settings.aerosolHumidity;
 	settings = o_json;
+	// Astral: only a document that carries the weather cloud block changes it (scene documents never do).
+	if (auto found = o_json.find("astralWeatherClouds"); found != o_json.end() && found->is_object()) {
+		try {
+			weatherClouds = found->get<WeatherCloudSettings>();
+		} catch (const std::exception& e) {
+			logger::warn("[Physical Sky] Weather clouds settings ignored: {}", e.what());
+			weatherClouds = {};
+		}
+	}
 	settings.cloudBlurRadius = std::clamp(settings.cloudBlurRadius, 0, 2);
 	settings.SanitizeLightning();
 	settings.SanitizePlanet();
@@ -687,6 +703,7 @@ void PhysicalSky::LoadSettings(json& o_json)
 void PhysicalSky::SaveSettings(json& o_json)
 {
 	o_json = settings;
+	o_json["astralWeatherClouds"] = weatherClouds;
 }
 
 Aerosol::Optics PhysicalSky::Settings::GetAerosolOptics() const
@@ -1306,6 +1323,7 @@ void PhysicalSky::SettingsVolumetricClouds()
 			{ camera.x * Util::Units::GAME_UNIT_TO_M, camera.y * Util::Units::GAME_UNIT_TO_M, (camera.z - cbData.zBottom) * Util::Units::GAME_UNIT_TO_M });
 	}
 	DrawCloudMotionSection();
+	DrawWeatherCloudSection();
 	DrawCloudLightingSection();
 	DrawCloudResourcesSection();
 	DrawCloudQualitySection();
@@ -1514,6 +1532,52 @@ void PhysicalSky::DrawCloudMotionSection()
 			T(TKEY("cloud_motion_low_speed"), "Low deck"), speed(wind.lowVelocity),
 			T(TKEY("cloud_motion_high_speed"), "Middle / Cirrus"), speed(wind.highVelocity));
 	}
+}
+
+void PhysicalSky::DrawWeatherCloudSection()
+{
+	auto& weather = weatherClouds;
+	ImGui::SetNextItemOpen(false, ImGuiCond_FirstUseEver);
+	if (!ImGui::CollapsingHeader(T(TKEY("weather_clouds"), "Clouds Follow the Weather"), ImGuiTreeNodeFlags_SpanAvailWidth))
+		return;
+	Util::Text::WrappedSecondary("%s", T(TKEY("weather_clouds_desc"),
+										   "Few clouds under a clear sky, a heavy deck in rain and snow, and cloud travel that follows the game's wind. Applied on top of the cloud settings above, so presets and scenes keep their look in cloudy weather."));
+	ImGui::Checkbox(T(TKEY("weather_clouds_enabled"), "Enabled"), &weather.enabled);
+	if (!weather.enabled)
+		return;
+
+	auto drawClass = [](const char* a_label, WeatherCloudClass& a_class) {
+		ImGui::PushID(a_label);
+		ImGui::SeparatorText(a_label);
+		ImGui::SliderFloat(T(TKEY("weather_clouds_coverage"), "Coverage"), &a_class.coverage, 0.05f, 3.f, "%.2f");
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("weather_clouds_coverage_tooltip"), "1 keeps the cloud map as authored. Lower keeps only its densest clouds, higher fills the sky."));
+		ImGui::SliderFloat(T(TKEY("weather_clouds_density"), "Low Cloud Density"), &a_class.density, 0.f, 4.f, "%.2f");
+		ImGui::SliderFloat(T(TKEY("weather_clouds_cirrus"), "Cirrus Density"), &a_class.cirrus, 0.f, 4.f, "%.2f");
+		ImGui::PopID();
+	};
+	drawClass(T(TKEY("weather_clouds_clear"), "Clear"), weather.clear);
+	drawClass(T(TKEY("weather_clouds_cloudy"), "Cloudy"), weather.cloudy);
+	drawClass(T(TKEY("weather_clouds_rain"), "Rain"), weather.rain);
+	drawClass(T(TKEY("weather_clouds_snow"), "Snow"), weather.snow);
+
+	ImGui::SeparatorText(T(TKEY("weather_clouds_wind"), "Wind"));
+	ImGui::Checkbox(T(TKEY("weather_clouds_follow_wind"), "Follow the Game's Wind"), &weather.followWind);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("weather_clouds_follow_wind_tooltip"), "Clouds drift in the weather's wind direction, faster as the wind picks up. Off uses the velocities of Cloud Motion."));
+	{
+		Util::DisableGuard disable(!weather.followWind);
+		ImGui::SliderFloat(T(TKEY("weather_clouds_wind_calm"), "Speed in Calm Weather"), &weather.windSpeedCalm, 0.f, 40.f, "%.1f m/s");
+		ImGui::SliderFloat(T(TKEY("weather_clouds_wind_storm"), "Speed in a Storm"), &weather.windSpeedStorm, 0.f, 80.f, "%.1f m/s");
+		ImGui::SliderFloat(T(TKEY("weather_clouds_high_wind"), "Middle / Cirrus Speed Factor"), &weather.highWindScale, 0.f, 4.f, "%.2f");
+	}
+	ImGui::SliderFloat(T(TKEY("weather_clouds_response"), "Transition Time"), &weather.responseTime, 1.f, 300.f, "%.0f s");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("weather_clouds_response_tooltip"), "Seconds for the clouds to follow a weather change."));
+
+	const auto& state = weatherCloudState;
+	Util::Text::Secondary(T(TKEY("weather_clouds_now"), "Now: coverage %.2f, density %.2f, cirrus %.2f, low deck %.1f m/s"),
+		state.current.coverage, state.current.density, state.current.cirrus, std::hypot(state.lowVelocity.x, state.lowVelocity.y));
 }
 
 void PhysicalSky::DrawCloudLightingSection()

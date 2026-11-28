@@ -238,6 +238,43 @@ struct PhysicalSky final : public Feature
 		void SanitizePlanet();
 	} settings;
 
+	// Astral, keep on syncs: the low clouds follow the game weather on top of the authored or scene-blended cloud
+	// settings. Saved under its own "astralWeatherClouds" key, so a scene document never carries it.
+	/** @brief One weather class: low-cloud coverage factor (1 = the authored map), extinction and cirrus density multipliers. */
+	struct WeatherCloudClass
+	{
+		float coverage = 1.f;
+		float density = 1.f;
+		float cirrus = 1.f;
+	};
+	struct WeatherCloudSettings
+	{
+		bool enabled = true;
+		WeatherCloudClass clear{ 0.3f, 0.75f, 0.5f };
+		WeatherCloudClass cloudy{ 1.f, 1.f, 1.f };
+		WeatherCloudClass rain{ 1.9f, 1.5f, 1.2f };
+		WeatherCloudClass snow{ 1.7f, 1.3f, 1.f };
+		/** @brief Cloud travel follows the game's wind (direction and strength) instead of the fixed velocities. */
+		bool followWind = true;
+		float windSpeedCalm = 2.f;     // m/s of the low deck in a calm weather
+		float windSpeedStorm = 30.f;   // m/s of the low deck in the windiest weather
+		float highWindScale = 1.6f;    // middle and cirrus layers travel this much faster
+		float responseTime = 20.f;     // seconds to follow a weather change
+	};
+	WeatherCloudSettings weatherClouds;
+	/** @brief The weather cloud values eased toward the current weather, read when the cloud constants are filled. */
+	struct WeatherCloudState
+	{
+		WeatherCloudClass current;
+		float2 lowVelocity = {};
+		float2 highVelocity = {};
+		bool valid = false;
+	};
+	WeatherCloudState weatherCloudState;
+	/** @brief Eases the weather cloud state toward the current weather. Render thread, once per frame. */
+	void UpdateWeatherClouds(double a_elapsed);
+	void DrawWeatherCloudSection();
+
 	struct CbData
 	{
 		// DYNAMIC
