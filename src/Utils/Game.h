@@ -267,4 +267,7 @@ namespace Util
 	{
 		return s[0] | s[1] << 8 | s[2] << 16 | s[3] << 24;
 	}
+
+	/** @brief Stores an NiTransform's rotation and translation in a 3x4 matrix, leaving the scale out. */
+	void StoreTransform3x4NoScale(DirectX::XMFLOAT3X4& Dest, const RE::NiTransform& Source);
 }  // namespace Util

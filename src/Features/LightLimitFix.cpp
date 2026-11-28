@@ -3,6 +3,7 @@
 #include "Effects11.h"
 #include "LightLimitFix/Common.h"
 #include "LightLimitFix/LightAttach.h"
+#include "InteriorSun.h"
 #include "LinearLighting.h"
 #include "PhysicalSky.h"
 #include "Utils/ColorSpace.h"
@@ -1307,6 +1308,9 @@ void LightLimitFix::AddParticleLightsToBuffer(eastl::vector<LightData>& a_lights
 template <int N>
 void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
 {
+	auto& interiorSun = globals::features::interiorSun;
+	if (interiorSun.loaded && interiorSun.ShouldSkipRenderPass(a_pass))
+		return;
 	if (globals::features::lightLimitFix.CheckParticleLights(a_pass, a_technique))
 		func(a_pass, a_technique, a_alphaTest, a_renderFlags);
 }

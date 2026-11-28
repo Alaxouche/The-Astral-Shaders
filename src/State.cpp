@@ -261,6 +261,9 @@ void State::Draw()
 			}
 		}
 
+		if (currentShader && globals::features::interiorSun.loaded)
+			globals::features::interiorSun.OnDraw();
+
 		if (globals::features::performanceOverlay.loaded && globals::features::performanceOverlay.IsOverlayVisible())
 			Debug();
 

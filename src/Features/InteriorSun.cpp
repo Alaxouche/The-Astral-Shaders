@@ -12,7 +12,11 @@
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	InteriorSun::Settings,
 	ForceDoubleSidedRendering,
-	InteriorShadowDistance)
+	InteriorShadowDistance,
+	DetectOpenings,
+	MinimumOpeningWidth,
+	MinimumDepthDrop,
+	MinimumRimCoverage)
 
 void InteriorSun::DrawSettings()
 {
@@ -23,15 +27,21 @@ void InteriorSun::DrawSettings()
 							  "Will prevent most light leaking through unmasked/unprepared interiors at a small performance cost. "));
 	}
 	if (ImGui::SliderFloat(T(TKEY("interior_shadow_distance"), "Interior Shadow Distance"), &settings.InteriorShadowDistance, 1000.0f, 8000.0f)) {
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
-		auto tes = RE::TES::GetSingleton();
-		SetShadowDistance(tes && tes->interiorCell);
+		ApplyInteriorShadowDistance();
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("interior_shadow_distance_tooltip"),
 							  "Sets the distance shadows are rendered at in interiors. "
 							  "Lower values provide higher quality shadows and improved performance but may cause distant interior spaces to light up incorrectly. "));
 	}
+	ImGui::Checkbox(T(TKEY("detect_openings"), "Detect Physical Openings"), &settings.DetectOpenings);
+	ImGui::BeginDisabled(!settings.DetectOpenings);
+	ImGui::SliderFloat(T(TKEY("minimum_opening_width"), "Minimum Opening Width"), &settings.MinimumOpeningWidth, 4.0f, 128.0f, "%.0f");
+	ImGui::SliderFloat(T(TKEY("minimum_depth_drop"), "Minimum Depth Drop"), &settings.MinimumDepthDrop, 8.0f, 512.0f, "%.0f");
+	ImGui::SliderInt(T(TKEY("minimum_rim_coverage"), "Minimum Rim Coverage"), &settings.MinimumRimCoverage, 1, 100, "%d%%");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("minimum_rim_coverage_tooltip"), "Complete an enclosed opening when this percentage of its rim meets Minimum Depth Drop. Lower values admit more of a shallow, angled rim."));
+	ImGui::EndDisabled();
 }
 
 void InteriorSun::LoadSettings(json& o_json)
@@ -39,6 +49,13 @@ void InteriorSun::LoadSettings(json& o_json)
 	settings = o_json;
 	if (!std::isfinite(settings.InteriorShadowDistance) || settings.InteriorShadowDistance <= 0.0f)
 		settings.InteriorShadowDistance = Settings{}.InteriorShadowDistance;
+	if (!std::isfinite(settings.MinimumOpeningWidth))
+		settings.MinimumOpeningWidth = Settings{}.MinimumOpeningWidth;
+	if (!std::isfinite(settings.MinimumDepthDrop))
+		settings.MinimumDepthDrop = Settings{}.MinimumDepthDrop;
+	settings.MinimumOpeningWidth = std::clamp(settings.MinimumOpeningWidth, 4.0f, 128.0f);
+	settings.MinimumDepthDrop = std::clamp(settings.MinimumDepthDrop, 8.0f, 512.0f);
+	settings.MinimumRimCoverage = std::clamp(settings.MinimumRimCoverage, 1, 100);
 	if (gInteriorShadowDistance)
 		*gInteriorShadowDistance = settings.InteriorShadowDistance;
 }
@@ -57,6 +74,7 @@ void InteriorSun::RestoreDefaultSettings()
 
 void InteriorSun::PostPostLoad()
 {
+	stl::write_vfunc<0x25, StartShadowCamera>(RE::VTABLE_BSShaderAccumulator[0]);
 	stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
 
 	// Hooks and patch to enable directional lighting for interiors
@@ -150,6 +168,8 @@ void InteriorSun::DirShadowLightCulling::thunk(RE::BSShadowDirectionalLight* dir
 
 void InteriorSun::BSBatchRenderer_RenderPassImmediately::thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
 {
+	if (globals::features::interiorSun.ShouldSkipRenderPass(a_pass))
+		return;
 	globals::features::interiorSun.UpdateRasterStateCullMode(a_pass, a_technique);
 	func(a_pass, a_technique, a_alphaTest, a_renderFlags);
 }
@@ -160,6 +180,9 @@ RE::BSEventNotifyControl InteriorSun::MenuOpenCloseEventHandler::ProcessEvent(co
 		if (a_event->opening)
 			globals::features::interiorSun.isInteriorWithSun = false;
 	}
+	// Window panes hold scene-graph pointers; the render thread drops them before the next shadow pass.
+	if (a_event->menuName == RE::LoadingMenu::MENU_NAME && a_event->opening)
+		globals::features::interiorSun.sceneTransitionPending = true;
 
 	return RE::BSEventNotifyControl::kContinue;
 }
@@ -245,5 +268,16 @@ void InteriorSun::SetShadowDistance(bool inInterior)
 	using func_t = decltype(SetShadowDistance);
 	static REL::Relocation<func_t> func{ REL::RelocationID(98978, 105631).address() };
 	func(inInterior);
+}
+
+void InteriorSun::ApplyInteriorShadowDistance()
+{
+	if (!gInteriorShadowDistance || !gShadowDistance)
+		return;
+	const bool interior = globals::game::tes && globals::game::tes->interiorCell;
+	if (*gInteriorShadowDistance != settings.InteriorShadowDistance || (interior && *gShadowDistance != settings.InteriorShadowDistance)) {
+		*gInteriorShadowDistance = settings.InteriorShadowDistance;
+		SetShadowDistance(interior);
+	}
 }
 #undef I18N_KEY_PREFIX

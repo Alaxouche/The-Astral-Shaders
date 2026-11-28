@@ -1245,7 +1245,15 @@ namespace Hooks
 						}
 					}
 				}
+				// Interior Sun's window entry maps share t110-t112 with compute passes of other features.
+				const bool volumetricGenerate = CurrentlyDispatchedShader == nullptr && CurrentlyDispatchedComputeShader &&
+				                                CurrentlyDispatchedComputeShader->name == "ISVolumetricLightingGenerateCS"sv &&
+				                                globals::features::interiorSun.loaded;
+				if (volumetricGenerate)
+					globals::features::interiorSun.BindVolumetricWindowShadows(true);
 				func(renderer, shader, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
+				if (volumetricGenerate)
+					globals::features::interiorSun.BindVolumetricWindowShadows(false);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

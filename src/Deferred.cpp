@@ -11,6 +11,7 @@
 
 #include "Features/CSEditor.h"
 #include "Features/CausticLight.h"
+#include "Features/InteriorSun.h"
 #include "Features/CapsuleShadows.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
@@ -893,7 +894,12 @@ void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
 	if (globals::features::snowDeformation.loaded)
 		globals::features::snowDeformation.UpdateFieldOnce();
+	auto& interiorSun = globals::features::interiorSun;
+	if (interiorSun.loaded)
+		interiorSun.PreShadowMaps();
 	func();
+	if (interiorSun.loaded)
+		interiorSun.PostShadowMaps();
 	globals::deferred->EarlyPrepasses();
 };
 

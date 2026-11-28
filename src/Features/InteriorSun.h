@@ -26,17 +26,35 @@ public:
 	virtual void PostPostLoad() override;
 	/** @brief Updates the interior sun state based on the current cell during the early prepass. */
 	virtual void EarlyPrepass() override;
+	/** @brief Prepares window pane shadows before the sun shadow maps render (render thread). */
+	void PreShadowMaps();
+	/** @brief Combines physical openings and binds the window entry maps after the sun shadow maps. */
+	void PostShadowMaps();
+	/** @brief Swaps in the window-clipped caster shader for draws into the current sun cascade. */
+	void OnDraw();
+	/** @brief Returns true for mapped window panes while the sun cascades render; the entry maps replace them. */
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* pass);
+	/** @brief Binds (or clears) the window entry maps for the volumetric lighting generate compute pass. */
+	void BindVolumetricWindowShadows(bool bind);
+	virtual void ClearShaderCache() override;
+	/** @brief Drops the mapped panes of the previous cell on a loading screen. */
+	void OnSceneTransitionReset(bool opening);
 
 	/** @brief Registers the menu open/close event handler for tracking main menu state. */
 	virtual void DataLoaded() override
 	{
 		MenuOpenCloseEventHandler::Register();
+		LoadWindowTextures();
 	}
 
 	struct Settings
 	{
 		bool ForceDoubleSidedRendering = true;
 		float InteriorShadowDistance = 5000;
+		bool DetectOpenings = true;
+		float MinimumOpeningWidth = 16.0f;
+		float MinimumDepthDrop = 64.0f;
+		int MinimumRimCoverage = 60;
 	};
 
 	Settings settings;
@@ -117,7 +135,17 @@ public:
 	bool IsActiveInteriorSun() const { return loaded && isInteriorWithSun.load(); }
 	virtual bool IsCore() const override { return true; };
 
+	/** @brief Set on the main thread when a loading screen opens; consumed on the render thread. */
+	std::atomic<bool> sceneTransitionPending = false;
+
 private:
+	struct StartShadowCamera
+	{
+		static void thunk(RE::BSShaderAccumulator* accumulator, RE::NiCamera* camera);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	void LoadWindowTextures();
+
 	enum class CellFlagExt : uint16_t
 	{
 		kSunlightShadows = 1 << 15,
@@ -147,4 +175,5 @@ private:
 	void PopulateReplacementJobArrays(RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays);
 
 	static void SetShadowDistance(bool inInterior);
+	void ApplyInteriorShadowDistance();
 };
