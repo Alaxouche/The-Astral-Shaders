@@ -89,6 +89,14 @@ void VolumetricShadows::CopyShadowLightData()
 			return;
 		}
 
+		// Every shadow-mask draw lands here, but the sun cascades do not change within a frame:
+		// downsample and blur them once, then rebind the result.
+		const uint32_t frame = globals::state->frameCount;
+		if (copiedFrame == frame && shadowCopySRV) {
+			SetSharedShadowMapSRV(context, shadowCopySRV);
+			return;
+		}
+
 		context->PSGetShaderResources(4, 1, &shadowView);
 
 		// Downsample shadow texture array to fixed 512x512 (mip1: 256x256)
@@ -319,6 +327,7 @@ void VolumetricShadows::CopyShadowLightData()
 
 		auto* srv = shadowView ? (shadowCopySRV ? shadowCopySRV : shadowView) : nullptr;
 		SetSharedShadowMapSRV(context, srv);
+		copiedFrame = srv && srv == shadowCopySRV ? frame : UINT32_MAX;
 
 		if (shadowView)
 			shadowView->Release();

@@ -1,4 +1,5 @@
 #include "LandscapeSeams.h"
+#include "GpuPass.h"
 
 #include "Features/TerrainHelper.h"
 #include "Globals.h"
@@ -897,8 +898,10 @@ struct LandscapeSeams::Hooks
 	{
 		static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, uint32_t a_renderFlags)
 		{
-			if (a_pass != nullptr && ((a_pass->passEnum - LightingTechniqueStart) & SeamsFlag) != 0)
+			if (a_pass != nullptr && ((a_pass->passEnum - LightingTechniqueStart) & SeamsFlag) != 0) {
+				CS_CPU_COUNTER("LandscapeSeams::CPU Draw Hooks");
 				globals::features::landscapeSeams.Bind(a_pass->geometry);
+			}
 			func(a_shader, a_pass, a_renderFlags);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

@@ -7,6 +7,8 @@
 #include "Profiler.h"
 #include "State.h"
 
+#include <array>
+#include <atomic>
 #include <mutex>
 #include <set>
 #include <string>
@@ -101,4 +103,101 @@ ScopedGpuPass::~ScopedGpuPass()
 #endif
 	if (profilerActive && globals::profiler)
 		globals::profiler->EndPass();
+}
+
+namespace ProfilerCpu
+{
+	namespace
+	{
+		struct Slot
+		{
+			std::string name;
+			std::atomic<int64_t> ticks{ 0 };
+		};
+
+		struct Registry
+		{
+			std::mutex mutex;
+			std::array<Slot, kMaxCounters> slots;
+			std::atomic<uint32_t> count{ 0 };
+		};
+
+		Registry& GetRegistry()
+		{
+			static Registry registry;
+			return registry;
+		}
+
+		thread_local Scope* innermost = nullptr;
+
+		int64_t Now()
+		{
+			LARGE_INTEGER now;
+			QueryPerformanceCounter(&now);
+			return now.QuadPart;
+		}
+	}
+
+	CounterId Register(std::string_view name)
+	{
+		auto& registry = GetRegistry();
+		std::scoped_lock lock(registry.mutex);
+		const uint32_t count = registry.count.load(std::memory_order_relaxed);
+		for (uint32_t i = 0; i < count; i++)
+			if (registry.slots[i].name == name)
+				return static_cast<CounterId>(i);
+		if (count >= kMaxCounters)
+			return kInvalidCounter;
+		registry.slots[count].name.assign(name);
+		registry.count.store(count + 1, std::memory_order_release);
+		// Lets a feature with only CPU counters show its cost chip
+		GpuPassCapabilities::Register(name);
+		return static_cast<CounterId>(count);
+	}
+
+	bool Enabled()
+	{
+		auto* profiler = globals::profiler;
+		return profiler && profiler->IsActive();
+	}
+
+	void NoteChildTicks(int64_t ticks)
+	{
+		if (innermost)
+			innermost->children += ticks;
+	}
+
+	void Drain(const std::function<void(std::string_view, int64_t)>& a_visit)
+	{
+		auto& registry = GetRegistry();
+		const uint32_t count = registry.count.load(std::memory_order_acquire);
+		for (uint32_t i = 0; i < count; i++) {
+			const int64_t ticks = registry.slots[i].ticks.exchange(0, std::memory_order_relaxed);
+			if (ticks > 0)
+				a_visit(registry.slots[i].name, ticks);
+		}
+	}
+
+	Scope::Scope(CounterId a_id)
+	{
+		if (a_id == kInvalidCounter || !Enabled())
+			return;
+		id = a_id;
+		parent = innermost;
+		innermost = this;
+		start = Now();
+	}
+
+	Scope::~Scope()
+	{
+		if (id == kInvalidCounter)
+			return;
+		const int64_t elapsed = Now() - start;
+		innermost = parent;
+		if (parent)
+			parent->children += elapsed;
+		const int64_t own = elapsed - children;
+		if (own > 0)
+			GetRegistry().slots[id].ticks.fetch_add(own, std::memory_order_relaxed);
+	}
 }

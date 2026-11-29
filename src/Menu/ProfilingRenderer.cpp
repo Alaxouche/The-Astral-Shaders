@@ -215,7 +215,8 @@ void ProfilingRenderer::RenderGraph()
 
 	double accumulated = 0.0;
 	for (const auto& result : results) {
-		if (!result.valid)
+		// CPU cost counters have no GPU time
+		if (!result.valid || (result.cpuOnly && !cpuMode))
 			continue;
 
 		float timeMs = cpuMode ? result.cpuTimeMs : result.gpuTimeMs;
@@ -393,7 +394,7 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle)
 		std::unordered_map<std::string, size_t> groupIndex;
 
 		for (const auto& result : profiler.GetStatistics()) {
-			if (!result.valid)
+			if (!result.valid || (result.cpuOnly && !cpuMode))
 				continue;
 
 			float avg = cpuMode ? result.cpuAvgMs : result.avgMs;
@@ -548,7 +549,7 @@ ProfilingRenderer::FeatureTimings ProfilingRenderer::CollectFeatureTimings(const
 
 	FeatureTimings timings;
 	for (const auto& r : profiler.GetResults()) {
-		if (!IsFeatureTimerResult(r, prefix))
+		if (!IsFeatureTimerResult(r, prefix) || (r.cpuOnly && !cpuMode))
 			continue;
 		const float timeMs = cpuMode ? r.cpuTimeMs : r.gpuTimeMs;
 		// Show a new pass's current sample until the next statistics refresh.

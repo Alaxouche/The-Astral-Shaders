@@ -76,6 +76,8 @@ public:
 		float cpuP95Ms = 0.0f;
 		float cpuP99Ms = 0.0f;
 		bool valid = false;
+		/** @brief A CPU cost counter (ProfilerCpu); it has no GPU time. */
+		bool cpuOnly = false;
 
 		const float* historyBuffer = nullptr;
 		uint32_t historyHead = 0;
@@ -273,7 +275,12 @@ private:
 		RollingHistory gpu;
 		RollingHistory cpu;
 		uint64_t lastSampleFrame = 0;
+		bool cpuOnly = false;
 	};
+
+	/** @brief Pushes this frame's CPU counter totals (ProfilerCpu) into their rows. */
+	void CollectCpuCounters();
+	std::vector<size_t> cpuCountersSeen;
 	std::vector<KnownTimer> knownTimers;
 	std::unordered_map<std::string, size_t> knownTimerIndex;
 	/** @brief Skip marks made before the frame's first BeginPass; they join that frame. */

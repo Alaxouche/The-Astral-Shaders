@@ -1,4 +1,5 @@
 #include "SnowCover.h"
+#include "GpuPass.h"
 
 #include "ShaderCache.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
@@ -1067,6 +1068,7 @@ void SnowCover::UploadFireMelt()
 void SnowCover::Hooks::BSLightingShader_SetupGeometry::thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 {
 	if (globals::features::snowCover.wsettings.EnableSnowCover) {
+		CS_CPU_COUNTER("SnowCover::CPU Draw Hooks");
 		globals::features::snowCover.BSLightingShader_Setup(Pass);
 	}
 	func(This, Pass, RenderFlags);

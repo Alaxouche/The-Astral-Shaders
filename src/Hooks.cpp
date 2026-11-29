@@ -1,4 +1,5 @@
 #include "Hooks.h"
+#include "GpuPass.h"
 
 #include "ShaderTools/BSShaderHooks.h"
 #include "ShaderTools/LegacyGraphicsCompatibility.h"
@@ -1216,6 +1217,7 @@ namespace Hooks
 				auto shaderCache = globals::shaderCache;
 				auto& vl = globals::features::volumetricLighting;
 				bool isVLGenerate = false;
+				const char* vlPass = nullptr;
 
 				if (shaderCache->IsEnabled() && state->ShaderEnabled(RE::BSShader::Type::ImageSpace)) {
 					RE::BSImagespaceShader* isShader = CurrentlyDispatchedShader;
@@ -1225,19 +1227,23 @@ namespace Hooks
 							techniqueId = 0;
 							if (CurrentlyDispatchedComputeShader->name == "ISVolumetricLightingGenerateCS"sv) {
 								isShader = vl.GetOrCreateGenerateCS(CurrentlyDispatchedComputeShader);
+								vlPass = "VolumetricLighting::Generate";
 								isVLGenerate = true;
 								vl.SetGenerateResources(true);
 							} else if (CurrentlyDispatchedComputeShader->name == "ISVolumetricLightingRaymarchCS"sv) {
 								isShader = vl.GetOrCreateRaymarchCS(CurrentlyDispatchedComputeShader);
+								vlPass = "VolumetricLighting::Raymarch";
 							}
 						} else if (CurrentlyDispatchedComputeShader->name == "ISVolumetricLightingBlurHCS"sv) {
 							techniqueId = 0;
 							isShader = vl.GetOrCreateBlurHCS(CurrentlyDispatchedComputeShader);
+							vlPass = "VolumetricLighting::BlurH";
 							vl.SetDimensionsCB();
 							vl.SetGroupCountsHCS(threadGroupCountX, threadGroupCountY);
 						} else if (CurrentlyDispatchedComputeShader->name == "ISVolumetricLightingBlurVCS"sv) {
 							techniqueId = 0;
 							isShader = vl.GetOrCreateBlurVCS(CurrentlyDispatchedComputeShader);
+							vlPass = "VolumetricLighting::BlurV";
 							vl.SetDimensionsCB();
 							vl.SetGroupCountsVCS(threadGroupCountX, threadGroupCountY);
 						}
@@ -1254,7 +1260,12 @@ namespace Hooks
 				                                globals::features::interiorSun.loaded;
 				if (volumetricGenerate)
 					globals::features::interiorSun.BindVolumetricWindowShadows(true);
-				func(renderer, shader, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
+				{
+					std::optional<ScopedGpuPass> vlTimer;
+					if (vlPass && GpuPassCapabilities::Register(vlPass))
+						vlTimer.emplace(vlPass);
+					func(renderer, shader, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
+				}
 				if (isVLGenerate)
 					vl.SetGenerateResources(false);
 				if (volumetricGenerate)

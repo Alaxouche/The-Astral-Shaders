@@ -1,4 +1,5 @@
 #include "LightLimitFix.h"
+#include "GpuPass.h"
 #include "CSEditor/EditorWindow.h"
 #include "Effects11.h"
 #include "LightLimitFix/Common.h"
@@ -943,8 +944,12 @@ void LightLimitFix::UpdateStructure()
 void LightLimitFix::Hooks::BSLightingShader_SetupGeometry::thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 {
 	auto& singleton = globals::features::lightLimitFix;
-	singleton.BSLightingShader_SetupGeometry_Before(Pass);
+	{
+		CS_CPU_COUNTER("LightLimitFix::CPU Draw Hooks");
+		singleton.BSLightingShader_SetupGeometry_Before(Pass);
+	}
 	func(This, Pass, RenderFlags);
+	CS_CPU_COUNTER("LightLimitFix::CPU Draw Hooks");
 	singleton.BSLightingShader_SetupGeometry_After(Pass);
 }
 
@@ -1496,6 +1501,7 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 			caster->lastOnScreenFrame = frame;
 
 		caster->dynamic = false;
+		caster->moving = false;
 		caster->actorImportance = 0.0f;
 		caster->actorSpeed = 0.0f;
 		const float radiusSquared = std::max(caster->radius * caster->radius, 1.0f);
@@ -1506,6 +1512,7 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 			if (distanceSquared >= actorRangeSquared)
 				continue;
 			caster->dynamic = true;
+			caster->moving |= actor.speed > LOCAL_SHADOW_ACTOR_REST_SPEED;
 			caster->actorSpeed = std::max(caster->actorSpeed, actor.speed);
 			const float falloff = std::clamp(1.0f - distanceSquared / radiusSquared, 0.0f, 1.0f);
 			const float proximity = LOCAL_SHADOW_ACTOR_PROXIMITY_DISTANCE / std::max(actor.position.GetDistance(localShadowCameraPosition), LOCAL_SHADOW_ACTOR_PROXIMITY_DISTANCE);
@@ -1588,9 +1595,16 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 		if (moved) {
 			caster.score = LOCAL_SHADOW_MOVED_SCORE + importance;
 		} else if (caster.dynamic) {
+			// Actors standing still only animate in place: their shadow keeps up at a third of the rate.
+			if (!caster.moving && staleness < static_cast<float>(LOCAL_SHADOW_IDLE_ACTOR_REFRESH_FRAMES))
+				continue;
 			const float sticky = staleness <= 1.0f ? LOCAL_SHADOW_ACTOR_STICKY_BONUS : 0.0f;
 			caster.score = LOCAL_SHADOW_ACTOR_SCORE + caster.actorImportance * (1.0f + LOCAL_SHADOW_ACTOR_STALENESS_WEIGHT * staleness + sticky);
 		} else {
+			// Nothing near a cached, unmoved light can change its map but the odd dropped item or door:
+			// leave it be instead of filling the engine budget with identical re-renders every frame.
+			if (staleness < static_cast<float>(LOCAL_SHADOW_STATIC_REFRESH_FRAMES))
+				continue;
 			const float urgency = LOCAL_SHADOW_AGE_URGENCY * staleness * (LOCAL_SHADOW_STATIC_IMPORTANCE_BASE + importance);
 			caster.score = LOCAL_SHADOW_ACTOR_SCORE * urgency / (urgency + LOCAL_SHADOW_ACTOR_SCORE);
 		}

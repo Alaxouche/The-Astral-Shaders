@@ -123,6 +123,10 @@ public:
 	static constexpr uint32_t LOCAL_SHADOW_SCREEN_HOLD_FRAMES = 30;
 	static constexpr float LOCAL_SHADOW_FADE_IN_FRAMES = 10.0f;
 	static constexpr uint32_t LOCAL_SHADOW_STATIC_STARVE_FRAMES = 60;
+	/** @brief A cached light with no actor nearby is re-rendered only this often (dropped items, doors); otherwise its map stands. */
+	static constexpr uint32_t LOCAL_SHADOW_STATIC_REFRESH_FRAMES = 120;
+	/** @brief A light whose nearby actors all stand still (idle animation only) is re-rendered every this many frames. */
+	static constexpr uint32_t LOCAL_SHADOW_IDLE_ACTOR_REFRESH_FRAMES = 3;
 	static constexpr float LOCAL_SHADOW_AGE_URGENCY = 64.0f;
 	static constexpr float LOCAL_SHADOW_ACTOR_SCORE = 1000.0f;
 	static constexpr uint32_t LOCAL_SHADOW_TYPE_SPOT = 0;
@@ -210,7 +214,8 @@ public:
 		float actorSpeed = 0.0f;
 		float intervalEma = 1.0f;
 		bool hidden = false;
-		bool dynamic = false;
+		bool dynamic = false;  // an actor is within reach
+		bool moving = false;   // one of those actors moved since the last schedule
 		float4x4 shadowProj{};
 		float4 shadowParams{};
 		float4 shadowParams2{};

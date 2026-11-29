@@ -1,4 +1,5 @@
 #include "State.h"
+#include "GpuPass.h"
 
 #include <algorithm>
 #include <cmath>
@@ -114,7 +115,12 @@ void State::UpdateLightingVariant(RE::BSRenderPass* a_pass)
 		return;
 
 	ID3D11PixelShader* target = variant.full;
-	if (variant.detailEligible && globals::features::detailMaps.BindPass(a_pass)) {
+	bool detailBound = false;
+	if (variant.detailEligible) {
+		CS_CPU_COUNTER("DetailMaps::CPU Draw Hooks");
+		detailBound = globals::features::detailMaps.BindPass(a_pass);
+	}
+	if (detailBound) {
 		if (!variant.detailResolved) {
 			variant.detailResolved = true;
 			auto* detail = shaderCache->GetPixelShader(*variant.shader, variant.descriptor | static_cast<uint>(SIE::ShaderCache::LightingShaderFlags::DetailMaps));
@@ -235,6 +241,7 @@ void State::Draw()
 
 		if (globals::features::treeWind.loaded) {
 			ZoneScopedN("TreeWind::SetShaderResources");
+			CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
 			globals::features::treeWind.SetShaderResources(context);
 		}
 

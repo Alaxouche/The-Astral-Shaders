@@ -1,4 +1,5 @@
 #include "ActorSnow.h"
+#include "GpuPass.h"
 
 #include "../I18n/I18n.h"
 #include "Features/SnowCover.h"
@@ -53,8 +54,10 @@ namespace
 		static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, std::uint32_t a_renderFlags)
 		{
 			auto& actorSnow = globals::features::actorSnow;
-			if (actorSnow.loaded)
+			if (actorSnow.loaded) {
+				CS_CPU_COUNTER("ActorSnow::CPU Draw Hooks");
 				actorSnow.UpdatePermutation(a_pass);
+			}
 			func(a_shader, a_pass, a_renderFlags);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

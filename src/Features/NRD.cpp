@@ -1,4 +1,5 @@
 #include "NRD.h"
+#include "GpuPass.h"
 
 #include "Deferred.h"
 #include "I18n/I18n.h"
@@ -186,6 +187,7 @@ void NRD::PrepareGuides(bool a_requested, bool a_fullExtent)
 
 	ZoneScoped;
 	TracyD3D11Zone(globals::state->tracyCtx, "NRD - Prepare Guides");
+	CS_GPU_PASS("NRD::PrepareGuides");
 
 	auto depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 	auto normal = rts[NORMALROUGHNESS];

@@ -1,5 +1,7 @@
 #include "Profiler.h"
 
+#include "GpuPass.h"
+
 #include <algorithm>
 #include <span>
 #include <unordered_map>
@@ -155,6 +157,8 @@ void Profiler::EndPass()
 			LARGE_INTEGER cpuEnd;
 			QueryPerformanceCounter(&cpuEnd);
 			timer.cpuMs = static_cast<float>(static_cast<double>(cpuEnd.QuadPart - timer.cpuBegin.QuadPart) * cpuTicksToMs);
+			// A pass inside a CPU counter scope already has its own row.
+			ProfilerCpu::NoteChildTicks(cpuEnd.QuadPart - timer.cpuBegin.QuadPart);
 
 			context->End(timer.end.get());
 			frame.activeCount++;
@@ -198,6 +202,7 @@ void Profiler::EndFrame()
 
 	// Marks no frame took belong to a frame that recorded nothing.
 	pendingSkipped.count = 0;
+	CollectCpuCounters();
 	frameCounter.fetch_add(1, std::memory_order_relaxed);
 
 	if (frameSkipped) {
@@ -301,7 +306,7 @@ void Profiler::CollectResults()
 		// lastSampleFrame stays, so a pass that stopped running still retires.
 		if (!frame.overflowed) {
 			for (auto& known : knownTimers) {
-				if (!activeTimers.contains(known.name)) {
+				if (!known.cpuOnly && !activeTimers.contains(known.name)) {
 					known.gpu.PushSample(0.0f);
 					known.cpu.PushSample(0.0f);
 				}
@@ -331,10 +336,44 @@ void Profiler::CollectResults()
 			result.cpuTimeMs = known.cpu.lastMs;
 		}
 		result.valid = true;
-		result.historyBuffer = known.gpu.history;
+		result.cpuOnly = known.cpuOnly;
+		result.historyBuffer = known.cpuOnly ? known.cpu.history : known.gpu.history;
 		result.historyHead = known.gpu.head;
 		result.historyCount = known.gpu.count;
 		results.push_back(std::move(result));
+	}
+}
+
+void Profiler::CollectCpuCounters()
+{
+	if (!IsActive()) {
+		ProfilerCpu::Drain([](std::string_view, int64_t) {});
+		return;
+	}
+	const uint64_t sampleFrame = collectedFrames;
+	cpuCountersSeen.clear();
+	ProfilerCpu::Drain([&](std::string_view a_name, int64_t a_ticks) {
+		const std::string name(a_name);
+		auto [it, inserted] = knownTimerIndex.try_emplace(name, knownTimers.size());
+		if (inserted) {
+			KnownTimer timer;
+			timer.name = name;
+			timer.cpuOnly = true;
+			knownTimers.push_back(std::move(timer));
+		}
+		auto& known = knownTimers[it->second];
+		known.cpu.PushSample(static_cast<float>(static_cast<double>(a_ticks) * cpuTicksToMs));
+		known.gpu.PushSample(0.0f);
+		known.lastSampleFrame = sampleFrame;
+		cpuCountersSeen.push_back(it->second);
+	});
+	// A counter with no work this frame cost nothing in it, so averages stay per frame.
+	for (size_t i = 0; i < knownTimers.size(); i++) {
+		auto& known = knownTimers[i];
+		if (known.cpuOnly && std::ranges::find(cpuCountersSeen, i) == cpuCountersSeen.end()) {
+			known.cpu.PushSample(0.0f);
+			known.gpu.PushSample(0.0f);
+		}
 	}
 }
 

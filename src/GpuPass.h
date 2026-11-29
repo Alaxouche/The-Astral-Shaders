@@ -3,6 +3,7 @@
 #include <Tracy/Tracy.hpp>
 #include <Tracy/TracyD3D11.hpp>
 
+#include <functional>
 #include <optional>
 #include <string_view>
 
@@ -98,3 +99,45 @@ private:
 	[[maybe_unused]] const bool CS_DETAIL_CONCAT(cs_gpu_pass_capability_, __LINE__) = \
 		GpuPassCapabilities::Register(CS_DETAIL_CONCAT(cs_gpu_pass_name_, __LINE__)); \
 	ScopedGpuPass CS_DETAIL_CONCAT(cs_gpu_pass_, __LINE__) { CS_DETAIL_CONCAT(cs_gpu_pass_name_, __LINE__) }
+
+/**
+ * CPU cost counters for work a GPU timer cannot see: per-draw hooks and per-frame CPU updates.
+ * A scope adds its render-thread time (minus profiler passes and counter scopes opened inside it)
+ * to a named slot; the profiler turns each slot into a CPU-only row "<Feature>::CPU <what>" once per frame.
+ * Scopes cost one atomic load while the profiler is inactive, two QueryPerformanceCounter calls while it is.
+ */
+namespace ProfilerCpu
+{
+	using CounterId = uint16_t;
+	inline constexpr CounterId kInvalidCounter = 0xFFFF;
+	inline constexpr uint32_t kMaxCounters = 128;
+
+	/** @brief Registers a counter name once (thread-safe); returns kInvalidCounter when the table is full. */
+	CounterId Register(std::string_view name);
+
+	/** @brief Adds ticks measured inside the innermost open scope to that scope's children (so they are not counted twice). */
+	void NoteChildTicks(int64_t ticks);
+
+	/** @brief Calls a_visit(name, ticks) for every counter with ticks since the last drain, and zeroes them. */
+	void Drain(const std::function<void(std::string_view, int64_t)>& a_visit);
+
+	/** @brief True while the profiler records; scopes skip timing otherwise. */
+	bool Enabled();
+
+	struct Scope
+	{
+		explicit Scope(CounterId a_id);
+		~Scope();
+		Scope(const Scope&) = delete;
+		Scope& operator=(const Scope&) = delete;
+
+		CounterId id = kInvalidCounter;
+		int64_t start = 0;
+		int64_t children = 0;
+		Scope* parent = nullptr;
+	};
+}
+
+#define CS_CPU_COUNTER(name)                                                                                   \
+	static const ProfilerCpu::CounterId CS_DETAIL_CONCAT(cs_cpu_counter_id_, __LINE__) = ProfilerCpu::Register(name); \
+	ProfilerCpu::Scope CS_DETAIL_CONCAT(cs_cpu_counter_, __LINE__) { CS_DETAIL_CONCAT(cs_cpu_counter_id_, __LINE__) }

@@ -1309,6 +1309,7 @@ struct FurShells::Hooks
 		static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, uint32_t a_renderFlags)
 		{
 			func(a_shader, a_pass, a_renderFlags);
+			CS_CPU_COUNTER("FurShells::CPU Draw Hooks");
 			globals::features::furShells.BeginPass(a_shader, a_pass);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
@@ -1318,7 +1319,10 @@ struct FurShells::Hooks
 	{
 		static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, uint32_t a_renderFlags)
 		{
-			globals::features::furShells.EndPass();
+			{
+				CS_CPU_COUNTER("FurShells::CPU Draw Hooks");
+				globals::features::furShells.EndPass();
+			}
 			func(a_shader, a_pass, a_renderFlags);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

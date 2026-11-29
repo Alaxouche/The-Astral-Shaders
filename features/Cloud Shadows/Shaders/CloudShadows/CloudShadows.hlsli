@@ -44,11 +44,14 @@ namespace CloudShadows
 	float GetCloudShadowMult(float3 worldPosition, SamplerState textureSampler)
 	{
 		// Zero opacity (also set while Physical Sky replaces the vanilla layers) always gives 1.
-		[branch] if (SharedData::cloudShadowsSettings.Opacity <= 0.0)
-			return 1.0;
-		float3 cloudSampleDir = GetCloudShadowSampleDir(worldPosition, SharedData::DirLightDirection.xyz).xyz;
-		float cloudCubeSample = CloudShadowsTexture.SampleLevel(textureSampler, cloudSampleDir, 0).x;
-		return saturate(1.0 - cloudCubeSample * SharedData::cloudShadowsSettings.Opacity);
+		float shadow = 1.0;
+		[branch] if (SharedData::cloudShadowsSettings.Opacity > 0.0)
+		{
+			float3 cloudSampleDir = GetCloudShadowSampleDir(worldPosition, SharedData::DirLightDirection.xyz).xyz;
+			float cloudCubeSample = CloudShadowsTexture.SampleLevel(textureSampler, cloudSampleDir, 0).x;
+			shadow = saturate(1.0 - cloudCubeSample * SharedData::cloudShadowsSettings.Opacity);
+		}
+		return shadow;
 	}
 }
 

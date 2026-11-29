@@ -1,4 +1,5 @@
 #include "TreeWind.h"
+#include "GpuPass.h"
 
 #include <imgui.h>
 
@@ -188,6 +189,7 @@ struct TreeWind::Hooks
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			func(This, Pass, RenderFlags);
+			CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
 			globals::features::treeWind.BeginDraw(Pass);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
@@ -208,6 +210,7 @@ struct TreeWind::Hooks
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			func(This, Pass, RenderFlags);
+			CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
 			globals::features::treeWind.BeginDraw(Pass);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

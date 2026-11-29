@@ -38,6 +38,8 @@ public:
 	ID3D11ComputeShader* blurShadowVerticalCS = nullptr;
 
 	ID3D11ShaderResourceView* shadowView = nullptr;
+	/** @brief Frame whose shadow maps are already downsampled; later shadow-mask draws that frame reuse them. */
+	uint32_t copiedFrame = UINT32_MAX;
 
 	// Downsampled shadow texture with 2 mip levels
 	ID3D11Texture2D* shadowCopyTexture = nullptr;

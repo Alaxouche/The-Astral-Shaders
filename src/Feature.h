@@ -3,6 +3,7 @@
 #include "FeatureCategories.h"
 #include "FeatureConstraints.h"
 #include "FeatureVersions.h"
+#include "GpuPass.h"
 #include "I18n/I18n.h"
 #include "Utils/RestartSettings.h"
 
@@ -48,6 +49,18 @@ struct Feature
 	// Nexus Mods base URL for Skyrim Special Edition
 	static constexpr std::string_view NEXUS_BASE_URL = "https://www.nexusmods.com/skyrimspecialedition/mods/";
 	bool loaded = false;
+
+	/** @brief The feature's "<ShortName>::CPU Frame" counter, registered on first use. */
+	ProfilerCpu::CounterId GetCpuFrameCounter()
+	{
+		if (!cpuFrameCounterRegistered) {
+			cpuFrameCounterRegistered = true;
+			cpuFrameCounter = ProfilerCpu::Register(GetShortName() + "::CPU Frame");
+		}
+		return cpuFrameCounter;
+	}
+	ProfilerCpu::CounterId cpuFrameCounter = ProfilerCpu::kInvalidCounter;
+	bool cpuFrameCounterRegistered = false;
 	// Whether the feature .ini is present on disk. Unlike `loaded` this stays true for
 	// features disabled at boot, so they remain reachable in the UI.
 	bool installed = false;
@@ -379,8 +392,11 @@ public:
 	template <typename Func>
 	static inline void ForEachLoadedFeature(std::string_view methodName, Func&& callback, bool emitGpuZone = false)
 	{
+		const bool countCpu = ProfilerCpu::Enabled();
 		for (auto* feature : GetFeatureList()) {
 			if (feature->loaded) {
+				// "<Feature>::CPU Frame": the feature's per-frame CPU hooks (Prepass, Reset, ...), profiler passes excluded
+				ProfilerCpu::Scope cpuScope(countCpu ? feature->GetCpuFrameCounter() : ProfilerCpu::kInvalidCounter);
 #ifdef TRACY_ENABLE
 				// Zones are only worth their name lookup while a Tracy client is recording.
 				if (!TracyIsConnected) {

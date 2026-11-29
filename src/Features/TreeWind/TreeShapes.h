@@ -1,5 +1,7 @@
 #pragma once
 
+#include <future>
+
 /**
  * @brief Finds the DynDOLOD tree LOD shapes and builds their per-vertex bend data.
  *
@@ -57,7 +59,43 @@ namespace TreeShapes
 			uint changeFrame = 0;
 		};
 
+		/** @brief A shape's vertices, indices and block, copied for a build on a worker thread. */
+		struct BuildJob
+		{
+			Kind kind = Kind::None;
+			bool treeModSupport = false;
+			bool allQuads = false;
+			bool treeShapeName = false;
+			float worldScale = 1.0f;
+			uint32_t count = 0;
+			uint32_t triangleCount = 0;
+			std::vector<float> positions;   // xyz per vertex
+			std::vector<uint16_t> indices;  // empty when the shape needs none or has no CPU copy
+			Block block;                    // copy; the job registers its own trunk cards in it
+		};
+
+		/** @brief A finished build, applied on the render thread by Collect. */
+		struct BuildOutput
+		{
+			const void* key = nullptr;
+			uint32_t count = 0;
+			float firstVertex[3]{};
+			uint64_t blockKey = 0;
+			uint32_t epoch = 0;
+			Kind kind = Kind::None;
+			float worldScale = 1.0f;
+			uint32_t snapshotGeneration = 0;
+			bool still = false;
+			bool usesCards = false;
+			uint64_t signature = 0;
+			std::vector<TrunkCard> newCards;
+			std::vector<uint16_t> data;
+		};
+
 	private:
+		/** @brief Applies finished builds: registers trunk cards, creates the buffers, publishes the entries. */
+		void Collect();
+
 		struct Entry
 		{
 			winrt::com_ptr<ID3D11Buffer> buffer;
@@ -79,7 +117,8 @@ namespace TreeShapes
 		uint frame = 0;
 		uint staleRebuildBudget = 0;
 		bool drewThisFrame = false;
-		/** @brief Milliseconds of bend data built this frame; past the budget, new shapes wait for a later frame. */
-		double buildMsThisFrame = 0.0;
+		uint32_t launchesThisFrame = 0;
+		uint32_t epoch = 0;  // bumped by Clear; builds started before are dropped
+		std::unordered_map<const void*, std::future<BuildOutput>> pending;
 	};
 }
