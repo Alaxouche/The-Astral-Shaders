@@ -6228,6 +6228,8 @@
     "menu.profiling.avg": "Avg",
     "menu.profiling.cost_chip_tooltip": "Average time this feature's passes take each frame. Click for the breakdown.",
     "menu.profiling.cpu": "CPU",
+    "menu.profiling.export_now": "Export timings to CSV",
+    "menu.profiling.export_tooltip": "Writes every pass's GPU and CPU timings, draw calls per shader type and the frame times to CommunityShaders/Profiling (latest.csv and a session file). Also done every 30 seconds while the profiler is shown.",
     "menu.profiling.gpu": "GPU",
     "menu.profiling.no_timing_data_world": "No timing data available (enter game world)",
     "menu.profiling.open_page": "Open Profiling Page",

@@ -216,6 +216,16 @@ private:
 	static ImVec4 HeatColor(float value, float maxValue);
 	static void TextHeat(const char* fmt, float value, float maxValue);
 	static void RenderTimingModeToggle();
+	/**
+	 * @brief Writes the profiler's per-pass GPU/CPU statistics, per-shader-type draw counts and the frame times to
+	 * CommunityShaders/Profiling: latest.csv (replaced) and session-<start>.csv (appended), with the current cell.
+	 */
+	static void ExportTimings();
+	/** @brief Exports every kAutoExportSeconds while the profiler is being viewed (overlay or profiling page). */
+	static void AutoExportTimings();
+	static constexpr double kAutoExportSeconds = 30.0;
+	static inline double lastAutoExport = -1.0;
+	static inline std::string sessionExportName;
 	static void SetupTimingTableColumns(bool includePercentColumn);
 	static void RenderGraph();
 	static std::string GetFeatureTimerPrefix(const std::string& featurePrefix);

@@ -6,6 +6,9 @@
 #include <cfloat>
 #include <cmath>
 #include <format>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
 #include <imgui.h>
 #include <unordered_map>
 #include <utility>
@@ -24,6 +27,7 @@
 #include "Menu/MenuIcons.h"
 #include "Menu/ThemeManager.h"
 #include "State.h"
+#include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include "Utils/UI.h"
 #include "Utils/UIAnim.h"
@@ -365,10 +369,90 @@ void ProfilingRenderer::RenderPage()
 	}
 }
 
+void ProfilingRenderer::ExportTimings()
+{
+	auto& profiler = (*globals::profiler);
+	auto* state = globals::state;
+	const auto directory = Util::PathHelpers::GetCommunityShaderPath() / "Profiling";
+	std::error_code ec;
+	std::filesystem::create_directories(directory, ec);
+
+	const auto now = std::chrono::system_clock::now();
+	const auto stamp = std::format("{:%Y-%m-%d %H:%M:%S}", std::chrono::floor<std::chrono::seconds>(now));
+	if (sessionExportName.empty())
+		sessionExportName = std::format("session-{:%Y%m%d-%H%M%S}.csv", std::chrono::floor<std::chrono::seconds>(now));
+
+	std::string cell = "none";
+	bool interior = false;
+	if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+		if (auto* parent = player->GetParentCell()) {
+			interior = parent->IsInteriorCell();
+			const char* editorID = parent->GetFormEditorID();
+			cell = editorID && *editorID ? editorID : std::format("{:08X}", parent->GetFormID());
+		}
+	}
+	const auto csvText = [](std::string a_text) {
+		std::ranges::replace(a_text, ',', ';');
+		return a_text;
+	};
+
+	std::string csv;
+	const auto frame = profiler.GetFrameStats();
+	csv += "section,time,cell,interior,name,cpu_only,gpu_avg_ms,gpu_p95_ms,gpu_p99_ms,cpu_avg_ms,cpu_p95_ms,cpu_p99_ms,draw_calls
+";
+	const auto prefix = std::format("{},{},{},", stamp, csvText(cell), interior ? 1 : 0);
+	csv += std::format("frame,{}Frame,0,,,,{:.3f},{:.3f},{:.3f},
+", prefix, frame.avgMs, frame.p95Ms, frame.p99Ms);
+	for (int i = 0; i <= magic_enum::enum_integer(RE::BSShader::Type::Total); ++i) {
+		const auto name = i < magic_enum::enum_integer(RE::BSShader::Type::Total) ? std::string(magic_enum::enum_name(static_cast<RE::BSShader::Type>(i))) : std::string("Total");
+		csv += std::format("shader_type,{}{},0,,,,{:.3f},,,{:.0f}
+", prefix, name, state->smoothFrameTimePerType[i], state->smoothDrawCalls[i]);
+	}
+	for (const auto& r : profiler.GetStatistics()) {
+		if (!r.valid)
+			continue;
+		csv += std::format("pass,{}{},{},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},
+", prefix, csvText(r.name), r.cpuOnly ? 1 : 0,
+			r.avgMs, r.p95Ms, r.p99Ms, r.cpuAvgMs, r.cpuP95Ms, r.cpuP99Ms);
+	}
+
+	if (std::ofstream latest(directory / "latest.csv", std::ios::trunc); latest)
+		latest << csv;
+	const auto sessionPath = directory / sessionExportName;
+	const bool newSession = !std::filesystem::exists(sessionPath, ec);
+	if (std::ofstream session(sessionPath, std::ios::app); session) {
+		// The header line once per session file
+		session << (newSession ? csv : csv.substr(csv.find('
+') + 1));
+	}
+	logger::info("[Profiling] Exported timings for {} to {}", cell, (directory / "latest.csv").string());
+}
+
+void ProfilingRenderer::AutoExportTimings()
+{
+	const double now = ImGui::GetTime();
+	if (lastAutoExport < 0.0) {
+		// Let the rolling statistics fill before the first export
+		lastAutoExport = now - kAutoExportSeconds + 10.0;
+		return;
+	}
+	if (now - lastAutoExport < kAutoExportSeconds)
+		return;
+	lastAutoExport = now;
+	ExportTimings();
+}
+
 void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle)
 {
 	auto& profiler = (*globals::profiler);
 	profiler.KeepActive();
+	AutoExportTimings();
+	if (Util::Button(T("menu.profiling.export_now", "Export timings to CSV"))) {
+		ExportTimings();
+		lastAutoExport = ImGui::GetTime();
+	}
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("menu.profiling.export_tooltip", "Writes every pass's GPU and CPU timings, draw calls per shader type and the frame times to CommunityShaders/Profiling (latest.csv and a session file). Also done every 30 seconds while the profiler is shown."));
 
 	bool cpuMode = (timingMode == TimingMode::CPU);
 	if (showModeToggle) {
@@ -772,6 +856,7 @@ void ProfilingRenderer::RenderOverlayGraph()
 {
 	auto& profiler = (*globals::profiler);
 	profiler.KeepActive();
+	AutoExportTimings();
 	const auto& overlay = globals::features::performanceOverlay;
 	const bool cpuMode = (timingMode == TimingMode::CPU);
 
