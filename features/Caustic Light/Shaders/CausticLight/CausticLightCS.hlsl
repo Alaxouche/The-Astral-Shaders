@@ -76,6 +76,10 @@ namespace Caustic
 	static const float TexelWorld = 168.0 / 248.0;
 	static const float PatternMean = 0.1401;  // the calm floor atlas's mean
 	static const float SunReflectScale = 1.07;
+	// Sun reflection: elevation sines between which the ripples' self-masking lifts (about 2 and 15 degrees), and the
+	// water-to-surface distance (world units) over which a reflected sunbeam fades out.
+	static const float SunGrazingMin = 0.035, SunGrazingFull = 0.26;
+	static const float SunPathFull = 512, SunPathEnd = 1536;
 	static const float FloorSpreadFactor = (1 - 1 / 1.33) / 2;
 	static const float BottomContrast = 3.2, BottomMaxContrast = 0.5;
 	static const int OcclusionSteps = 8;
@@ -308,7 +312,12 @@ namespace Caustic
 			float cover = WaterCover(level, wAbs, Pattern.y * lwp);
 			float m = saturate(1 - dir.z);
 			float fresnel = 0.02 + 0.98 * (m * m) * (m * m) * m;  // Schlick, water F0 0.02
-			float3 light = lightColor * (fresnel * ndl * cover * heightFade);
+			// A low sun meets the ripples at grazing angles, where the wave crests hide the troughs from it and from the
+			// surface (Fresnel alone tends to a full mirror there), and its reflection runs a long, nearly level path
+			// over banks, decks and reeds the screen-space test cannot see. Without both, a sunset doubled the light on
+			// every wall facing the river and washed it out.
+			float grazing = sun ? smoothstep(SunGrazingMin, SunGrazingFull, dir.z) * saturate((SunPathEnd - lwp) / (SunPathEnd - SunPathFull)) : 1;
+			float3 light = lightColor * (fresnel * ndl * cover * heightFade * grazing);
 			float weight = max(light.r, max(light.g, light.b));
 			[branch] if (cover > 0.002 && weight * Layers.w >= 1e-4)
 			{
