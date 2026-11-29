@@ -60,6 +60,13 @@ option(
     "Zip the base mod and addons to a AIO zip file in dist."
     ON
 )
+# With AIO_ZIP_TO_DIST the AIO folder (build/ALL/aio) is always prepared; this only controls the archive in dist.
+# Off for fast iteration builds that deploy from the folder: no 250 MB archive, and dist is left untouched.
+option(
+    AIO_WRITE_ARCHIVE
+    "Write the AIO archive to dist (AIO_ZIP_TO_DIST still prepares the AIO folder when off)."
+    ON
+)
 option(TRACY_SUPPORT "Enable support for tracy profiler" OFF)
 option(
     NVPERF_SUPPORT
@@ -1343,7 +1350,7 @@ if(ZIP_TO_DIST)
 endif()
 
 # Create a AIO zip for easier testing
-if(AIO_ZIP_TO_DIST)
+if(AIO_ZIP_TO_DIST AND AIO_WRITE_ARCHIVE)
     if(NOT ZIP_TO_DIST)
         add_custom_command(
             TARGET ${PROJECT_NAME}

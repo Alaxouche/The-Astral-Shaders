@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Plugin.h"
+#include "PluginBuildInfo.h"
 
 namespace Fork
 {

@@ -1,4 +1,5 @@
 #include "Deferred.h"
+#include "PluginBuildInfo.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
 #include "Globals.h"

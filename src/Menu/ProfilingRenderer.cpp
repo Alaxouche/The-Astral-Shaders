@@ -405,6 +405,8 @@ void ProfilingRenderer::ExportTimings()
 		const auto name = i < magic_enum::enum_integer(RE::BSShader::Type::Total) ? std::string(magic_enum::enum_name(static_cast<RE::BSShader::Type>(i))) : std::string("Total");
 		csv += std::format("shader_type,{}{},0,,,,{:.3f},,,{:.0f}\n", prefix, name, state->smoothFrameTimePerType[i], state->smoothDrawCalls[i]);
 	}
+	for (size_t i = 0; i < state->smoothUtilityTimeByKind.size(); ++i)
+		csv += std::format("utility_kind,{}{},0,,,,{:.3f},,,{:.0f}\n", prefix, State::kUtilityKindNames[i], state->smoothUtilityTimeByKind[i], state->smoothUtilityDrawsByKind[i]);
 	for (const auto& r : profiler.GetStatistics()) {
 		if (!r.valid)
 			continue;

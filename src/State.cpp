@@ -282,6 +282,19 @@ void State::Draw()
 	}
 }
 
+State::UtilityKind State::ClassifyUtilityDraw() const
+{
+	using Flag = SIE::ShaderCache::UtilityShaderFlags;
+	const auto has = [this](Flag a_flag) { return (currentPixelDescriptor & static_cast<uint32_t>(a_flag)) != 0; };
+	if (has(Flag::RenderShadowmask) || has(Flag::RenderShadowmaskSpot) || has(Flag::RenderShadowmaskPb) || has(Flag::RenderShadowmaskDpb))
+		return UtilityKind::ShadowMask;
+	if (has(Flag::RenderShadowmap))
+		return has(Flag::RenderShadowmapPb) ? UtilityKind::ParaboloidShadowMap : UtilityKind::ShadowMap;
+	if (has(Flag::RenderDepth))
+		return globals::features::skylighting.inOcclusion ? UtilityKind::OcclusionDepth : UtilityKind::Depth;
+	return UtilityKind::Other;
+}
+
 void State::Debug()
 {
 	if (frameChecker.IsNewFrame()) {
@@ -290,6 +303,12 @@ void State::Debug()
 			smoothDrawCalls[i] = smoothDrawCalls[i] * static_cast<float>(0.95) + drawCalls[i] * static_cast<float>(0.05);
 			smoothFrameTimePerType[i] = smoothFrameTimePerType[i] * static_cast<float>(0.95) + frameTimePerType[i] * static_cast<float>(0.05);
 		}
+		for (size_t i = 0; i < utilityTimeByKind.size(); ++i) {
+			smoothUtilityDrawsByKind[i] = smoothUtilityDrawsByKind[i] * 0.95 + utilityDrawsByKind[i] * 0.05;
+			smoothUtilityTimeByKind[i] = smoothUtilityTimeByKind[i] * 0.95f + utilityTimeByKind[i] * 0.05f;
+		}
+		utilityTimeByKind.fill(0.0f);
+		utilityDrawsByKind.fill(0);
 		// Reset counters for next frame
 		for (auto& c : drawCalls)
 			c = 0;
@@ -315,6 +334,11 @@ void State::Debug()
 		// Add elapsed time to the current shader type
 		frameTimePerType[magic_enum::enum_integer(currentShader->shaderType.get())] += elapsed;
 		frameTimePerType[magic_enum::enum_integer(RE::BSShader::Type::Total)] += elapsed;
+		if (currentShader->shaderType.get() == RE::BSShader::Type::Utility) {
+			const auto kind = static_cast<size_t>(ClassifyUtilityDraw());
+			utilityTimeByKind[kind] += elapsed;
+			utilityDrawsByKind[kind]++;
+		}
 
 		// Update start time for next measurement
 		frameStartTime = currentTime;

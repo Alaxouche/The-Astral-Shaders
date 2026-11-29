@@ -1,4 +1,5 @@
 #include "Format.h"
+#include "PluginBuildInfo.h"
 #include "Globals.h"
 #include <algorithm>
 #include <cctype>

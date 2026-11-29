@@ -80,6 +80,27 @@ public:
 	float smoothFrameTimePerType[RE::BSShader::Type::Total + 1];  ///< EMA-smoothed per-type frame time in milliseconds.
 	float smoothPresentTimeMs = 0.0f;                             ///< EMA-smoothed CPU time blocked in Present, in milliseconds.
 
+	/** @brief Utility draws split by what they render, timed like the per-type rows (render-thread time since the previous draw). */
+	enum class UtilityKind : uint32_t
+	{
+		ShadowMap,           ///< sun cascades and spot lights
+		ParaboloidShadowMap, ///< omni lights
+		Depth,               ///< depth prepass and other depth-only draws
+		OcclusionDepth,      ///< precipitation and Skylighting occlusion captures
+		ShadowMask,
+		Other,
+		Count
+	};
+	static constexpr std::array<const char*, static_cast<size_t>(UtilityKind::Count)> kUtilityKindNames = {
+		"Shadow Map (sun/spot)", "Shadow Map (omni)", "Depth", "Occlusion Depth (precipitation/skylighting)", "Shadow Mask", "Other"
+	};
+	std::array<float, static_cast<size_t>(UtilityKind::Count)> utilityTimeByKind{};
+	std::array<int, static_cast<size_t>(UtilityKind::Count)> utilityDrawsByKind{};
+	std::array<float, static_cast<size_t>(UtilityKind::Count)> smoothUtilityTimeByKind{};
+	std::array<double, static_cast<size_t>(UtilityKind::Count)> smoothUtilityDrawsByKind{};
+	/** @brief The kind of the Utility draw being set up, from its pixel descriptor. */
+	UtilityKind ClassifyUtilityDraw() const;
+
 	// Timing state for per-type frame time tracking using QueryPerformanceCounter
 	LARGE_INTEGER frameTimingFrequency;
 	LARGE_INTEGER frameStartTime;

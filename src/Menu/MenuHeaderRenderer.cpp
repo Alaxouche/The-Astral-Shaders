@@ -1,4 +1,5 @@
 #include "MenuHeaderRenderer.h"
+#include "PluginBuildInfo.h"
 #include "BrandLogo.h"
 
 #include <imgui.h>
