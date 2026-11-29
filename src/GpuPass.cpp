@@ -60,7 +60,7 @@ bool GpuPassCapabilities::Contains(std::string_view featurePrefix)
 ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* srcloc, std::string_view name, GpuPassSpan span)
 {
 	if (auto* profiler = globals::profiler) {
-		profiler->BeginPass(std::string(name));
+		profiler->BeginPass(name);
 		profilerActive = true;
 	}
 	if (span == GpuPassSpan::Scoped)
@@ -73,7 +73,7 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* srcloc, std::strin
 ScopedGpuPass::ScopedGpuPass(std::string_view name, [[maybe_unused]] GpuPassSpan span)
 {
 	if (auto* profiler = globals::profiler) {
-		profiler->BeginPass(std::string(name));
+		profiler->BeginPass(name);
 		profilerActive = true;
 	}
 #ifdef TRACY_ENABLE

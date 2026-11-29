@@ -962,6 +962,9 @@ namespace SIE
 		CompilationSet compilationSet;
 		ankerl::unordered_dense::map<std::string, ShaderCacheResult> shaderMap{};
 		std::mutex mapMutex;                                                                      // guard for shaderMap
+		uint64_t shaderMapGeneration = 0;                                                         // bumped on every shaderMap write, under mapMutex
+		uint64_t failedCountGeneration = UINT64_MAX;                                              // generation cachedFailedCount was counted at
+		uint64_t cachedFailedCount = 0;
 		std::condition_variable mapCV;                                                            // signalled when a Pending entry transitions to Completed/Failed
 		ankerl::unordered_dense::map<std::string, system_clock::time_point> modifiedShaderMap{};  // hashmap when a shader source file last modified
 		std::mutex modifiedMapMutex;                                                              // guard for modifiedShaderMap

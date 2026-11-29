@@ -458,10 +458,6 @@ void State::Reset()
 		isStatsMenuOpen = false;
 	}
 
-	lastModifiedPixelDescriptor = 0;
-	lastModifiedVertexDescriptor = 0;
-	lastPixelDescriptor = 0;
-	lastVertexDescriptor = 0;
 	std::memset(&permutationDataPrevious, 0xFF, sizeof(PermutationCB));
 	frameCount++;
 	tonemapOwner.reset();

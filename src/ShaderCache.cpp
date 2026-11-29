@@ -2247,6 +2247,7 @@ namespace SIE
 		{
 			std::unique_lock lockM{ mapMutex };
 			shaderMap.clear();
+			++shaderMapGeneration;
 		}
 		{
 			std::unique_lock lockH{ hlslMapMutex };
@@ -2307,6 +2308,7 @@ namespace SIE
 			{
 				std::unique_lock lockM{ mapMutex };
 				shaderMap.erase(entry.key);
+				++shaderMapGeneration;
 			}
 
 			// Handle vertex, pixel, and compute shaders (each will lock)
@@ -2379,6 +2381,7 @@ namespace SIE
 		{
 			std::unique_lock lockM{ mapMutex };
 			shaderMap.insert_or_assign(key, ShaderCacheResult{ std::move(shared), status, system_clock::now(), fromDisk, std::move(diskPath) });
+			++shaderMapGeneration;
 		}
 		mapCV.notify_all();  // wake threads waiting on a Pending→Completed/Failed transition
 		const std::wstring path = SIE::SShaderCache::GetShaderPath(
@@ -2445,6 +2448,7 @@ namespace SIE
 
 		// Claim the slot as Pending before releasing the lock
 		shaderMap.insert_or_assign(key, ShaderCacheResult{ nullptr, ShaderCompilationTask::Status::Pending, system_clock::now() });
+		++shaderMapGeneration;
 		return { ClaimResult::Claimed, nullptr };
 	}
 
@@ -2456,6 +2460,7 @@ namespace SIE
 			auto it = shaderMap.find(key);
 			if (it != shaderMap.end() && it->second.status == ShaderCompilationTask::Status::Pending) {
 				it->second = ShaderCacheResult{ nullptr, ShaderCompilationTask::Status::Failed, system_clock::now() };
+				++shaderMapGeneration;
 				changed = true;
 			}
 		}
@@ -3211,14 +3216,19 @@ namespace SIE
 
 	uint64_t ShaderCache::GetCurrentFailedCount()
 	{
+		// Called every frame by the overlay: recount only after the map changed (every write bumps the generation under this lock).
 		std::scoped_lock lock(mapMutex);
-		uint64_t count = 0;
-		for (const auto& [key, result] : shaderMap) {
-			if (result.status == ShaderCompilationTask::Status::Failed) {
-				++count;
+		if (failedCountGeneration != shaderMapGeneration) {
+			uint64_t count = 0;
+			for (const auto& [key, result] : shaderMap) {
+				if (result.status == ShaderCompilationTask::Status::Failed) {
+					++count;
+				}
 			}
+			cachedFailedCount = count;
+			failedCountGeneration = shaderMapGeneration;
 		}
-		return count;
+		return cachedFailedCount;
 	}
 
 	uint64_t ShaderCache::GetTotalTasks()
@@ -3330,6 +3340,7 @@ namespace SIE
 			auto typeInKey = SIE::SShaderCache::GetTypeFromShaderString(it->first);
 			if (typeInKey == shaderTypeStr) {
 				it = shaderMap.erase(it);
+				++shaderMapGeneration;
 			} else {
 				++it;
 			}

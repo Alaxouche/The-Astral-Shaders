@@ -526,6 +526,13 @@ namespace Caustic
 		}
 		else if (height <= -2 && Params2.y > 0.5)
 		{
+			// No source to refract: skip the screen-space march, the floor gets nothing either way.
+			bool floorSources = sunUp && Sun.y > 0.5;
+#	if defined(LIGHT_LIMIT_FIX)
+			floorSources = floorSources || lightCount > 0;
+#	endif
+			[branch] if (!floorSources)
+				continue;
 			// Only a floor with open water above it: a dry room under a canal (its ceiling between) gets nothing.
 			float floorOpen = Params.z > 0.5 ? Caustic::PathVisible(float3(s.rel.xy, waterRel), s.rel) : 1;
 			[branch] if (floorOpen <= 0.001)

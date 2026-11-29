@@ -107,7 +107,7 @@ void ActorSnow::UpdateScene()
 	snowyGround = settings.SnowyGroundDusting && snowCover.loaded && snowCover.wsettings.EnableSnowCover;
 
 	if (actors.size() > kPruneSize) {
-		const float now = clock;
+		const double now = clock;
 		std::erase_if(actors, [now](const auto& a_entry) { return now - a_entry.second.lastClock > kPruneAge; });
 	}
 }
@@ -159,7 +159,7 @@ float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 	}
 
 	const bool wanted = a_actor->IsPlayerRef() ? settings.AffectPlayer : (state.isNPC ? settings.AffectNPCs : settings.AffectCreatures);
-	const float elapsed = std::clamp(clock - state.lastClock, 0.0f, kMaxElapsed);
+	const float elapsed = static_cast<float>(std::clamp(clock - state.lastClock, 0.0, static_cast<double>(kMaxElapsed)));
 	state.lastClock = clock;
 
 	const auto* cell = a_actor->GetParentCell();

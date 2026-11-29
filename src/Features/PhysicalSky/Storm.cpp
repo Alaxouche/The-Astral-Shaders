@@ -485,7 +485,8 @@ void CloudStormManager::CommitMotion()
 
 bool CloudStormManager::Replaces(const RE::BSGeometry* geometry) const
 {
-	if (!geometry || active.empty())
+	// Runs for every culled geometry while a storm is active: nothing configured means nothing to replace.
+	if (!geometry || active.empty() || (replacementNodes.empty() && references.empty() && replacementTextures.empty()))
 		return false;
 	for (const RE::NiAVObject* node = geometry; node; node = node->parent) {
 		if (std::ranges::find(replacementNodes, node->name) != replacementNodes.end())

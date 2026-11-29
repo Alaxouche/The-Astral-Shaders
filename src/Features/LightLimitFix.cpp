@@ -450,7 +450,8 @@ void LightLimitFix::BSLightingShader_SetupGeometry_GeometrySetupConstantPointLig
 	auto accumulator = *globals::game::currentAccumulator.get();
 	bool inWorld = accumulator->GetRuntimeData().activeShadowSceneNode == globals::game::smState->shadowSceneNode[0];
 
-	strictLightDataTemp.NumStrictLights = inWorld ? 0 : (a_pass->numLights - 1);
+	// numLights counts the directional light first; never wrap below zero or past the 15 strict slots.
+	strictLightDataTemp.NumStrictLights = inWorld || a_pass->numLights == 0 ? 0u : std::min<uint32_t>(a_pass->numLights - 1u, 15u);
 
 	uint32_t writeIdx = 0;
 	for (uint32_t i = 0; i < strictLightDataTemp.NumStrictLights; i++) {
@@ -514,7 +515,8 @@ void LightLimitFix::BSLightingShader_SetupGeometry_After(RE::BSRenderPass*)
 	const bool worldEyeMoved = isFirstPerson && eyePositionCached != previousWorldEyePosition;
 
 	// Non-world draws (first person, inventory) carry strict lights on every draw; most repeat the previous upload.
-	const bool lightsChanged = !strictLightDataUploadedValid || std::memcmp(&strictLightDataTemp, &strictLightDataUploaded, sizeof(StrictLightDataCB)) != 0;
+	// Only read for non-empty draws: world draws (no strict lights) skip the 1.2 KB compare.
+	const bool lightsChanged = !isEmpty && (!strictLightDataUploadedValid || std::memcmp(&strictLightDataTemp, &strictLightDataUploaded, sizeof(StrictLightDataCB)) != 0);
 	if ((!isEmpty && lightsChanged) || (isEmpty && !wasEmpty) || isWorld != wasWorld || previousRoomIndex != roomIndex || shadowBitMask != previousShadowBitMask || isFirstPerson != wasFirstPerson || worldEyeMoved) {
 		strictLightDataCB->Update(strictLightDataTemp);
 		strictLightDataUploaded = strictLightDataTemp;

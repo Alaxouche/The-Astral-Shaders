@@ -367,7 +367,7 @@ namespace
 	{
 		if (ImGui::BeginTable("Info", 1, ImGuiTableFlags_BordersOuter | ImGuiTableFlags_SizingStretchSame, { -1, 0 })) {
 			ImGui::TableNextColumn();
-			ImGui::TextWrapped(str);
+			ImGui::TextWrapped("%s", str);
 			ImGui::EndTable();
 		}
 	}
@@ -2319,7 +2319,8 @@ void PhysicalSky::Reset()
 		0.f  // the directional light's, blended below
 	};
 	cbData.diskBillboardScale = float4(1.f);
-	const Settings defaults{};
+	// Built once: a Settings holds maps and JSON defaults, too costly to construct every frame for two colours.
+	static const Settings defaults{};
 	const auto moonDisc = [&](const float3& lightColor, const float3& defaultColor, bool matchLight) {
 		const float lightLuminance = GetWorkingLuminance(lightColor);
 		const float defaultLuminance = GetWorkingLuminance(defaultColor);

@@ -398,14 +398,8 @@ public:
 	// Atomic: written from the UI thread, read from compilation pool workers.
 	std::atomic_bool enableAvoidFlowControl{ false };
 
-	uint lastVertexDescriptor = 0;
-	uint lastPixelDescriptor = 0;
 	uint modifiedVertexDescriptor = 0;
 	uint modifiedPixelDescriptor = 0;
-	uint lastModifiedVertexDescriptor = 0;
-	uint lastModifiedPixelDescriptor = 0;
-	uint lastExtraDescriptor = 0;
-	uint lastExtraFeatureDescriptor = 0;
 
 	/**
 	 * Updates Lighting shader permutation state from the current render pass.

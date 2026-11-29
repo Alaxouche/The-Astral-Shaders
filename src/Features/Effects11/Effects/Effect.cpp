@@ -1356,7 +1356,8 @@ void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 	technique->GetDesc(&techDesc);
 
 	// The label is formatted only when something reads it: otherwise BeginPass would do nothing with it.
-	const bool timed = profiler && profiler->NeedsPassNames();
+	// The perf-event callback is always installed but only emits with Frame Annotations on, so test that, not the callback.
+	const bool timed = profiler && (profiler->IsActive() || (globals::state && globals::state->frameAnnotations));
 	for (UINT p = 0; p < techDesc.Passes; p++) {
 		if (timed)
 			profiler->BeginPass(std::format("Effects11::{} Pass {}", GetName(), passOffset + p));

@@ -261,9 +261,6 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 		}
 	}
 
-	state->lastModifiedVertexDescriptor = state->modifiedVertexDescriptor;
-	state->lastModifiedPixelDescriptor = state->modifiedPixelDescriptor;
-
 	state->BeginLightingVariants(shader, skipPixelShader, shaderFound);
 
 	return shaderFound;
@@ -1222,7 +1219,8 @@ namespace Hooks
 				if (shaderCache->IsEnabled() && state->ShaderEnabled(RE::BSShader::Type::ImageSpace)) {
 					RE::BSImagespaceShader* isShader = CurrentlyDispatchedShader;
 					uint32_t techniqueId = CurrentComputeShaderTechniqueId;
-					if (vl.loaded) {
+					// A dispatch that did not come through BSComputeShader_Dispatch has no compute shader record.
+					if (vl.loaded && CurrentlyDispatchedComputeShader) {
 						if (CurrentlyDispatchedShader == nullptr) {
 							techniqueId = 0;
 							if (CurrentlyDispatchedComputeShader->name == "ISVolumetricLightingGenerateCS"sv) {

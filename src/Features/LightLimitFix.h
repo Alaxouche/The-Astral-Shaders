@@ -356,13 +356,6 @@ public:
 	virtual void ClearShaderCache() override;
 
 	/**
-	 * @brief Calculates the distance from the camera to a light for culling purposes.
-	 * @param a_lightPosition World-space position of the light.
-	 * @param a_radius The light's effective radius.
-	 * @return The effective distance for sorting/culling.
-	 */
-	float CalculateLightDistance(float3 a_lightPosition, float a_radius);
-	/**
 	 * @brief Sets the world-space position of a light relative to the cached eye position.
 	 * @param a_light The light data struct to update.
 	 * @param a_initialPosition The light's world-space position.
@@ -478,8 +471,6 @@ public:
 	 */
 	static float GetLightLODDimmer(float a_distanceSquared);
 
-	/** @brief Adjusts the saturation of an RGB color value. */
-	static inline float3 Saturation(float3 color, float saturation);
 	/**
 	 * @brief Checks whether a BSLight is valid (non-null and not hidden).
 	 * @param a_light The light to validate.

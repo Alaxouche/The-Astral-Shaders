@@ -93,7 +93,7 @@ private:
 		float amount = 0.0f;
 		float slush = 0.0f;
 		float ground = 0.0f;
-		float lastClock = 0.0f;
+		double lastClock = 0.0;
 		float seed = 0.0f;
 		std::uint32_t frame = UINT32_MAX;
 		bool isNPC = false;
@@ -105,7 +105,8 @@ private:
 
 	// Scene state, refreshed on the first actor draw of each frame.
 	std::uint32_t sceneFrame = UINT32_MAX;
-	float clock = 0.0f;
+	// Seconds since the session started. Double: a float stops advancing by a frame's delta after a long session.
+	double clock = 0.0;
 	float lastHoursPassed = -1.0f;
 	float snowfall = 0.0f;
 	float rainfall = 0.0f;

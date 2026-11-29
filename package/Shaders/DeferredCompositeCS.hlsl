@@ -218,9 +218,15 @@ Texture2D<float3> CausticTexture : register(t15);
 	// Added like one more light in the forward diffuse's own space. It saturates softly toward 1.5 x the light already
 	// there, so many lamps over a canal or a dark corner do not burn out (a hard 2.8 x cap did). It joins after the
 	// SSGI ambient split below, which would otherwise count it as light to occlude.
-	float3 causticCap = max(diffuseColor, 0.02) * 1.5;
-	float3 caustic = causticCap * (1 - exp(-max(CausticTexture[dispatchID.xy] * albedo, 0) / causticCap));
-	float3 linCaustic = ColorManagement::SceneToLinear(diffuseColor + caustic) - linDiffuseColor;
+	// Most of the screen has no caustic: skip the soft cap and the colour conversion there (they add exactly 0).
+	float3 causticIrradiance = max(CausticTexture[dispatchID.xy] * albedo, 0);
+	float3 linCaustic = 0;
+	[branch] if (any(causticIrradiance > 0))
+	{
+		float3 causticCap = max(diffuseColor, 0.02) * 1.5;
+		float3 caustic = causticCap * (1 - exp(-causticIrradiance / causticCap));
+		linCaustic = ColorManagement::SceneToLinear(diffuseColor + caustic) - linDiffuseColor;
+	}
 #endif
 	float3 normalWS = normalize(mul(FrameBuffer::CameraViewInverse, float4(normalVS, 0)).xyz);
 

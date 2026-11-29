@@ -3280,7 +3280,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (SharedData::InInterior && SharedData::HasDirectionalShadows) {
 		uint width, height;
 		WindowShadow::NearEntry.GetDimensions(width, height);
-		if (width != 0) {
+		// Pixels the shadow map already darkens fully have nothing for the window mask to cut (0 x visibility).
+		[branch] if (width != 0 && (dirDetailedShadow > 0.0 || dirSoftShadow > 0.0)) {
 			DirectionalShadowLightData sun = DirectionalShadowLights[0];
 			float depth = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(input.WorldPosition.xyz));
 			uint cascade = uint(depth > sun.EndSplitDistances.x);

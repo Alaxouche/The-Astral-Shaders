@@ -713,22 +713,27 @@ namespace TreeShapes
 			entry.generation = generation;
 			entry.usesCards = output.usesCards;
 			if (!output.still) {
+				// A failed creation stores the shape as still (no SRV) instead of dropping it, which restarted the
+				// whole bend-data job for that shape on every frame.
 				D3D11_BUFFER_DESC bufferDesc{};
 				bufferDesc.ByteWidth = static_cast<UINT>(output.data.size() * sizeof(uint16_t));
 				bufferDesc.Usage = D3D11_USAGE_IMMUTABLE;
 				bufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 				const D3D11_SUBRESOURCE_DATA initData{ output.data.data(), 0, 0 };
-				if (FAILED(globals::d3d::device->CreateBuffer(&bufferDesc, &initData, entry.buffer.put())))
-					continue;
-				Util::SetResourceName(entry.buffer.get(), "TreeWind::BendWeights");
+				if (SUCCEEDED(globals::d3d::device->CreateBuffer(&bufferDesc, &initData, entry.buffer.put()))) {
+					Util::SetResourceName(entry.buffer.get(), "TreeWind::BendWeights");
 
-				D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-				srvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-				srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-				srvDesc.Buffer.NumElements = output.count;
-				if (FAILED(globals::d3d::device->CreateShaderResourceView(entry.buffer.get(), &srvDesc, entry.srv.put())))
-					continue;
-				Util::SetResourceName(entry.srv.get(), "TreeWind::BendWeights SRV");
+					D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+					srvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+					srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+					srvDesc.Buffer.NumElements = output.count;
+					if (SUCCEEDED(globals::d3d::device->CreateShaderResourceView(entry.buffer.get(), &srvDesc, entry.srv.put())))
+						Util::SetResourceName(entry.srv.get(), "TreeWind::BendWeights SRV");
+					else
+						entry.buffer = nullptr;
+				} else {
+					logger::warn("[Tree Wind] Bend weight buffer creation failed; shape left still");
+				}
 			}
 			entries.insert_or_assign(output.key, std::move(entry));
 		}
