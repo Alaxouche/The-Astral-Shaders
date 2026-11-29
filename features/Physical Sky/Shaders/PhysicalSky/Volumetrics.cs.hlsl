@@ -516,6 +516,11 @@ float3 CloudAmbientGround(float3 direction, float3 groundRadiance, float altitud
 		groundRadiance = ColorManagement::SceneToLinear(max(TexCloudGroundReflection.SampleLevel(TileableSampler, reflectionDirection, 0).rgb, 0.0));
 	else
 		groundRadiance = ColorManagement::SceneToLinear(Color::Ambient(max(SharedData::GetAmbient(float3(0, 0, -1)), 0.0)));
+	// The reflection probe sees the lit foliage and grass around the camera at full saturation, which
+	// tinted cloud bases green over forests. Light bounced from the ground reaches a cloud base after
+	// kilometres of air and many scattering events, so keep its brightness but only part of its hue.
+	static const float kGroundBounceChroma = 0.35;
+	groundRadiance = lerp(Color::RGBToLuminance(groundRadiance).xxx, groundRadiance, kGroundBounceChroma);
 	gCloudAmbientPartial[7][lane] = float4(groundRadiance * solidAngleWeight, solidAngleWeight);
 
 	const float2 sampleCoord = (float2(tid) + 0.5) / 16.0;

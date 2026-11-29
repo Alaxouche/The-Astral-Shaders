@@ -79,5 +79,7 @@ namespace TreeShapes
 		uint frame = 0;
 		uint staleRebuildBudget = 0;
 		bool drewThisFrame = false;
+		/** @brief Milliseconds of bend data built this frame; past the budget, new shapes wait for a later frame. */
+		double buildMsThisFrame = 0.0;
 	};
 }

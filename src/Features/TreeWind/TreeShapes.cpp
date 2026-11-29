@@ -22,6 +22,10 @@ namespace TreeShapes
 		constexpr double kEvictSeconds = 60.0;
 		constexpr double kEvictInterval = 5.0;
 		constexpr uint kStaleRebuildsPerFrame = 4;
+		// Building bend data is CPU work on the render thread. A newly loaded LOD ring brings dozens of
+		// shapes at once; spreading them over frames keeps it from stalling one frame (a far shape just
+		// starts swaying a few frames later).
+		constexpr double kBuildBudgetMs = 1.0;
 
 		bool IsTreeShapeName(const RE::BSGeometry* a_geometry)
 		{
@@ -308,7 +312,8 @@ namespace TreeShapes
 				bool rebuild = false;
 				if (entry.usesCards) {
 					const auto blockIt = blocks.find(entry.blockKey);
-					rebuild = blockIt != blocks.end() && blockIt->second.generation != entry.generation && blockIt->second.changeFrame != frame && staleRebuildBudget > 0;
+					rebuild = blockIt != blocks.end() && blockIt->second.generation != entry.generation && blockIt->second.changeFrame != frame && staleRebuildBudget > 0 &&
+					          buildMsThisFrame < kBuildBudgetMs;
 				}
 				if (!rebuild) {
 					entry.lastSeen = clock;
@@ -328,7 +333,14 @@ namespace TreeShapes
 				return nullptr;
 		}
 
+		if (buildMsThisFrame >= kBuildBudgetMs)
+			return nullptr;
+
 		ZoneScopedN("TreeWind::BuildBendWeights");
+		const auto buildStart = std::chrono::steady_clock::now();
+		const auto chargeBuild = SKSE::stl::scope_exit([&] {
+			buildMsThisFrame += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildStart).count();
+		});
 		auto& block = blocks[blockKey];
 		const auto indices = a_geometry->GetGeometryRuntimeData().rendererData->rawIndexData;
 		const uint32_t triangleCount = a_geometry->AsTriShape()->GetTrishapeRuntimeData().triangleCount;
@@ -640,6 +652,7 @@ namespace TreeShapes
 		drewThisFrame = false;
 		frame = a_frame;
 		staleRebuildBudget = kStaleRebuildsPerFrame;
+		buildMsThisFrame = 0.0;
 		if (clock - lastEvict >= kEvictInterval) {
 			lastEvict = clock;
 			Evict();
