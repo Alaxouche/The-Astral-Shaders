@@ -90,7 +90,9 @@ namespace SnowCover
 			hsv.x = frac(lerp(hsv.x, 1.1, gmult));
 		else
 			hsv.x = lerp(hsv.x, 0.1, gmult);
-		hsv.y *= lerp(1, 0.25, 4.0 * gmult * (1.0 - gmult));
+		// The seasonal snow line sweeps tens of thousands of units, so this mid-transition band can cover whole valleys:
+		// down to 25 % saturation turned all grass grey. Keep at least 65 %.
+		hsv.y *= lerp(1, 0.65, 4.0 * gmult * (1.0 - gmult));
 		color = Color::HSVtoRGB(hsv);
 	}
 

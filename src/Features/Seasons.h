@@ -40,7 +40,8 @@ struct Seasons : Feature
 	{
 		bool Enabled = true;
 		bool AffectTrees = true;
-		bool AffectTreeLOD = true;
+		/** @brief Off by default: LOD atlases mix conifers and broadleaves, so a whole distant pine forest would turn. */
+		bool AffectTreeLOD = false;
 		bool AffectGrass = true;
 		/** @brief Strength of each season's change, 0 to 1. */
 		float SpringStrength = 0.5f;
@@ -70,6 +71,15 @@ struct Seasons : Feature
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
+	virtual void PostPostLoad() override;
+	/** @brief Forgets the tree classification: forms belong to the loaded data. */
+	virtual void DataLoaded() override { evergreenTrees.clear(); }
+
+	/**
+	 * @brief Flags the Lighting pass's tree as evergreen (pine, fir, spruce...) in ExtraShaderDescriptor, or clears the flag.
+	 * @param a_pass The Lighting pass about to be set up.
+	 */
+	void UpdatePermutation(RE::BSRenderPass* a_pass);
 
 	/** @brief Season amounts for this frame, cheap enough for every shared-data upload. */
 	GPUSettings GetCommonBufferData();
@@ -82,4 +92,8 @@ private:
 
 	// Debug only, not saved: a month to show instead of the calendar's (-1 = calendar).
 	float debugMonth = -1.0f;
+	/** Tree base form -> evergreen, from its model path. Render thread only. */
+	ankerl::unordered_dense::map<RE::FormID, bool> evergreenTrees;
+	/** @brief Whether a tree model path names a conifer. */
+	static bool IsEvergreenModel(std::string_view a_model);
 };

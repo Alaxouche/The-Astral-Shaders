@@ -78,21 +78,22 @@ namespace Seasons
 		// Spring: fresher, slightly yellower greens.
 		target.x = lerp(target.x, min(target.x, 0.24), 0.4 * amounts.x);
 		target.y = target.y * (1 + 0.15 * amounts.x);
-		// Late summer: grass ripens toward straw, leaves dull a little.
+		// Late summer: grass ripens a little toward yellow-green, leaves dull a little.
 		float dry = Stagger(amounts.y, timing) * (grass ? 1 : 0.35);
-		target.x = lerp(target.x, 0.15, 0.45 * dry);
-		target.y = target.y * (1 - 0.2 * dry);
-		// Autumn: leaves turn yellow to orange to red by grove, grass turns golden.
+		target.x = lerp(target.x, 0.17, 0.35 * dry);
+		target.y = target.y * (1 - 0.1 * dry);
+		// Autumn: leaves turn yellow to orange to red by grove. Grass only ripens part way (an olive-gold, not straw):
+		// it covers the whole ground, and a full shift read as dead turf.
 		float autumn = Stagger(amounts.z, timing);
-		float autumnHue = grass ? 0.115 : lerp(0.135, 0.015, palette * palette);
-		target.x = lerp(target.x, autumnHue, autumn);
-		target.y = lerp(target.y, grass ? target.y * 0.7 : max(target.y, 0.7), autumn);
-		target.z = target.z * (1 + (grass ? 0.05 : 0.1) * autumn);
-		// Winter: dormant, desaturated browns.
+		float autumnHue = grass ? 0.15 : lerp(0.135, 0.015, palette * palette);
+		target.x = lerp(target.x, autumnHue, autumn * (grass ? 0.55 : 1.0));
+		target.y = lerp(target.y, grass ? target.y * 0.9 : max(target.y, 0.7), autumn);
+		target.z = target.z * (1 + (grass ? 0.03 : 0.1) * autumn);
+		// Winter: dormant, desaturated browns on leaves; grass only dulls, it does not darken.
 		float winter = Stagger(amounts.w, timing);
-		target.x = lerp(target.x, grass ? 0.1 : 0.075, winter);
-		target.y = lerp(target.y, target.y * (grass ? 0.35 : 0.45), winter);
-		target.z = target.z * (1 - (grass ? 0.15 : 0.25) * winter);
+		target.x = lerp(target.x, grass ? 0.13 : 0.075, winter * (grass ? 0.5 : 1.0));
+		target.y = lerp(target.y, target.y * (grass ? 0.7 : 0.45), winter);
+		target.z = target.z * (1 - (grass ? 0.0 : 0.25) * winter);
 
 		color = lerp(color, Color::HSVtoRGB(saturate(target.xyz) * float3(1, 1, 0) + float3(0, 0, max(target.z, 0))), green * deciduous);
 	}

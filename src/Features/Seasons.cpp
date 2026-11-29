@@ -1,7 +1,9 @@
 #include "Seasons.h"
 
 #include "../I18n/I18n.h"
+#include "GpuPass.h"
 #include "Globals.h"
+#include "State.h"
 #include "Utils/DebugSection.h"
 #include "Utils/UI.h"
 
@@ -45,6 +47,62 @@ namespace
 		const auto at = [&](float m) { return SmoothStep(a_riseStart, a_riseEnd, m) * (1.0f - SmoothStep(a_fallStart, a_fallEnd, m)); };
 		return std::max(at(a_month), at(a_month + 12.0f));
 	}
+
+	constexpr std::uint32_t kEvergreenFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsEvergreen);
+
+	struct BSLightingShader_SetupGeometry
+	{
+		static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, std::uint32_t a_renderFlags)
+		{
+			auto& seasons = globals::features::seasons;
+			if (seasons.loaded) {
+				CS_CPU_COUNTER("Seasons::CPU Draw Hooks");
+				seasons.UpdatePermutation(a_pass);
+			}
+			func(a_shader, a_pass, a_renderFlags);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+}
+
+void Seasons::PostPostLoad()
+{
+	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
+	logger::info("[Seasons] Installed geometry setup hook");
+}
+
+bool Seasons::IsEvergreenModel(std::string_view a_model)
+{
+	std::string lower(a_model);
+	std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	static constexpr std::array<std::string_view, 11> kConifers{ "pine", "spruce", "conifer", "cedar", "hemlock", "juniper", "yew", "cypress", "evergreen", "redwood", "sequoia" };
+	for (const auto word : kConifers)
+		if (lower.find(word) != std::string::npos)
+			return true;
+	// "fir", but not "fire" (burnt trees, campfire props).
+	for (auto at = lower.find("fir"); at != std::string::npos; at = lower.find("fir", at + 1))
+		if (at + 3 >= lower.size() || lower[at + 3] != 'e')
+			return true;
+	return false;
+}
+
+void Seasons::UpdatePermutation(RE::BSRenderPass* a_pass)
+{
+	auto& extra = globals::state->permutationData.ExtraShaderDescriptor;
+	extra &= ~kEvergreenFlag;
+	if (!settings.Enabled || !settings.AffectTrees || !a_pass || !a_pass->geometry)
+		return;
+	auto* reference = a_pass->geometry->GetUserData();
+	auto* base = reference ? reference->GetBaseObject() : nullptr;
+	if (!base || base->GetFormType() != RE::FormType::Tree)
+		return;
+	auto [it, inserted] = evergreenTrees.try_emplace(base->GetFormID(), false);
+	if (inserted) {
+		const auto* model = static_cast<const RE::TESObjectTREE*>(base)->GetModel();
+		it->second = model && IsEvergreenModel(model);
+	}
+	if (it->second)
+		extra |= kEvergreenFlag;
 }
 
 float Seasons::GetMonth()
@@ -136,6 +194,11 @@ void Seasons::DrawDebugSection()
 	ImGui::Text(T(TKEY("debug_month"), "Calendar month: %.2f (0 = Morning Star, 8 = Hearthfire)"), month);
 	const auto data = GetCommonBufferData();
 	ImGui::Text(T(TKEY("debug_amounts"), "Spring %.2f  Late summer %.2f  Autumn %.2f  Winter %.2f"), data.Amounts.x, data.Amounts.y, data.Amounts.z, data.Amounts.w);
+
+	std::size_t evergreen = 0;
+	for (const auto& [form, isEvergreen] : evergreenTrees)
+		evergreen += isEvergreen ? 1 : 0;
+	ImGui::Text(T(TKEY("debug_trees"), "Tree models seen: %u, evergreen (kept green): %u"), static_cast<std::uint32_t>(evergreenTrees.size()), static_cast<std::uint32_t>(evergreen));
 
 	bool overrideMonth = debugMonth >= 0.0f;
 	if (ImGui::Checkbox(T(TKEY("debug_override"), "Preview Another Month"), &overrideMonth))
