@@ -2162,6 +2162,24 @@ void Upscaling::UpscaleDepth()
 			context->CopyResource(dst, src);
 		}
 	};
+	// The upscale shaders read only the top-left render rectangle (clamped half a texel inside it),
+	// so copying that rectangle plus one texel gives the same result for a fraction of the bandwidth.
+	// The extra texel covers the zero-weight bilinear neighbour, so stale data cannot leak in as NaN.
+	const auto copyRenderRect = [&](ID3D11Resource* dst, ID3D11Resource* src) {
+		if (!dst || !src || dst == src)
+			return;
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		D3D11_TEXTURE2D_DESC desc{};
+		if (FAILED(src->QueryInterface(IID_PPV_ARGS(texture.put()))) || (texture->GetDesc(&desc), desc.MipLevels != 1 || desc.ArraySize != 1 || desc.SampleDesc.Count != 1)) {
+			context->CopyResource(dst, src);
+			return;
+		}
+		const auto extent = [](UINT a_size, float a_fraction) {
+			return std::min(a_size, static_cast<UINT>(std::ceil(static_cast<double>(a_size) * a_fraction)) + 1u);
+		};
+		const D3D11_BOX box{ 0, 0, 0, extent(desc.Width, jitterData.renderFraction.x), extent(desc.Height, jitterData.renderFraction.y), 1 };
+		context->CopySubresourceRegion(dst, 0, 0, 0, 0, src, 0, &box);
+	};
 
 	{
 		TracyD3D11Zone(globals::state->tracyCtx, "Upscaling - Depth Upscale");
@@ -2173,7 +2191,7 @@ void Upscaling::UpscaleDepth()
 		// Set depth stencil state to write 0x00
 		context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
 
-		copyIfNonAliased(refractionNormals.textureCopy, refractionNormals.texture);
+		copyRenderRect(refractionNormals.textureCopy, refractionNormals.texture);
 
 		ID3D11ShaderResourceView* srvs[] = { refractionNormals.SRVCopy, depthCopy.depthSRV, depthCopy.stencilSRV };
 		context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
@@ -2226,7 +2244,7 @@ void Upscaling::UpscaleDepth()
 		viewport.Height = screenSize.y * 0.5f;
 		context->RSSetViewports(1, &viewport);
 
-		copyIfNonAliased(underwaterMask.textureCopy, underwaterMask.texture);
+		copyRenderRect(underwaterMask.textureCopy, underwaterMask.texture);
 
 		context->OMSetDepthStencilState(nullptr, 0x00);
 

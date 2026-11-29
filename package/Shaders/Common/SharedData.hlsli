@@ -200,7 +200,7 @@ namespace SharedData
 		float MinDiffuseVisibility;
 		float MinSpecularVisibility;
 		uint AccumulateOcclusion;  // 0 on zenith frames, whose capture is not a sky visibility sample
-		uint pad0;
+		uint ZenithFresh;          // 1 for a few frames after a new zenith capture
 	};
 
 	struct CloudShadowsSettings

@@ -78,7 +78,7 @@ public:
 		float MinDiffuseVisibility;
 		float MinSpecularVisibility;
 		uint AccumulateOcclusion;  // 0 on zenith frames, whose capture is not a sky visibility sample
-		uint _pad2;
+		uint ZenithFresh;          // 1 for a few frames after a new zenith capture: probe coverage is recomputed
 	};
 	static_assert(sizeof(SkylightingCB) % 16 == 0);
 
@@ -131,6 +131,8 @@ public:
 	bool zenithFrame = false;
 	// The capture is relative to the main camera, whose eye is only current in the next in-world buffer update.
 	bool zenithEyePending = false;
+	/** @brief Last State::frameCount on which probes recompute their zenith coverage (a capture is new). */
+	uint32_t zenithFreshUntil = 0;
 
 	static constexpr uint OcclusionConvergenceFrames = 64;
 	float3 lastOccCell = { 0, 0, 0 };

@@ -2545,24 +2545,57 @@ void PhysicalSky::GenerateLuts()
 		/* ---- DISPATCH ---- */
 		context->CSSetSamplers(0, (int)samplers.size(), samplers.data());
 
-		// -> transmittance
-		uav = texTrLut->uav.get();
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShader(csTrLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::TransmittanceLut");
-		context->Dispatch((kTrLutW + 7) >> 3, (kTrLutH + 7) >> 3, 1);
-		globals::profiler->EndPass();
-
-		// -> multiscatter
-		uav = texMsLut->uav.get();
+		// Transmittance and multiscatter depend only on the atmosphere profile, the planet and the
+		// sun's angular radius (LutGen.cs.hlsl LUTGEN 0/1, SampleAtmosphere, SampleAtmosphereLightTr),
+		// never on the sun direction or the camera, so they are rebuilt only when those change.
+		const auto f3 = [](const float3& a_value) { return std::array{ a_value.x, a_value.y, a_value.z }; };
+		AtmosphereLutKey key;
+		{
+			size_t i = 0;
+			const auto put = [&](auto... a_values) { ((key.constants[i++] = a_values), ...); };
+			const auto put3 = [&](const float3& a_value) { const auto v = f3(a_value); put(v[0], v[1], v[2]); };
+			put(cbData.rPlanet, cbData.rAtmosphere);
+			put3(cbData.groundAlbedo);
+			put(cbData.aerosolFalloff);
+			put3(cbData.aerosolScatter);
+			put3(cbData.aerosolAbsorption);
+			put(cbData.rayleighFalloff);
+			put3(cbData.rayleighScatter);
+			put(cbData.ozoneAltitude, cbData.ozoneThickness);
+			put3(cbData.ozoneAbsorption);
+			put(cbData.diskAngularRadius.x);
+		}
+		key.trLut = texTrLut.get();
+		key.msLut = texMsLut.get();
+		key.trShader = csTrLutGen.get();
+		key.msShader = csMsLutGen.get();
+		if (atmosphereLutKey != key) {
+			atmosphereLutKey = key;
+			atmosphereLutRebuilds = 2;
+		}
 		srvs.at(0) = texTrLut->srv.get();
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
-		context->CSSetShader(csMsLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::MultiscatterLut");
-		// Each group integrates sixteen directions for four LUT texels.
-		context->Dispatch((kMsLutW + 1) >> 1, (kMsLutH + 1) >> 1, 1);
-		globals::profiler->EndPass();
+
+		if (atmosphereLutRebuilds > 0) {
+			atmosphereLutRebuilds--;
+
+			// -> transmittance
+			uav = texTrLut->uav.get();
+			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			context->CSSetShader(csTrLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::TransmittanceLut");
+			context->Dispatch((kTrLutW + 7) >> 3, (kTrLutH + 7) >> 3, 1);
+			globals::profiler->EndPass();
+
+			// -> multiscatter
+			uav = texMsLut->uav.get();
+			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
+			context->CSSetShader(csMsLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::MultiscatterLut");
+			// Each group integrates sixteen directions for four LUT texels.
+			context->Dispatch((kMsLutW + 1) >> 1, (kMsLutH + 1) >> 1, 1);
+			globals::profiler->EndPass();
+		}
 
 		// -> sky-view
 		uav = texSvLut->uav.get();

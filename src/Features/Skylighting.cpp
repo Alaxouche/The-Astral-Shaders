@@ -248,6 +248,8 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 		zenithEyePos = eyePos;
 		zenithValid = true;
 		zenithEyePending = false;
+		// A window rather than one frame: the shared constants can be built more than once a frame.
+		zenithFreshUntil = globals::state->frameCount + 3u;
 	}
 
 	float3 cellSize = {
@@ -276,7 +278,8 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 		.ZenithValid = zenithValid,
 		.MinDiffuseVisibility = settings.MinDiffuseVisibility,
 		.MinSpecularVisibility = settings.MinSpecularVisibility,
-		.AccumulateOcclusion = !zenithFrame
+		.AccumulateOcclusion = !zenithFrame,
+		.ZenithFresh = globals::state->frameCount <= zenithFreshUntil ? 1u : 0u
 	};
 }
 

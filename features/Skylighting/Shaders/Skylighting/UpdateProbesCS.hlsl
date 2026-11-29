@@ -74,7 +74,10 @@ static const float3 noise3D[32] = {
 	cellCentreOS.y = -cellCentreOS.y;
 	float2 occlusionUV = cellCentreOS.xy * 0.5 + 0.5;
 
-	outCoverage[dtid] = Skylighting::GetZenithCoverage(srcZenithDepth, cellCentreMS);
+	// A probe's position relative to the zenith eye is fixed (ZenithOffset), so its coverage only
+	// changes with a new capture or when the cell scrolls in; skip the 8M per-frame rewrites otherwise.
+	if (!isValid || settings.ZenithFresh)
+		outCoverage[dtid] = Skylighting::GetZenithCoverage(srcZenithDepth, cellCentreMS);
 
 	if (settings.OcclusionSHBasis4Pi.x > 0.0 && settings.AccumulateOcclusion && all(occlusionUV > 0) && all(occlusionUV < 1)) {
 		uint accumFrames = isValid ? (outAccumFramesArray[dtid] + 1) : 1;

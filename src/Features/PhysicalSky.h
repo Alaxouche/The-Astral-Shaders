@@ -380,6 +380,19 @@ struct PhysicalSky final : public Feature
 	/** @brief Rebuilds normalized finite-disc scattering responses when angular radii or particle optics change. */
 	void UpdateDiskPhaseLut();
 	eastl::unique_ptr<Texture2D> texMsLut = nullptr;  // multiscattering
+	/** @brief Everything the transmittance and multiscatter LUTs depend on; they are rebuilt only when it changes. */
+	struct AtmosphereLutKey
+	{
+		std::array<float, 22> constants{};
+		const void* trLut = nullptr;
+		const void* msLut = nullptr;
+		const void* trShader = nullptr;
+		const void* msShader = nullptr;
+		bool operator==(const AtmosphereLutKey&) const = default;
+	};
+	std::optional<AtmosphereLutKey> atmosphereLutKey;
+	/** @brief Rebuilds still owed after a key change: the shared constants may reach the GPU a frame late. */
+	uint32_t atmosphereLutRebuilds = 0;
 	eastl::unique_ptr<Texture2D> texSvLut = nullptr;  // sky view
 	eastl::unique_ptr<Texture2D> texSkyTail = nullptr;
 	eastl::unique_ptr<Texture3D> texApLut = nullptr;
