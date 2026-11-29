@@ -1,5 +1,6 @@
 #include "SnowCover.h"
 #include "GpuPass.h"
+#include "Features/Seasons.h"
 
 #include "ShaderCache.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
@@ -432,6 +433,10 @@ void SnowCover::DrawSettings()
 		ImGui::Text("Month: %.3f", perFrame.Month);
 		ImGui::Text("TimeSnowing: %.3f", perFrame.TimeSnowing);
 		ImGui::Text("SnowingDensity: %.3f", perFrame.SnowingDensity);
+		ImGui::Text(T("feature.snow_cover.debug_seasonal", "Seasonal altitude: %.0f (summer peak month %u, winter peak month %u)"), perFrame.SeasonalAltitude, MaxSummerMonth, MaxWinterMonth);
+		ImGui::Text(T("feature.snow_cover.debug_snow_line", "Base snow line, before the snow map: %.0f (blend %.0f)"), settings.SnowHeightOffset - perFrame.SeasonalAltitude, wsettings.BlendSmoothness);
+		ImGui::Text(T("feature.snow_cover.debug_hours", "Hours passed: %.2f (last sample %.2f)"), RE::Calendar::GetSingleton() ? RE::Calendar::GetSingleton()->GetHoursPassed() : -1.0f, lastHoursPassed);
+		ImGui::Text(T("feature.snow_cover.debug_snow_map", "Snow map: %s"), views[6] ? T("feature.snow_cover.debug_loaded", "loaded") : T("feature.snow_cover.debug_missing", "missing"));
 		if (debug_text != nullptr)
 			ImGui::Text("Debug text: %s", debug_text);
 
@@ -500,6 +505,13 @@ SnowCover::PerFrame SnowCover::GetCommonBufferData()
 	perFrame.SeasonalAltitude = GetSeasonalAltitude();
 	perFrame.settings = settings;
 	perFrame.wsettings = wsettings;
+	// Seasons recolours foliage by month (and keeps conifers green): this altitude tint would stack on top of it.
+	if (const auto& seasons = globals::features::seasons; seasons.loaded && seasons.settings.Enabled) {
+		if (seasons.settings.AffectGrass)
+			perFrame.wsettings.AffectGrassTint = 0;
+		if (seasons.settings.AffectTrees)
+			perFrame.wsettings.AffectTreeTint = 0;
+	}
 
 	if (fireMeltFrame.IsNewFrame()) {
 		UpdateFireMelt();
@@ -517,6 +529,7 @@ void SnowCover::SetupResources()
 
 void SnowCover::GameReset()
 {
+	logger::info("[Snow Cover] Session reset (accumulated snowfall {:.2f} dropped)", timeSnowing);
 	// Accumulated snowfall belongs to the session being left; the next frame restarts the clock.
 	lastHoursPassed = -1.0f;
 	timeSnowing = 0.0f;
@@ -809,6 +822,7 @@ void SnowCover::Reload()
 		return;
 	}
 	status = std::string("Loaded.");
+	logger::info("[Snow Cover] Loaded config for {} (summer peak month {}, winter peak month {}, snow map {})", last_worldspace, MaxSummerMonth, MaxWinterMonth, views[6] ? "loaded" : "missing");
 }
 
 void SnowCover::Prepass()

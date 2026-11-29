@@ -455,6 +455,7 @@ public:
 		IsSecunda = 1 << 23,
 		IsStarField = 1 << 24,
 		IsGalaxyLayer = 1 << 25,
+		SeasonsEvergreen = 1 << 27,  // fork: Seasons, conifer tree (keeps its colour)
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */

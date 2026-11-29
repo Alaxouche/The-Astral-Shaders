@@ -2753,7 +2753,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(SEASONS_ACTIVE)
 	{
 #		if defined(TREE_ANIM)
-		const bool seasonsFoliage = Seasons::IsActive(Seasons::FlagTrees) && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::NoFoliageTint);
+		// Conifers (flagged from the tree model's name) keep their needles green all year.
+		const bool seasonsFoliage = Seasons::IsActive(Seasons::FlagTrees) &&
+		                            !(Permutation::ExtraShaderDescriptor & (Permutation::ExtraFlags::NoFoliageTint | Permutation::ExtraFlags::SeasonsEvergreen));
 #		else
 		bool seasonsFoliage = false;
 #			if defined(DO_ALPHA_TEST)
