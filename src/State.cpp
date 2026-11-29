@@ -239,7 +239,7 @@ void State::Draw()
 			truePBR.SetShaderResources(context);
 		}
 
-		if (globals::features::treeWind.loaded) {
+		if (globals::features::treeWind.loaded && globals::features::treeWind.IsSwayActive()) {
 			ZoneScopedN("TreeWind::SetShaderResources");
 			CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
 			globals::features::treeWind.SetShaderResources(context);

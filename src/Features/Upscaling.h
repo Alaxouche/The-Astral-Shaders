@@ -167,6 +167,10 @@ public:
 	/** @copydoc Feature::OnBeforeInputPoll */
 	void OnBeforeInputPoll() override;
 	virtual void DrawSettings() override;
+	/** @brief Neural Rendering settings, drawn on their own page (NeuralRenderingMenu). */
+	void DrawNeuralRenderingSettings();
+	/** @brief Restores only the Neural Rendering settings to their defaults. */
+	void RestoreNeuralRenderingDefaults();
 	virtual void SaveSettings(json& o_json) override;
 	void WriteGameIniSettings();
 	virtual void LoadSettings(json& o_json) override;

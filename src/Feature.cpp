@@ -60,6 +60,7 @@
 #include "Features/TreeWind.h"
 #include "Features/UnifiedWater.h"
 #include "Features/Upscaling.h"
+#include "Features/NeuralRenderingMenu.h"
 #include "Features/VanillaFresnel.h"
 #include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricLighting.h"
@@ -254,6 +255,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::extendedTranslucency,
 		&globals::features::reverseZ,
 		&globals::features::upscaling,
+		&globals::features::neuralRenderingMenu,
 		&globals::features::developerTools,
 		&globals::features::hiZOcclusion,
 		&globals::features::csEditor,

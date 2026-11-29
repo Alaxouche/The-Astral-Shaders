@@ -189,8 +189,10 @@ struct TreeWind::Hooks
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			func(This, Pass, RenderFlags);
-			CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
-			globals::features::treeWind.BeginDraw(Pass);
+			if (globals::features::treeWind.IsSwayActive()) {
+				CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
+				globals::features::treeWind.BeginDraw(Pass);
+			}
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -210,8 +212,10 @@ struct TreeWind::Hooks
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			func(This, Pass, RenderFlags);
-			CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
-			globals::features::treeWind.BeginDraw(Pass);
+			if (globals::features::treeWind.IsSwayActive()) {
+				CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
+				globals::features::treeWind.BeginDraw(Pass);
+			}
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -332,7 +336,9 @@ void TreeWind::Reset()
 
 	// The map menus draw the LOD too, and it should stand still there. While off, the draws skip all
 	// per-draw work; both buffers then read as off, whatever is still bound at VS b3.
-	swayActive = settings.Enabled && !globals::state->isMapMenuOpen;
+	// Interiors draw no object or tree LOD, so the per-draw classification has nothing to find there.
+	const bool interior = globals::game::tes && globals::game::tes->interiorCell;
+	swayActive = settings.Enabled && !globals::state->isMapMenuOpen && !interior;
 
 	WindCB data{};
 	data.Wind = { static_cast<float>(phase), static_cast<float>(prevPhase), windSpeed, windAngle };

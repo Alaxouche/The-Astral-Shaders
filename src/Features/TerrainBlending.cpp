@@ -503,7 +503,8 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 		// Enable rendering for depth below the surface
 		context->OMSetDepthStencilState(terrainDepthStencilState, 0xFF);
 
-		globals::profiler->BeginPass("TerrainBlending::TerrainPasses");
+		// The engine's own terrain draws, deferred here to blend; they would cost the same without the feature.
+		globals::profiler->BeginPass("Scene::Terrain Draws");
 		for (auto& renderPass : terrainRenderPasses)
 			Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
 		globals::profiler->EndPass();
@@ -516,7 +517,7 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 		depthStencilDepthMode = RE::BSGraphics::DepthStencilDepthMode::kTestEqual;
 		stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
 
-		globals::profiler->BeginPass("TerrainBlending::NoBlendPasses");
+		globals::profiler->BeginPass("Scene::Non-Blending Object Draws");
 		for (auto& renderPass : renderPasses)
 			Hooks::BSBatchRenderer__RenderPassImmediately::func(renderPass.a_pass, renderPass.a_technique, renderPass.a_alphaTest, renderPass.a_renderFlags);
 		globals::profiler->EndPass();

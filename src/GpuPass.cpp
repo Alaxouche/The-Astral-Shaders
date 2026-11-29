@@ -9,6 +9,7 @@
 
 #include <array>
 #include <atomic>
+#include <intrin.h>
 #include <mutex>
 #include <set>
 #include <string>
@@ -130,12 +131,27 @@ namespace ProfilerCpu
 
 		thread_local Scope* innermost = nullptr;
 
+		// Scopes sit on per-draw paths, so they read the time stamp counter (a few ns) rather than
+		// QueryPerformanceCounter; Drain converts to QPC ticks with a ratio measured frame to frame.
 		int64_t Now()
+		{
+			return static_cast<int64_t>(__rdtsc());
+		}
+
+		int64_t Qpc()
 		{
 			LARGE_INTEGER now;
 			QueryPerformanceCounter(&now);
 			return now.QuadPart;
 		}
+
+		struct Calibration
+		{
+			int64_t lastTsc = 0;
+			int64_t lastQpc = 0;
+			double qpcPerTsc = 0.0;
+		};
+		Calibration calibration;
 	}
 
 	CounterId Register(std::string_view name)
@@ -163,18 +179,27 @@ namespace ProfilerCpu
 
 	void NoteChildTicks(int64_t ticks)
 	{
-		if (innermost)
-			innermost->children += ticks;
+		// Callers pass QPC ticks; scopes count TSC ticks
+		if (innermost && calibration.qpcPerTsc > 0.0)
+			innermost->children += static_cast<int64_t>(static_cast<double>(ticks) / calibration.qpcPerTsc);
 	}
 
 	void Drain(const std::function<void(std::string_view, int64_t)>& a_visit)
 	{
+		const int64_t tsc = Now(), qpc = Qpc();
+		if (calibration.lastTsc != 0 && tsc > calibration.lastTsc && qpc > calibration.lastQpc) {
+			const double ratio = static_cast<double>(qpc - calibration.lastQpc) / static_cast<double>(tsc - calibration.lastTsc);
+			calibration.qpcPerTsc = calibration.qpcPerTsc > 0.0 ? std::lerp(calibration.qpcPerTsc, ratio, 0.1) : ratio;
+		}
+		calibration.lastTsc = tsc;
+		calibration.lastQpc = qpc;
+
 		auto& registry = GetRegistry();
 		const uint32_t count = registry.count.load(std::memory_order_acquire);
 		for (uint32_t i = 0; i < count; i++) {
 			const int64_t ticks = registry.slots[i].ticks.exchange(0, std::memory_order_relaxed);
-			if (ticks > 0)
-				a_visit(registry.slots[i].name, ticks);
+			if (ticks > 0 && calibration.qpcPerTsc > 0.0)
+				a_visit(registry.slots[i].name, static_cast<int64_t>(static_cast<double>(ticks) * calibration.qpcPerTsc));
 		}
 	}
 

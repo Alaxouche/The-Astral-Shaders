@@ -118,7 +118,13 @@ private:
 	TreeShapes::BendWeights bendWeights;
 	// Bend data of the tree LOD shape being drawn, nullptr for every other draw
 	ID3D11ShaderResourceView* drawBendWeights = nullptr;
-	bool swayActive = false;  // set once per frame in Reset: sway on and no map menu open
+	bool swayActive = false;  // set once per frame in Reset: sway on, no map menu open, not in an interior
+
+public:
+	/** @brief Whether this frame sways anything; the per-draw hooks skip all work otherwise. */
+	bool IsSwayActive() const { return swayActive; }
+
+private:
 
 	double phase = 0.0;
 	double prevPhase = 0.0;

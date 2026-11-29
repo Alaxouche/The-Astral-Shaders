@@ -221,9 +221,13 @@ private:
 	static std::string GetFeatureTimerPrefix(const std::string& featurePrefix);
 	static std::string GetGroupName(std::string_view timerName);
 	/** @brief Gathers a feature's timings in the current mode, refreshing its cached statistics once a second. */
-	static FeatureTimings CollectFeatureTimings(const std::string& featurePrefix, GraphState& state);
+	static FeatureTimings CollectFeatureTimings(const std::string& featurePrefix, GraphState& state) { return CollectFeatureTimings(featurePrefix, state, timingMode); }
+	/** @brief Collects a feature's timings for an explicit mode, whatever the page toggle shows. */
+	static FeatureTimings CollectFeatureTimings(const std::string& featurePrefix, GraphState& state, TimingMode mode);
 	/** @brief The cost chip's text: the timing mode and the feature's total average time. */
 	static std::string FeatureCostChipLabel(const FeatureTimings& timings);
+	/** @brief "GPU x ms  CPU y ms": both costs on the feature header, either side omitted when the feature has no timer of that kind. */
+	static std::string FeatureCostChipLabel(const FeatureTimings& gpu, const FeatureTimings& cpu);
 	static std::vector<legit::ProfilerTask> BuildFeatureTasks(const std::string& featurePrefix, const FeatureTimings& timings);
 	/** @brief The popover's body: mode toggle, graph, per-pass table, overlay toggle and the Profiling page link. */
 	static void RenderFeatureTimersPopover(const std::string& featurePrefix, GraphState& state, const FeatureTimings& timings);

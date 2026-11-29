@@ -1,4 +1,5 @@
 #include "Deferred.h"
+#include "GpuPass.h"
 #include "Features/ViewAtmosphere.h"
 
 #include <DDSTextureLoader.h>
@@ -897,7 +898,11 @@ void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 	auto& interiorSun = globals::features::interiorSun;
 	if (interiorSun.loaded)
 		interiorSun.PreShadowMaps();
-	func();
+	{
+		// Engine shadow-map submission (sun cascades and shadow-casting lights), feature passes excluded
+		CS_CPU_COUNTER("Scene::CPU Shadow Maps");
+		func();
+	}
 	if (interiorSun.loaded)
 		interiorSun.PostShadowMaps();
 	globals::deferred->EarlyPrepasses();
@@ -909,7 +914,11 @@ void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	state->inWorld = true;
 	state->lastWorldFrame = state->frameCount;
-	func(a1);
+	{
+		// Engine world submission; feature passes and feature CPU counters inside are excluded
+		CS_CPU_COUNTER("Scene::CPU World");
+		func(a1);
+	}
 
 	if (globals::features::upscaling.loaded)
 		globals::features::upscaling.CaptureWorldCamera();

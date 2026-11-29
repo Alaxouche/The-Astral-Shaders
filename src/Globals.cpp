@@ -62,6 +62,7 @@
 #include "Features/TreeWind.h"
 #include "Features/UnifiedWater.h"
 #include "Features/Upscaling.h"
+#include "Features/NeuralRenderingMenu.h"
 #include "Features/VanillaFresnel.h"
 #include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricLighting.h"
@@ -128,6 +129,7 @@ namespace globals
 		ExtendedTranslucency extendedTranslucency{};
 		ReverseZ reverseZ{};
 		Upscaling upscaling{};
+		NeuralRenderingMenu neuralRenderingMenu{};
 		HDRDisplay hdrDisplay{};
 		Effects11 effects11{};
 		DeveloperTools developerTools{};

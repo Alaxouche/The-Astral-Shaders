@@ -533,10 +533,10 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle)
 	}
 }
 
-ProfilingRenderer::FeatureTimings ProfilingRenderer::CollectFeatureTimings(const std::string& featurePrefix, GraphState& state)
+ProfilingRenderer::FeatureTimings ProfilingRenderer::CollectFeatureTimings(const std::string& featurePrefix, GraphState& state, TimingMode mode)
 {
 	auto& profiler = (*globals::profiler);
-	const bool cpuMode = (timingMode == TimingMode::CPU);
+	const bool cpuMode = (mode == TimingMode::CPU);
 	const auto prefix = GetFeatureTimerPrefix(featurePrefix);
 
 	const double currentTime = ImGui::GetTime();
@@ -597,17 +597,32 @@ std::string ProfilingRenderer::FeatureCostChipLabel(const FeatureTimings& timing
 		Util::FormatMilliseconds(timings.totalAvgMs));
 }
 
+std::string ProfilingRenderer::FeatureCostChipLabel(const FeatureTimings& gpu, const FeatureTimings& cpu)
+{
+	std::string label;
+	if (!gpu.entries.empty())
+		label = std::format("{} {}", T("menu.profiling.gpu", "GPU"), Util::FormatMilliseconds(gpu.totalAvgMs));
+	if (!cpu.entries.empty()) {
+		if (!label.empty())
+			label += "   ";
+		label += std::format("{} {}", T("menu.profiling.cpu", "CPU"), Util::FormatMilliseconds(cpu.totalAvgMs));
+	}
+	return label;
+}
+
 float ProfilingRenderer::MeasureFeatureCostChip(const std::string& featurePrefix)
 {
 	if (!HasFeatureTimers(featurePrefix))
 		return 0.0f;
 
-	const auto timings = CollectFeatureTimings(featurePrefix, featureGraphs[featurePrefix]);
-	if (timings.entries.empty())
+	auto& state = featureGraphs[featurePrefix];
+	const auto gpu = CollectFeatureTimings(featurePrefix, state, TimingMode::GPU);
+	const auto cpu = CollectFeatureTimings(featurePrefix, state, TimingMode::CPU);
+	if (gpu.entries.empty() && cpu.entries.empty())
 		return 0.0f;
 
 	MenuFonts::FontRoleGuard subtext(Menu::FontRole::Subtext);
-	return BrowserUI::MeasureChip(FeatureCostChipLabel(timings).c_str(), true);
+	return BrowserUI::MeasureChip(FeatureCostChipLabel(gpu, cpu).c_str(), true);
 }
 
 bool ProfilingRenderer::RenderFeatureCostChip(const std::string& featurePrefix, float rightLimit)
@@ -616,15 +631,18 @@ bool ProfilingRenderer::RenderFeatureCostChip(const std::string& featurePrefix, 
 		return false;
 
 	auto& state = featureGraphs[featurePrefix];
-	const auto timings = CollectFeatureTimings(featurePrefix, state);
-	if (timings.entries.empty())
+	// The header shows GPU and CPU side by side; the popover breakdown follows the page's GPU/CPU toggle.
+	const auto gpu = CollectFeatureTimings(featurePrefix, state, TimingMode::GPU);
+	const auto cpu = CollectFeatureTimings(featurePrefix, state, TimingMode::CPU);
+	if (gpu.entries.empty() && cpu.entries.empty())
 		return false;
+	const auto& timings = timingMode == TimingMode::CPU ? cpu : gpu;
 	// Recorded whether or not the popover is open, so it opens on a filled history.
 	state.Record(BuildFeatureTasks(featurePrefix, timings));
 
 	const auto& theme = globals::menu->GetTheme();
-	const std::string label = FeatureCostChipLabel(timings);
-	const ImVec4 costColor = Util::GetThresholdColor(timings.totalAvgMs, ThemeManager::Constants::FEATURE_COST_GOOD_MS,
+	const std::string label = FeatureCostChipLabel(gpu, cpu);
+	const ImVec4 costColor = Util::GetThresholdColor(std::max(gpu.totalAvgMs, cpu.totalAvgMs), ThemeManager::Constants::FEATURE_COST_GOOD_MS,
 		ThemeManager::Constants::FEATURE_COST_WARNING_MS, theme.StatusPalette.SuccessColor, theme.StatusPalette.Warning, theme.StatusPalette.Error);
 
 	const char* popupId = "##FeatureProfilingPopover";

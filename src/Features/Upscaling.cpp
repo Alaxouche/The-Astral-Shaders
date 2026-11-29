@@ -649,10 +649,7 @@ void Upscaling::DrawSettings()
 		ImGui::TreePop();
 	}
 
-	if (ImGui::TreeNodeEx(std::format("{} {}###NeuralRendering", T(TKEY("neural_rendering.header"), "DLSS Neural Rendering"), Feature::GetReleaseStageTag(Feature::ReleaseStage::Alpha)).c_str())) {
-		neuralRendering.DrawSettings(settings.neuralRenderingEnabled, settings.neuralRenderingContexts, settings.neuralRenderingTuning);
-		ImGui::TreePop();
-	}
+	ImGui::TextDisabled("%s", T(TKEY("neural_rendering.moved"), "DLSS Neural Rendering has its own page in the feature list."));
 
 	if (ImGui::Button(T(TKEY("seam_probe_run"), "Run Seam Probe")))
 		SeamProbe::Rearm();
@@ -851,6 +848,21 @@ void Upscaling::PostPostLoad()
 	stl::detour_thunk<BSImageSpace_Init_FXAA>(REL::RelocationID(98974, 105626));
 
 	logger::info("[Upscaling] Installed hooks");
+}
+
+void Upscaling::DrawNeuralRenderingSettings()
+{
+	ImGui::TextUnformatted(Feature::GetReleaseStageTag(Feature::ReleaseStage::Alpha).c_str());
+	neuralRendering.DrawSettings(settings.neuralRenderingEnabled, settings.neuralRenderingContexts, settings.neuralRenderingTuning);
+}
+
+void Upscaling::RestoreNeuralRenderingDefaults()
+{
+	const Settings defaults{};
+	settings.neuralRenderingEnabled = defaults.neuralRenderingEnabled;
+	settings.neuralRenderingContexts = defaults.neuralRenderingContexts;
+	settings.neuralRenderingTuning = defaults.neuralRenderingTuning;
+	neuralRendering.ResetHistory();
 }
 
 #undef I18N_KEY_PREFIX
