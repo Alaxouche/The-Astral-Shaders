@@ -414,12 +414,11 @@ void ProfilingRenderer::ExportTimings()
 
 	if (std::ofstream latest(directory / "latest.csv", std::ios::trunc); latest)
 		latest << csv;
-	const auto sessionPath = directory / sessionExportName;
-	const bool newSession = !std::filesystem::exists(sessionPath, ec);
-	if (std::ofstream session(sessionPath, std::ios::app); session) {
-		// The header line once per session file
-		session << (newSession ? csv : csv.substr(csv.find('\n') + 1));
-	}
+	// The session file is rewritten whole each time: appending to a file that MO2's virtual file system has
+	// placed in a mod folder silently kept only the first export.
+	sessionExportText += sessionExportText.empty() ? csv : csv.substr(csv.find('\n') + 1);
+	if (std::ofstream session(directory / sessionExportName, std::ios::trunc); session)
+		session << sessionExportText;
 	logger::info("[Profiling] Exported timings for {} to {}", cell, (directory / "latest.csv").string());
 }
 

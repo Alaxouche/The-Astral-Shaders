@@ -226,6 +226,7 @@ private:
 	static constexpr double kAutoExportSeconds = 30.0;
 	static inline double lastAutoExport = -1.0;
 	static inline std::string sessionExportName;
+	static inline std::string sessionExportText;
 	static void SetupTimingTableColumns(bool includePercentColumn);
 	static void RenderGraph();
 	static std::string GetFeatureTimerPrefix(const std::string& featurePrefix);
