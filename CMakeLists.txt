@@ -66,6 +66,13 @@ option(
     "Enable the Nsight Perf range profiler in Developer Tools (requires NVPERF_SDK_ROOT)"
     OFF
 )
+# The Nsight Perf SDK license lets the headers be redistributed but not nvperf_grfx_host.dll, so packages
+# leave it out unless asked; each user installs the DLL from their own SDK download.
+option(
+    NVPERF_PACKAGE_DLL
+    "Copy nvperf_grfx_host.dll into the AIO and packages (local use only; not redistributable)"
+    OFF
+)
 set(NVPERF_SDK_ROOT
     ""
     CACHE PATH
@@ -737,7 +744,7 @@ install(
     DESTINATION ${LICENSES_DESTINATION}
     COMPONENT SKSE
 )
-if(NVPERF_SUPPORT)
+if(NVPERF_SUPPORT AND NVPERF_PACKAGE_DLL)
     install(
         FILES "${NVPERF_DLL}"
         DESTINATION SKSE/Plugins/CommunityShaders/NvPerf
@@ -944,7 +951,7 @@ if(AUTO_PLUGIN_DEPLOYMENT OR AIO_ZIP_TO_DIST)
         COMMENT "Copying built DLL and PDB to AIO package"
         VERBATIM
     )
-    if(NVPERF_SUPPORT)
+    if(NVPERF_SUPPORT AND NVPERF_PACKAGE_DLL)
         add_custom_command(
             TARGET ${PROJECT_NAME}
             POST_BUILD
