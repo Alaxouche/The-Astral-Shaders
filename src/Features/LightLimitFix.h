@@ -127,6 +127,10 @@ public:
 	static constexpr uint32_t LOCAL_SHADOW_STATIC_REFRESH_FRAMES = 120;
 	/** @brief A light whose nearby actors all stand still (idle animation only) is re-rendered every this many frames. */
 	static constexpr uint32_t LOCAL_SHADOW_IDLE_ACTOR_REFRESH_FRAMES = 3;
+	/** @brief actorImportance (light falloff x camera proximity, 1 within 512 units) above which a moving actor's light re-renders every frame. */
+	static constexpr float LOCAL_SHADOW_ACTOR_NEAR_IMPORTANCE = 0.4f;
+	/** @brief Above this (and below NEAR) every second frame; below it every third. */
+	static constexpr float LOCAL_SHADOW_ACTOR_MID_IMPORTANCE = 0.15f;
 	static constexpr float LOCAL_SHADOW_AGE_URGENCY = 64.0f;
 	static constexpr float LOCAL_SHADOW_ACTOR_SCORE = 1000.0f;
 	static constexpr uint32_t LOCAL_SHADOW_TYPE_SPOT = 0;

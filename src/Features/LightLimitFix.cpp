@@ -1598,6 +1598,14 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 			// Actors standing still only animate in place: their shadow keeps up at a third of the rate.
 			if (!caster.moving && staleness < static_cast<float>(LOCAL_SHADOW_IDLE_ACTOR_REFRESH_FRAMES))
 				continue;
+			// A moving actor's shadow refreshes every frame only near the camera and the light; farther
+			// away, every second or third frame. Each refresh is a full paraboloid re-render of the room,
+			// and a hall full of walking NPCs otherwise fills the engine budget every frame.
+			const uint32_t refreshInterval = caster.actorImportance >= LOCAL_SHADOW_ACTOR_NEAR_IMPORTANCE ? 1u :
+			                                 caster.actorImportance >= LOCAL_SHADOW_ACTOR_MID_IMPORTANCE  ? 2u :
+			                                                                                                3u;
+			if (caster.moving && staleness < static_cast<float>(refreshInterval))
+				continue;
 			const float sticky = staleness <= 1.0f ? LOCAL_SHADOW_ACTOR_STICKY_BONUS : 0.0f;
 			caster.score = LOCAL_SHADOW_ACTOR_SCORE + caster.actorImportance * (1.0f + LOCAL_SHADOW_ACTOR_STALENESS_WEIGHT * staleness + sticky);
 		} else {
