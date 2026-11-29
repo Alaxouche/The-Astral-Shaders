@@ -923,6 +923,36 @@ void Deferred::Hooks::ShadowLight_RenderShadowmaps<Kind>::thunk(RE::BSShadowLigh
 		func(light, a2);
 	}
 }
+namespace
+{
+	thread_local int cullingDepth = 0;
+}
+
+template <int Kind>
+void Deferred::Hooks::CullingProcess_Process1<Kind>::thunk(RE::NiCullingProcess* culler, RE::NiAVObject* object, std::int32_t arg)
+{
+	// Process1 runs once per scene-graph object and recurses into children: time only the outermost call
+	if (cullingDepth++ != 0 || !ProfilerCpu::Enabled()) {
+		func(culler, object, arg);
+		--cullingDepth;
+		return;
+	}
+	if constexpr (Kind == 0) {
+		CS_CPU_COUNTER("Scene::CPU Culling (main view, reflections)");
+		func(culler, object, arg);
+	} else if constexpr (Kind == 1) {
+		CS_CPU_COUNTER("Scene::CPU Culling (omni light shadows)");
+		func(culler, object, arg);
+	} else {
+		CS_CPU_COUNTER("Scene::CPU Culling (geometry lists)");
+		func(culler, object, arg);
+	}
+	--cullingDepth;
+}
+template struct Deferred::Hooks::CullingProcess_Process1<0>;
+template struct Deferred::Hooks::CullingProcess_Process1<1>;
+template struct Deferred::Hooks::CullingProcess_Process1<2>;
+
 template struct Deferred::Hooks::ShadowLight_RenderShadowmaps<0>;
 template struct Deferred::Hooks::ShadowLight_RenderShadowmaps<1>;
 template struct Deferred::Hooks::ShadowLight_RenderShadowmaps<2>;

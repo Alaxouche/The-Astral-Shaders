@@ -210,11 +210,25 @@ public:
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/**
+		 * @brief CPU cost of scene-graph culling per culler type ("Scene::CPU Culling ..."). Process1 recurses per
+		 * object, so only the outermost call on a thread is timed.
+		 */
+		template <int Kind>
+		struct CullingProcess_Process1
+		{
+			static void thunk(RE::NiCullingProcess* culler, RE::NiAVObject* object, std::int32_t arg);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		/** @brief Installs all deferred rendering hooks into the game's vtables and call sites. */
 		static void Install()
 		{
 			InstallPostWaterHook();
 			stl::write_vfunc<0x35, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
+			stl::write_vfunc<0x16, CullingProcess_Process1<0>>(RE::VTABLE_BSCullingProcess[0]);
+			stl::write_vfunc<0x16, CullingProcess_Process1<1>>(RE::VTABLE_BSParabolicCullingProcess[0]);
+			stl::write_vfunc<0x16, CullingProcess_Process1<2>>(RE::VTABLE_BSGeometryListCullingProcess[0]);
 			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<0>>(RE::VTABLE_BSShadowDirectionalLight[0]);
 			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<1>>(RE::VTABLE_BSShadowFrustumLight[0]);
 			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<2>>(RE::VTABLE_BSShadowParabolicLight[0]);
