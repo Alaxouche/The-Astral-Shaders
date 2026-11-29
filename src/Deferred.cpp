@@ -908,6 +908,25 @@ void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 	globals::deferred->EarlyPrepasses();
 };
 
+template <int Kind>
+void Deferred::Hooks::ShadowLight_RenderShadowmaps<Kind>::thunk(RE::BSShadowLight* light, void* a2)
+{
+	// Nested in "Scene::CPU Shadow Maps", which then keeps only what is not one of these lights
+	if constexpr (Kind == 0) {
+		CS_CPU_COUNTER("Scene::CPU Sun Shadow Maps");
+		func(light, a2);
+	} else if constexpr (Kind == 1) {
+		CS_CPU_COUNTER("Scene::CPU Spot Light Shadow Maps");
+		func(light, a2);
+	} else {
+		CS_CPU_COUNTER("Scene::CPU Omni Light Shadow Maps");
+		func(light, a2);
+	}
+}
+template struct Deferred::Hooks::ShadowLight_RenderShadowmaps<0>;
+template struct Deferred::Hooks::ShadowLight_RenderShadowmaps<1>;
+template struct Deferred::Hooks::ShadowLight_RenderShadowmaps<2>;
+
 void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 {
 	auto* const state = globals::state;

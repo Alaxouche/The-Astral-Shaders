@@ -202,11 +202,22 @@ public:
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/** @brief Per light type CPU cost of the engine's shadow-map submission (rows under "Scene::"), always on, unlike Frame Annotations. */
+		template <int Kind>
+		struct ShadowLight_RenderShadowmaps
+		{
+			static void thunk(RE::BSShadowLight* light, void* a2);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		/** @brief Installs all deferred rendering hooks into the game's vtables and call sites. */
 		static void Install()
 		{
 			InstallPostWaterHook();
 			stl::write_vfunc<0x35, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
+			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<0>>(RE::VTABLE_BSShadowDirectionalLight[0]);
+			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<1>>(RE::VTABLE_BSShadowFrustumLight[0]);
+			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<2>>(RE::VTABLE_BSShadowParabolicLight[0]);
 
 			stl::write_thunk_call<Main_RenderShadowMaps>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x2EC, 0x2EC, 0x30A));
 
