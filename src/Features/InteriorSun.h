@@ -153,6 +153,8 @@ private:
 
 	float* gShadowDistance = nullptr;
 	float* gInteriorShadowDistance = nullptr;
+	/** @brief fInteriorShadowDistance as the INIs set it, captured on first use; restored outside sunlit interiors. */
+	float iniInteriorShadowDistance = -1.0f;
 	uint32_t* rasterStateCullMode = nullptr;
 
 	RE::TESObjectCELL* currentCell = nullptr;

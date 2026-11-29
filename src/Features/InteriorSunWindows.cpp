@@ -568,8 +568,8 @@ void InteriorSun::PreShadowMaps()
 	if (sceneTransitionPending.exchange(false))
 		OnSceneTransitionReset(true);
 	auto cell = globals::game::tes->interiorCell;
-	if (IsInteriorWithSun(cell))
-		ApplyInteriorShadowDistance();
+	// Every frame: sunlit interiors take the setting, all other cells get the INI value back
+	ApplyInteriorShadowDistance();
 	// Physical opening detection needs no window texture mappings, only the cell's static shell.
 	if ((windows.masks.empty() && !settings.DetectOpenings) || !IsInteriorWithSun(cell) || !globals::shaderCache->IsEnabled() || !globals::state->ShaderEnabled(RE::BSShader::Type::Utility)) {
 		if (windows.cell)

@@ -31,7 +31,7 @@ void InteriorSun::DrawSettings()
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("interior_shadow_distance_tooltip"),
-							  "Sets the distance shadows are rendered at in interiors. "
+							  "Sets the distance shadows are rendered at in interiors lit by the sun; other interiors keep fInteriorShadowDistance from the game INI. "
 							  "Lower values provide higher quality shadows and improved performance but may cause distant interior spaces to light up incorrectly. "));
 	}
 	ImGui::Checkbox(T(TKEY("detect_openings"), "Detect Physical Openings"), &settings.DetectOpenings);
@@ -56,8 +56,6 @@ void InteriorSun::LoadSettings(json& o_json)
 	settings.MinimumOpeningWidth = std::clamp(settings.MinimumOpeningWidth, 4.0f, 128.0f);
 	settings.MinimumDepthDrop = std::clamp(settings.MinimumDepthDrop, 8.0f, 512.0f);
 	settings.MinimumRimCoverage = std::clamp(settings.MinimumRimCoverage, 1, 100);
-	if (gInteriorShadowDistance)
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
 }
 
 void InteriorSun::SaveSettings(json& o_json)
@@ -68,8 +66,6 @@ void InteriorSun::SaveSettings(json& o_json)
 void InteriorSun::RestoreDefaultSettings()
 {
 	settings = {};
-	if (gInteriorShadowDistance)
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
 }
 
 void InteriorSun::PostPostLoad()
@@ -92,7 +88,8 @@ void InteriorSun::PostPostLoad()
 
 	gShadowDistance = reinterpret_cast<float*>(REL::RelocationID(528314, 415263).address());
 	gInteriorShadowDistance = reinterpret_cast<float*>(REL::RelocationID(513755, 391724).address());
-	*gInteriorShadowDistance = settings.InteriorShadowDistance;
+	// Not written here: the setting applies only in sunlit interiors (ApplyInteriorShadowDistance), every other
+	// interior keeps the INI's fInteriorShadowDistance, read once the INIs (plugin INIs too) are loaded.
 
 	// Patches BSShadowDirectionalLight::SetFrameCamera to read the correct shadow distance value in interior cells
 	const std::uintptr_t address = REL::RelocationID(101499, 108496).address() + Util::VersionedRelocation::Select(0xD62, 0xE6C, 0xE9C);
@@ -274,9 +271,15 @@ void InteriorSun::ApplyInteriorShadowDistance()
 {
 	if (!gInteriorShadowDistance || !gShadowDistance)
 		return;
-	const bool interior = globals::game::tes && globals::game::tes->interiorCell;
-	if (*gInteriorShadowDistance != settings.InteriorShadowDistance || (interior && *gShadowDistance != settings.InteriorShadowDistance)) {
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
+	if (iniInteriorShadowDistance < 0.0f)
+		iniInteriorShadowDistance = *gInteriorShadowDistance;
+	auto* cell = globals::game::tes ? globals::game::tes->interiorCell : nullptr;
+	const bool interior = cell != nullptr;
+	// The longer reach lets the sun reach a sunlit room's far side. Elsewhere it would only make every
+	// shadow-casting light of an interior render farther (and more casters) than the INI asks.
+	const float target = interior && IsInteriorWithSun(cell) ? settings.InteriorShadowDistance : iniInteriorShadowDistance;
+	if (*gInteriorShadowDistance != target || (interior && *gShadowDistance != target)) {
+		*gInteriorShadowDistance = target;
 		SetShadowDistance(interior);
 	}
 }

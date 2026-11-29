@@ -144,6 +144,21 @@ void DX12SwapChain::CreateSwapChain(IDXGIAdapter* adapter, DXGI_SWAP_CHAIN_DESC 
 
 	if (ffx::CreateContext(fidelityFX.swapChainContext, nullptr, ffxSwapChainDesc) != ffx::ReturnCode::Ok) {
 		logger::critical("[FidelityFX] Failed to create swap chain context!");
+	} else {
+		// The default pacing busy-spins its present thread (a whole CPU core, measured 2026-11-29) and, per AMD's
+		// notes in ffx_framegeneration_api_types.h, can stay stuck near 33 ms after a heavy scene. Tuning Set B
+		// recovers the frame rate; hybrid spin and the fence wait let the thread sleep instead of spinning.
+		FfxApiSwapchainFramePacingTuning pacing{};
+		pacing.safetyMarginInMs = 0.01f;
+		pacing.varianceFactor = 0.3f;
+		pacing.allowHybridSpin = true;
+		pacing.hybridSpinTime = 2;
+		pacing.allowWaitForSingleObjectOnFence = true;
+		ffx::ConfigureDescFrameGenerationSwapChainKeyValueDX12 pacingConfig{};
+		pacingConfig.key = FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_FRAMEPACINGTUNING;
+		pacingConfig.ptr = &pacing;
+		if (ffx::Configure(fidelityFX.swapChainContext, pacingConfig) != ffx::ReturnCode::Ok)
+			logger::warn("[FidelityFX] Could not set the frame generation pacing tuning; the default busy-spin pacing stays");
 	}
 
 	DX::ThrowIfFailed(swapChain->GetBuffer(0, IID_PPV_ARGS(&swapChainBuffers[0])));
