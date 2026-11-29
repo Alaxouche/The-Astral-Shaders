@@ -1,93 +1,27 @@
 /**
- * Motion Blur - Vertical Reduction Pass (Pass 1b of 3)
+ * Motion Blur - Vertical Tile Max Pass (Pass 1b)
  *
- * Performs vertical reduction from [grid × height] to [grid × grid]
- * Each column of threads processes a vertical strip of the input texture
- * Preserves the maximum velocity vectors for each grid cell
+ * Reduces each tile column of the horizontal pass: [tiles x height] to [tiles x tiles], leaving the
+ * longest blur vector of every tile.
  */
 
-#include "PostProcessing/common.hlsli"
+#include "PostProcessing/MotionBlur/motionblur_common.hlsli"
 
-// Textures
-Texture2D<float4> TexHorizontal : register(t0);    // [20 x height] input
-RWTexture2D<float4> RWTexVertical : register(u0);  // [20 x 20] output
+Texture2D<float2> TexHorizontal : register(t0);    // [tiles x height]
+RWTexture2D<float2> RWTexVertical : register(u0);  // [tiles x tiles]
 
-// Constants
-cbuffer MotionBlurCB : register(b0)
-{
-	float g_VelocityScale;  // Velocity multiplier
-}
-
-// Fixed parameters
-static const uint GRID_SIZE = 20;  // Fixed grid size
-
-// Extract velocity from encoded color
-float2 ExtractVelocity(float4 colorSample)
-{
-	// Extract direction from R,G channels
-	float2 dir;
-	dir.x = (colorSample.r * 2.0f) - 1.0f;
-	dir.y = (colorSample.g * 2.0f) - 1.0f;
-
-	// Normalize if needed
-	float dirLength = length(dir);
-	if (dirLength > 0.001f)
-		dir /= dirLength;
-
-	// Get magnitude from B channel
-	float magnitude = colorSample.b * 20.0f;
-
-	return dir * magnitude;
-}
-
-// Vertical reduction pass
-[numthreads(8, 8, 1)] void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3 Gid : SV_GroupID) {
-	// Get dimensions and check bounds
-	uint2 horizontalDimensions;
-	TexHorizontal.GetDimensions(horizontalDimensions.x, horizontalDimensions.y);
-
-	if (DTid.x >= GRID_SIZE || DTid.y >= GRID_SIZE)
+[numthreads(8, 8, 1)] void main(uint3 DTid : SV_DispatchThreadID) {
+	if (any(DTid.xy >= g_Tiles.xy))
 		return;
 
-	// Calculate vertical range to process
-	uint yTileSize = (horizontalDimensions.y + GRID_SIZE - 1) / GRID_SIZE;
-	uint yStart = DTid.y * yTileSize;
-	uint yEnd = min(yStart + yTileSize, horizontalDimensions.y);
+	uint2 activeSize = MotionBlurPass::GetActiveSize();
+	uint yStart = DTid.y * g_Modes.w;
+	uint yEnd = min(yStart + g_Modes.w, activeSize.y);
 
-	// Track maximum velocity
-	float maxVelocityMagnitude = 0.0f;
-	float2 maxVelocity = float2(0.0f, 0.0f);
+	float2 longest = 0.0f;
+	float longestLengthSq = 0.0f;
+	for (uint y = yStart; y < yEnd; y++)
+		MotionBlurPass::KeepLongest(TexHorizontal[uint2(DTid.x, y)], longest, longestLengthSq);
 
-	// Process vertical strip
-	for (uint y = yStart; y < yEnd; y++) {
-		// Sample horizontal pass texture
-		float4 sampleColor = TexHorizontal[uint2(DTid.x, y)];
-
-		// Extract velocity
-		float2 velocity = ExtractVelocity(sampleColor);
-
-		// Keep largest velocity
-		float velocityMagnitude = length(velocity);
-		if (velocityMagnitude > maxVelocityMagnitude) {
-			maxVelocityMagnitude = velocityMagnitude;
-			maxVelocity = velocity;
-		}
-	}
-
-	// Encode velocity for output
-	// R: normalized x direction mapped to 0..1
-	// G: normalized y direction mapped to 0..1
-	// B: velocity magnitude scaled by 1/20
-	float2 normalizedDir = maxVelocityMagnitude > 0.001f ? normalize(maxVelocity) : float2(0.0f, 0.0f);
-	float encodedMagnitude = maxVelocityMagnitude * 0.05f;
-
-	// Create output color
-	float4 outputColor = float4(
-		normalizedDir.x * 0.5f + 0.5f,
-		normalizedDir.y * 0.5f + 0.5f,
-		encodedMagnitude,
-		1.0f);
-
-	// Write to grid coordinates
-	RWTexVertical[DTid.xy] = outputColor;
+	RWTexVertical[DTid.xy] = longest;
 }
