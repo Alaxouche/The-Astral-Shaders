@@ -398,21 +398,17 @@ void ProfilingRenderer::ExportTimings()
 
 	std::string csv;
 	const auto frame = profiler.GetFrameStats();
-	csv += "section,time,cell,interior,name,cpu_only,gpu_avg_ms,gpu_p95_ms,gpu_p99_ms,cpu_avg_ms,cpu_p95_ms,cpu_p99_ms,draw_calls
-";
+	csv += "section,time,cell,interior,name,cpu_only,gpu_avg_ms,gpu_p95_ms,gpu_p99_ms,cpu_avg_ms,cpu_p95_ms,cpu_p99_ms,draw_calls\n";
 	const auto prefix = std::format("{},{},{},", stamp, csvText(cell), interior ? 1 : 0);
-	csv += std::format("frame,{}Frame,0,,,,{:.3f},{:.3f},{:.3f},
-", prefix, frame.avgMs, frame.p95Ms, frame.p99Ms);
+	csv += std::format("frame,{}Frame,0,,,,{:.3f},{:.3f},{:.3f},\n", prefix, frame.avgMs, frame.p95Ms, frame.p99Ms);
 	for (int i = 0; i <= magic_enum::enum_integer(RE::BSShader::Type::Total); ++i) {
 		const auto name = i < magic_enum::enum_integer(RE::BSShader::Type::Total) ? std::string(magic_enum::enum_name(static_cast<RE::BSShader::Type>(i))) : std::string("Total");
-		csv += std::format("shader_type,{}{},0,,,,{:.3f},,,{:.0f}
-", prefix, name, state->smoothFrameTimePerType[i], state->smoothDrawCalls[i]);
+		csv += std::format("shader_type,{}{},0,,,,{:.3f},,,{:.0f}\n", prefix, name, state->smoothFrameTimePerType[i], state->smoothDrawCalls[i]);
 	}
 	for (const auto& r : profiler.GetStatistics()) {
 		if (!r.valid)
 			continue;
-		csv += std::format("pass,{}{},{},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},
-", prefix, csvText(r.name), r.cpuOnly ? 1 : 0,
+		csv += std::format("pass,{}{},{},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},\n", prefix, csvText(r.name), r.cpuOnly ? 1 : 0,
 			r.avgMs, r.p95Ms, r.p99Ms, r.cpuAvgMs, r.cpuP95Ms, r.cpuP99Ms);
 	}
 
@@ -422,8 +418,7 @@ void ProfilingRenderer::ExportTimings()
 	const bool newSession = !std::filesystem::exists(sessionPath, ec);
 	if (std::ofstream session(sessionPath, std::ios::app); session) {
 		// The header line once per session file
-		session << (newSession ? csv : csv.substr(csv.find('
-') + 1));
+		session << (newSession ? csv : csv.substr(csv.find('\n') + 1));
 	}
 	logger::info("[Profiling] Exported timings for {} to {}", cell, (directory / "latest.csv").string());
 }
