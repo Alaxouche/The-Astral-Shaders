@@ -38,6 +38,7 @@
 #include "Features/PostProcessing.h"
 #include "Features/LivingWindows.h"
 #include "Features/Seasons.h"
+#include "Features/Wind.h"
 #include "Features/ActorSnow.h"
 #include "Features/ProceduralLightning.h"
 #include "Features/ProceduralNightSky.h"
@@ -274,6 +275,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::postProcessing,
 		&globals::features::livingWindows,
 		&globals::features::seasons,
+		&globals::features::wind,
 		&globals::features::actorSnow,
 		&globals::features::skin,
 		&globals::features::snowCover,

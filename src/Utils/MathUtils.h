@@ -30,6 +30,16 @@ namespace Util
 		return std::clamp(std::isfinite(value) ? value : fallback, min, max);
 	}
 
+	/**
+	 * @brief Clamps a finite value to [min, max]; a non-finite value returns @p fallback unclamped.
+	 * @details Open Shaders argument order (value, min, max, fallback), kept apart from ClampFinite's
+	 *          (value, fallback, min, max) so ported calls cannot swap the bounds silently.
+	 */
+	inline float ClampFiniteRange(float value, float min, float max, float fallback) noexcept
+	{
+		return std::isfinite(value) ? std::clamp(value, min, max) : fallback;
+	}
+
 	/** @brief Hermite step from edge0 to edge1, matching HLSL smoothstep. */
 	inline float Smoothstep(float edge0, float edge1, float x) noexcept
 	{
