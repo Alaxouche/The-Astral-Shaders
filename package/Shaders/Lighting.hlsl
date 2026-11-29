@@ -1159,6 +1159,13 @@ bool UseSkylightingShadowVisibility()
 #		include "LivingWindows/LivingWindows.hlsli"
 #	endif
 
+// Seasons tints trees (TREE_ANIM), object LOD trees (alpha-tested, recognised by Snow Cover) and TruePBR foliage.
+#	if defined(SEASONS) && (defined(TREE_ANIM) || defined(DO_ALPHA_TEST) || defined(TRUE_PBR)) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && \
+		!defined(SKINNED) && !defined(HAIR) && !defined(EYE) && !defined(FACEGEN)
+#		define SEASONS_ACTIVE
+#		include "Seasons/Seasons.hlsli"
+#	endif
+
 #	include "Common/LightingEval.hlsli"
 #	if defined(CHARACTER_RAIN_SURFACE)
 #		include "WetnessEffects/CharacterRainLighting.hlsli"
@@ -2742,6 +2749,30 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float4 waterData = SharedData::GetWaterData(input.WorldPosition.xyz);
 	float waterHeight = waterData.w;
+
+#	if defined(SEASONS_ACTIVE)
+	{
+#		if defined(TREE_ANIM)
+		const bool seasonsFoliage = Seasons::IsActive(Seasons::FlagTrees) && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::NoFoliageTint);
+#		else
+		bool seasonsFoliage = false;
+#			if defined(DO_ALPHA_TEST)
+		seasonsFoliage = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SnowLODTree) != 0 && Seasons::IsActive(Seasons::FlagTreeLOD);
+#			endif
+#			if defined(TRUE_PBR)
+		seasonsFoliage = seasonsFoliage || (isFoliage && Seasons::IsActive(Seasons::FlagTrees));
+#			endif
+#		endif
+		[branch] if (seasonsFoliage)
+		{
+			const float3 seasonsPosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
+			Seasons::ApplyFoliage(material.BaseColor, seasonsPosition, false);
+#		if defined(TRUE_PBR)
+			Seasons::ApplyFoliage(material.SubsurfaceColor, seasonsPosition, false);
+#		endif
+		}
+	}
+#	endif
 
 #	if defined(SNOW_COVER)
 #		if defined(SKYLIGHTING)

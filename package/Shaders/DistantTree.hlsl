@@ -194,6 +194,10 @@ const static float DepthOffsets[16] = {
 #		include "SnowCover/SnowCover.hlsli"
 #	endif
 
+#	if defined(SEASONS)
+#		include "Seasons/Seasons.hlsli"
+#	endif
+
 #	if defined(EXP_HEIGHT_FOG)
 void ApplyReflectionExponentialHeightFog(inout float3 color, float3 positionWS, float4 screenPosition)
 {
@@ -237,6 +241,15 @@ PS_OUTPUT main(PS_INPUT input)
 	if ((baseColor.w - AlphaTestRefRS) < 0) {
 		discard;
 	}
+
+#		if defined(SEASONS)
+	[branch] if (Seasons::IsActive(Seasons::FlagTreeLOD))
+#			if defined(TREE_WIND)
+		Seasons::ApplyFoliage(baseColor.xyz, input.RestWorldPosition + FrameBuffer::CameraPosAdjust.xyz, false);
+#			else
+		Seasons::ApplyFoliage(baseColor.xyz, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, false);
+#			endif
+#		endif
 
 #		if defined(TREE_WIND)
 	float3 ddx = ddx_coarse(input.RestWorldPosition);

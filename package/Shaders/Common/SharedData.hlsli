@@ -684,6 +684,15 @@ namespace SharedData
 		float padLivingWindows;
 	};
 
+	// Seasons (fork): x spring, y late-summer dryness, z autumn, w winter; see Seasons.cpp.
+	struct SeasonsSettings
+	{
+		float4 Amounts;
+		uint Flags;
+		float InvPatchSize;
+		float2 padSeasons;
+	};
+
 	struct VolumetricLightingSettings
 	{
 		float GodRayGain;
@@ -880,7 +889,8 @@ namespace SharedData
 		PostProcessingSettings postProcessingSettings;
 		PhysSkyData physSkyData;
 		ViewAtmosphereSettings viewAtmosphereSettings;
-		LivingWindowsSettings livingWindowsSettings;  // fork: Living Windows last, as in FeatureBuffer.cpp
+		LivingWindowsSettings livingWindowsSettings;  // fork: Living Windows, then Seasons, last, as in FeatureBuffer.cpp
+		SeasonsSettings seasonsSettings;
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);

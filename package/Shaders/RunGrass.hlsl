@@ -462,6 +462,9 @@ float GetLODBrightness(float tier)
 #	define LinearSampler SampBaseSampler
 
 #	include "Common/ShadowSampling.hlsli"
+#	if defined(SEASONS) && !defined(RENDER_DEPTH)
+#		include "Seasons/Seasons.hlsli"
+#	endif
 #	ifdef GRASS_LIGHTING
 #		if defined(TRUE_PBR)
 cbuffer PerMaterial : register(b1)
@@ -614,6 +617,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	vertexColor = Color::LinearSRGBToWorking(vertexColor / max(vertexAO, EPSILON_DIVISION));
 
 	material.BaseColor = Color::LinearToPBRMaterial(Color::PBRMaterialToLinear(baseColor.xyz) * vertexColor);
+#				if defined(SEASONS)
+	[branch] if (Seasons::IsActive(Seasons::FlagGrass))
+		Seasons::ApplyFoliage(material.BaseColor, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, true);
+#				endif
 	material.F0 = lerp(saturate(rawRMAOS.w), Color::PBRColorPow(Color::UndoEnbColorPow(material.BaseColor)), material.Metallic);
 	material.BaseColor *= 1 - material.Metallic;
 	material.Thickness = 1.0f;
@@ -1134,6 +1141,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	dirTransmissionShadow *= dirClumpVisibility;
 
 	float3 albedo = baseColor.xyz * vertexColor;
+#				if defined(SEASONS)
+	[branch] if (Seasons::IsActive(Seasons::FlagGrass))
+		Seasons::ApplyFoliage(albedo, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, true);
+#				endif
 
 #				if defined(SNOW_COVER)
 	if (SharedData::snowCoverSettings.EnableSnowCover) {
@@ -1503,6 +1514,10 @@ PS_OUTPUT main(PS_INPUT input)
 	directionalAmbientColor += ShadowSampling::GetCloudScatterLighting(cloudScatterColor, cloudScatter, normal);
 
 	float3 albedo = baseColor.xyz * vertexColor;
+#			if defined(SEASONS)
+	[branch] if (Seasons::IsActive(Seasons::FlagGrass))
+		Seasons::ApplyFoliage(albedo, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, true);
+#			endif
 
 	diffuseColor += directionalAmbientColor;
 

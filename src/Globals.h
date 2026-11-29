@@ -18,6 +18,7 @@ struct LinearLighting;
 struct LODBlending;
 struct InteriorSun;
 struct LivingWindows;
+struct Seasons;
 struct ActorSnow;
 struct PhysicalSky;
 struct RainRefraction;
@@ -137,6 +138,7 @@ namespace globals
 		extern LODBlending lodBlending;
 		extern InteriorSun interiorSun;
 		extern LivingWindows livingWindows;
+		extern Seasons seasons;
 		extern ActorSnow actorSnow;
 		extern PhysicalSky physicalSky;
 		extern RainRefraction rainRefraction;

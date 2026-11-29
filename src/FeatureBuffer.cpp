@@ -24,6 +24,7 @@
 #include "Features/RainRefraction.h"
 #include "Features/ScreenSpaceGI.h"
 #include "Features/ScreenSpaceReflections.h"
+#include "Features/Seasons.h"
 #include "Features/Skin.h"
 #include "Features/SnowCover.h"
 #include "Features/Skylighting.h"
@@ -63,10 +64,11 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 	// can be seen rather than guessed at.
 	static std::once_flag reportOnce;
 	std::call_once(reportOnce, [] {
-		logger::info("[FeatureBuffer] tail struct sizes: SnowCover {}, PhysicalSky {}, LivingWindows {}",
+		logger::info("[FeatureBuffer] tail struct sizes: SnowCover {}, PhysicalSky {}, LivingWindows {}, Seasons {}",
 			sizeof(SnowCover::PerFrame),
 			sizeof(PhysicalSky::CbData),
-			sizeof(LivingWindows::GPUSettings));
+			sizeof(LivingWindows::GPUSettings),
+			sizeof(Seasons::GPUSettings));
 	});
 
 	return _GetFeatureBufferData(
@@ -102,5 +104,6 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::postProcessing.GetCommonBufferData(),
 		globals::features::physicalSky.cbData,
 		globals::features::viewAtmosphere.settings,
-		globals::features::livingWindows.GetCommonBufferData());  // fork: Living Windows last
+		globals::features::livingWindows.GetCommonBufferData(),  // fork: Living Windows, then Seasons, last
+		globals::features::seasons.GetCommonBufferData());
 }

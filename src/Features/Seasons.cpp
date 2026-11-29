@@ -1,0 +1,170 @@
+#include "Seasons.h"
+
+#include "../I18n/I18n.h"
+#include "Globals.h"
+#include "Utils/DebugSection.h"
+#include "Utils/UI.h"
+
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
+	Seasons::Settings,
+	Enabled,
+	AffectTrees,
+	AffectTreeLOD,
+	AffectGrass,
+	SpringStrength,
+	SummerStrength,
+	AutumnStrength,
+	WinterStrength,
+	PatchSize)
+
+namespace
+{
+	// Mirrors Seasons::Flag* in Seasons.hlsli.
+	constexpr std::uint32_t kFlagTrees = 1u << 0;
+	constexpr std::uint32_t kFlagTreeLOD = 1u << 1;
+	constexpr std::uint32_t kFlagGrass = 1u << 2;
+
+	constexpr float kMinPatchSize = 256.0f;
+	constexpr float kMaxPatchSize = 16384.0f;
+
+	float Sanitize(float a_value, float a_fallback, float a_min, float a_max)
+	{
+		return std::isfinite(a_value) ? std::clamp(a_value, a_min, a_max) : a_fallback;
+	}
+
+	float SmoothStep(float a_edge0, float a_edge1, float a_x)
+	{
+		const float t = std::clamp((a_x - a_edge0) / (a_edge1 - a_edge0), 0.0f, 1.0f);
+		return t * t * (3.0f - 2.0f * t);
+	}
+
+	// A season that rises over [a_riseStart, a_riseEnd], holds, and fades over [a_fallStart, a_fallEnd], in
+	// months from the start of Morning Star. Bounds may pass 12 to wrap into the next year.
+	float Season(float a_month, float a_riseStart, float a_riseEnd, float a_fallStart, float a_fallEnd)
+	{
+		const auto at = [&](float m) { return SmoothStep(a_riseStart, a_riseEnd, m) * (1.0f - SmoothStep(a_fallStart, a_fallEnd, m)); };
+		return std::max(at(a_month), at(a_month + 12.0f));
+	}
+}
+
+float Seasons::GetMonth()
+{
+	const auto* calendar = RE::Calendar::GetSingleton();
+	if (!calendar || !calendar->gameMonth || !calendar->gameDay)
+		return -1.0f;
+	// Same clock as Snow Cover's seasonal snow line, so the two agree on the date.
+	const auto time = calendar->GetTime();
+	const float month = static_cast<float>(time.tm_mon + (time.tm_mday + (time.tm_hour + time.tm_min / 60.0) / 24.0) / 32.0);
+	return std::isfinite(month) ? std::clamp(month, 0.0f, 12.0f) : -1.0f;
+}
+
+float4 Seasons::GetCurves(float a_month)
+{
+	if (a_month < 0.0f)
+		return { 0.0f, 0.0f, 0.0f, 0.0f };
+	// Months: 0 Morning Star, 2 First Seed, 5 Midyear, 7 Last Seed, 8 Hearthfire, 9 Frostfall, 10 Sun's Dusk, 11 Evening Star.
+	return {
+		Season(a_month, 2.0f, 2.8f, 4.2f, 5.2f),     // spring: fresh growth, First Seed to Second Seed
+		Season(a_month, 6.2f, 7.2f, 8.4f, 9.2f),     // late summer: grass ripens, Sun's Height to Hearthfire
+		Season(a_month, 7.8f, 9.0f, 10.3f, 11.2f),   // autumn: Hearthfire to Sun's Dusk
+		Season(a_month, 10.6f, 11.6f, 13.8f, 15.0f)  // winter: Evening Star to Sun's Dawn
+	};
+}
+
+Seasons::GPUSettings Seasons::GetCommonBufferData()
+{
+	GPUSettings data{};
+	if (!loaded || !settings.Enabled)
+		return data;
+
+	const float4 curves = GetCurves(debugMonth >= 0.0f ? debugMonth : GetMonth());
+	data.Amounts = {
+		curves.x * settings.SpringStrength,
+		curves.y * settings.SummerStrength,
+		curves.z * settings.AutumnStrength,
+		curves.w * settings.WinterStrength
+	};
+	data.Flags = (settings.AffectTrees ? kFlagTrees : 0u) | (settings.AffectTreeLOD ? kFlagTreeLOD : 0u) | (settings.AffectGrass ? kFlagGrass : 0u);
+	data.InvPatchSize = 1.0f / std::clamp(settings.PatchSize, kMinPatchSize, kMaxPatchSize);
+	return data;
+}
+
+#define I18N_KEY_PREFIX "feature.seasons."
+
+void Seasons::DrawSettings()
+{
+	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("enabled_tooltip"), "Foliage follows the in-game month. Changes show on the next frame, no restart needed."));
+
+	ImGui::SeparatorText(T(TKEY("what"), "What Changes"));
+	ImGui::Checkbox(T(TKEY("affect_trees"), "Trees"), &settings.AffectTrees);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("affect_trees_tooltip"), "Tree leaves, and TruePBR materials flagged as foliage."));
+	ImGui::Checkbox(T(TKEY("affect_tree_lod"), "Tree LOD"), &settings.AffectTreeLOD);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("affect_tree_lod_tooltip"), "Distant tree billboards, and object LOD trees when Snow Cover is loaded (it recognises them)."));
+	ImGui::Checkbox(T(TKEY("affect_grass"), "Grass"), &settings.AffectGrass);
+
+	ImGui::SeparatorText(T(TKEY("strength"), "Strength"));
+	ImGui::SliderFloat(T(TKEY("spring_strength"), "Spring"), &settings.SpringStrength, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("spring_strength_tooltip"), "First Seed to Second Seed: livelier, slightly yellower greens."));
+	ImGui::SliderFloat(T(TKEY("summer_strength"), "Late Summer"), &settings.SummerStrength, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("summer_strength_tooltip"), "Sun's Height to Hearthfire: grass ripens toward straw, leaves dull a little."));
+	ImGui::SliderFloat(T(TKEY("autumn_strength"), "Autumn"), &settings.AutumnStrength, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("autumn_strength_tooltip"), "Hearthfire to Sun's Dusk: leaves turn yellow, orange and red, grass turns golden."));
+	ImGui::SliderFloat(T(TKEY("winter_strength"), "Winter"), &settings.WinterStrength, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("winter_strength_tooltip"), "Evening Star to Sun's Dawn: dormant browns on leaves and grass."));
+
+	ImGui::SeparatorText(T(TKEY("variation"), "Variation"));
+	ImGui::SliderFloat(T(TKEY("patch_size"), "Grove Size"), &settings.PatchSize, kMinPatchSize, kMaxPatchSize, "%.0f", ImGuiSliderFlags_Logarithmic);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("patch_size_tooltip"), "Distance over which trees and grass turn at a different time and in a different colour, in world units (about 70 per metre)."));
+}
+
+void Seasons::DrawDebugSection()
+{
+	Util::DebugSection section;
+	if (!section)
+		return;
+
+	const float month = GetMonth();
+	ImGui::Text(T(TKEY("debug_month"), "Calendar month: %.2f (0 = Morning Star, 8 = Hearthfire)"), month);
+	const auto data = GetCommonBufferData();
+	ImGui::Text(T(TKEY("debug_amounts"), "Spring %.2f  Late summer %.2f  Autumn %.2f  Winter %.2f"), data.Amounts.x, data.Amounts.y, data.Amounts.z, data.Amounts.w);
+
+	bool overrideMonth = debugMonth >= 0.0f;
+	if (ImGui::Checkbox(T(TKEY("debug_override"), "Preview Another Month"), &overrideMonth))
+		debugMonth = overrideMonth ? std::max(month, 0.0f) : -1.0f;
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("debug_override_tooltip"), "Shows the foliage of the month below instead of the calendar's. Not saved."));
+	if (overrideMonth)
+		ImGui::SliderFloat(T(TKEY("debug_preview_month"), "Month"), &debugMonth, 0.0f, 11.99f, "%.2f");
+}
+
+#undef I18N_KEY_PREFIX
+
+void Seasons::LoadSettings(json& o_json)
+{
+	settings = o_json;
+	const Settings defaults{};
+	settings.SpringStrength = Sanitize(settings.SpringStrength, defaults.SpringStrength, 0.0f, 1.0f);
+	settings.SummerStrength = Sanitize(settings.SummerStrength, defaults.SummerStrength, 0.0f, 1.0f);
+	settings.AutumnStrength = Sanitize(settings.AutumnStrength, defaults.AutumnStrength, 0.0f, 1.0f);
+	settings.WinterStrength = Sanitize(settings.WinterStrength, defaults.WinterStrength, 0.0f, 1.0f);
+	settings.PatchSize = Sanitize(settings.PatchSize, defaults.PatchSize, kMinPatchSize, kMaxPatchSize);
+}
+
+void Seasons::SaveSettings(json& o_json)
+{
+	o_json = settings;
+}
+
+void Seasons::RestoreDefaultSettings()
+{
+	settings = {};
+}
