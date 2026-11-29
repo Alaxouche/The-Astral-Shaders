@@ -40,6 +40,7 @@
 #include "Features/Skylighting.h"
 #include "Features/Upscaling.h"
 #include "Features/VolumetricLighting.h"
+#include "Features/Wind.h"
 
 #include <unordered_map>
 
@@ -341,6 +342,9 @@ namespace GrassExtensions
 	{
 		static void thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
 		{
+			// Before Grass Optimizations' early return, so its buckets get the spring bindings too.
+			globals::features::wind.UpdateGrassWindSpring();
+
 			// Grass Optimizations' setup replaces this for its buckets, and covered shapes draw nothing.
 			if (globals::features::grassOptimizations.SetupGrassPass(shader, pass) != GrassOptimizations::GrassPassSetup::kNative)
 				return;

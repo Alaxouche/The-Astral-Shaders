@@ -4,6 +4,7 @@
 #include "Utils/OpenShadersCompat.h"
 
 #include "Features/FurShells/AssetScan.h"
+#include "Features/Wind.h"
 #include "Globals.h"
 #include "GpuPass.h"
 #include "I18n/I18n.h"
@@ -1094,10 +1095,22 @@ float3 FurShells::GetInertia(const RE::BSGeometry* a_geometry, float a_length, f
 
 float3 FurShells::GetWind(const RE::NiPoint3& a_position) const
 {
-	// This fork has no Open Shaders wind field: the weather's wind direction and strength stand in, uniform over the body.
-	(void)a_position;
+	if (settings.WindStrength <= 0.0f || Util::IsInterior())
+		return {};
+	// With Wind loaded, fur follows its gust field and the transient gusts that do not already push the body through Havok.
+	if (const auto& windFeature = globals::features::wind; windFeature.loaded) {
+		const float3 position{ a_position.x, a_position.y, a_position.z };
+		Wind::PublishedWindSample sample;
+		if (windFeature.SamplePublishedWind({ &position, 1 }, { &sample, 1 })) {
+			float3 velocity = sample.windExcludingHavokImpulses * settings.WindStrength;
+			velocity.z = 0.0f;
+			const float speed = velocity.Length();
+			return speed > MaxWindSpeed ? velocity * (MaxWindSpeed / speed) : velocity;
+		}
+	}
+	// Without it, the weather's wind direction and strength stand in, uniform over the body.
 	const auto* sky = globals::game::sky;
-	if (settings.WindStrength <= 0.0f || Util::IsInterior() || !sky || !std::isfinite(sky->windSpeed) || !std::isfinite(sky->windAngle))
+	if (!sky || !std::isfinite(sky->windSpeed) || !std::isfinite(sky->windAngle))
 		return {};
 	const float strength = std::clamp(sky->windSpeed, 0.0f, 1.0f) * MaxWindSpeed * settings.WindStrength;
 	float3 velocity{ std::sin(sky->windAngle) * strength, std::cos(sky->windAngle) * strength, 0.0f };

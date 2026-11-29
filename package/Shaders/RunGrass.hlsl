@@ -98,6 +98,10 @@ cbuffer PerGeometry : register(b2)
 #		include "GrassCollision\\GrassCollision.hlsli"
 #	endif  // GRASS_COLLISION
 
+#	ifdef WIND
+#		include "Wind\\GrassWindResponse.hlsli"
+#	endif  // WIND
+
 #	ifdef GRASS_OPTIMIZATIONS
 // Culling writes source indices, fade, flags and wind values for each visible instance.
 ByteAddressBuffer InstanceRecords : register(t2);
@@ -192,6 +196,25 @@ VS_OUTPUT VanillaVertex(VS_INPUT input)
 	float4 previousMsPosition = msPosition;
 #	endif
 
+#	ifdef WIND
+	// The spring fields are in world space; the instance root picks the texel for the whole blade.
+	const float3 windRoot = mul(World, float4(input.InstanceData1.xyz, 1.0)).xyz + FrameBuffer::CameraPosAdjust.xyz;
+	const float3 windPreviousRoot = mul(PreviousWorld, float4(input.InstanceData1.xyz, 1.0)).xyz + FrameBuffer::CameraPreviousPosAdjust.xyz;
+	const float2 vanillaFlutter = float2(GrassInstance::WindScalar(input.InstanceData1.xy, WindTimer), GrassInstance::WindScalar(input.InstanceData1.xy, PreviousWindTimer));
+	float4 windResponse, windPreviousResponse;
+	float2 windFlutter;
+	GrassWindResponse::Sample(input.InstanceData1.xy, windRoot.xy, windPreviousRoot.xy, (float3x3)World, (float3x3)PreviousWorld, vanillaFlutter, windResponse, windPreviousResponse, windFlutter);
+	const float windBladeReach = length(msPosition.xyz - input.InstanceData1.xyz);
+	float3 windBendAxis;
+	float windBendAngle;
+	const float3 windDisplacement = GrassWindResponse::Apply(input.Color.w, msPosition.z, input.InstanceData1.z, windBladeReach, windResponse, windFlutter.x, WindVector, windBendAxis, windBendAngle);
+#		if !defined(RENDER_DEPTH)
+	float3 windPreviousBendAxis;
+	float windPreviousBendAngle;
+	const float3 windPreviousDisplacement = GrassWindResponse::Apply(input.Color.w, msPosition.z, input.InstanceData1.z, windBladeReach, windPreviousResponse, windFlutter.y, WindVector, windPreviousBendAxis, windPreviousBendAngle);
+#		endif
+#	endif  // WIND
+
 #	ifdef GRASS_COLLISION
 	float3 displacement, previousDisplacement;
 #		ifdef GRASS_OPTIMIZATIONS
@@ -202,7 +225,11 @@ VS_OUTPUT VanillaVertex(VS_INPUT input)
 	msPosition.xyz += displacement;
 #	endif  // GRASS_COLLISION
 
+#	ifdef WIND
+	msPosition.xyz += windDisplacement;
+#	else
 	msPosition.xyz += CalculateWindDisplacement(input, WindTimer);
+#	endif
 
 	float4 projSpacePosition = mul(WorldViewProj, msPosition);
 	vsout.HPosition = projSpacePosition;
@@ -228,13 +255,21 @@ VS_OUTPUT VanillaVertex(VS_INPUT input)
 #		ifdef GRASS_COLLISION
 	previousMsPosition.xyz += previousDisplacement;
 #		endif  // GRASS_COLLISION
+#		ifdef WIND
+	previousMsPosition.xyz += windPreviousDisplacement;
+#		else
 	previousMsPosition.xyz += CalculateWindDisplacement(input, PreviousWindTimer);
+#		endif
 	vsout.PreviousWorldPosition = mul(PreviousWorld, previousMsPosition).xyz;
 
 #		ifdef GRASS_LIGHTING
 	vsout.VertexNormal.xyz = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
 	vsout.VertexNormal.w = GetCanopyHeight(input, Permutation::GrassCanopyHeight);
 	vsout.ClumpNormal = GetClumpNormal(input, world3x3, Permutation::GrassCanopyHeight);
+#			ifdef WIND
+	vsout.VertexNormal.xyz = GrassWind::RotateVector(vsout.VertexNormal.xyz, windBendAxis, windBendAngle);
+	vsout.ClumpNormal = GrassWind::RotateVector(vsout.ClumpNormal, windBendAxis, windBendAngle);
+#			endif
 #		else
 	float3 instanceNormal = float3(input.InstanceData2.z, input.InstanceData3.zw);
 	vsout.DirLightAngle = dot(DirLightDirection.xyz, instanceNormal);
@@ -283,6 +318,24 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	float4 previousMsPosition = msPosition;
 #		endif
 
+#		ifdef WIND
+	// Positions here are already in world space and grass does not move, so the root serves both frames.
+	const float3 windRoot = input.InstanceData1.xyz + origin;
+	const float3x3 windIdentity = (float3x3)Math::IdentityMatrix;
+	float4 windResponse, windPreviousResponse;
+	float2 windFlutter;
+	GrassWindResponse::Sample(input.InstanceData1.xy, windRoot.xy, windRoot.xy, windIdentity, windIdentity, wind, windResponse, windPreviousResponse, windFlutter);
+	const float windBladeReach = length(msPosition.xyz - windRoot);
+	float3 windBendAxis;
+	float windBendAngle;
+	const float3 windDisplacement = GrassWindResponse::Apply(input.Color.w, msPosition.z, windRoot.z, windBladeReach, windResponse, windFlutter.x, WindVector, windBendAxis, windBendAngle);
+#			if !defined(RENDER_DEPTH)
+	float3 windPreviousBendAxis;
+	float windPreviousBendAngle;
+	const float3 windPreviousDisplacement = GrassWindResponse::Apply(input.Color.w, msPosition.z, windRoot.z, windBladeReach, windPreviousResponse, windFlutter.y, WindVector, windPreviousBendAxis, windPreviousBendAngle);
+#			endif
+#		endif  // WIND
+
 #		ifdef GRASS_COLLISION
 	[branch] if (flags & GrassInstance::FlagCollision)
 	{
@@ -298,8 +351,12 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	}
 #		endif
 
+#		ifdef WIND
+	msPosition.xyz += windDisplacement;
+#		else
 	const float vertexTerm = WindVector.z * (0.5 * (input.Color.w * input.Color.w));
 	msPosition.xyz += float3(WindVector.xy, 0) * (wind.x * vertexTerm);
+#		endif
 	const float3 eyeRel = msPosition.xyz - FrameBuffer::CameraPosAdjust.xyz;
 	const float4 projSpacePosition = mul(FrameBuffer::CameraViewProj, float4(eyeRel, 1.0));
 	vsout.HPosition = projSpacePosition;
@@ -307,7 +364,11 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 #		if defined(RENDER_DEPTH)
 	vsout.Fade = fade;
 #		else
+#			ifdef WIND
+	previousMsPosition.xyz += windPreviousDisplacement;
+#			else
 	previousMsPosition.xyz += float3(WindVector.xy, 0) * (wind.y * vertexTerm);
+#			endif
 	vsout.Color = float4(input.InstanceData1.www * input.Color.xyz, fade);
 #			ifndef GRASS_LIGHTING
 	float3 instanceNormal = float3(input.InstanceData2.z, input.InstanceData3.zw);
@@ -322,6 +383,10 @@ VS_OUTPUT main(VS_INPUT input, uint instanceID : SV_InstanceID)
 	const float canopyHeight = GrassCanopyHeights[flags >> GrassInstance::FlagTierShift];
 	vsout.VertexNormal.w = GetCanopyHeight(input, canopyHeight);
 	vsout.ClumpNormal = GetClumpNormal(input, world3x3, canopyHeight);
+#				ifdef WIND
+	vsout.VertexNormal.xyz = GrassWind::RotateVector(vsout.VertexNormal.xyz, windBendAxis, windBendAngle);
+	vsout.ClumpNormal = GrassWind::RotateVector(vsout.ClumpNormal, windBendAxis, windBendAngle);
+#				endif
 #			endif
 #		endif
 
