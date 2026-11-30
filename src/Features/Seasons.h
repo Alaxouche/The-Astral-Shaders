@@ -48,8 +48,10 @@ struct Seasons : Feature
 	{
 		bool Enabled = true;
 		bool AffectTrees = true;
-		/** @brief Off by default: LOD atlases mix conifers and broadleaves, so a whole distant pine forest would turn. */
-		bool AffectTreeLOD = false;
+		/** @brief Pines, spruces, firs... keep their green (recognised by model name). Off: every tree turns in autumn. */
+		bool KeepConifersGreen = false;
+		/** @brief Distant tree billboards and object LOD trees. LOD atlases cannot tell conifers apart, so leave it off with KeepConifersGreen. */
+		bool AffectTreeLOD = true;
 		bool AffectGrass = true;
 		/** @brief Strength of each season's change, 0 to 1. */
 		float SpringStrength = 0.5f;
@@ -176,8 +178,18 @@ private:
 	float debugMonth = -1.0f;
 	// Debug only, not saved: 0 follows the calendar, 1 spring, 2 late summer, 3 autumn, 4 winter.
 	int particlePreview = 0;
-	/** Tree base form -> evergreen, from its model path. Render thread only. */
-	ankerl::unordered_dense::map<RE::FormID, bool> evergreenTrees;
+	/** Vegetation class of a base form, from its model path. */
+	enum class Vegetation : std::uint8_t
+	{
+		None,
+		Broadleaf,
+		Evergreen,
+		Foliage,
+	};
+	/** Base form -> vegetation class (trees, and statics/flora whose model names a plant). Render thread only. */
+	ankerl::unordered_dense::map<RE::FormID, Vegetation> evergreenTrees;
+	/** @brief Whether a non-tree model path names seasonal vegetation (bush, fern, ivy...). */
+	static bool IsFoliageModel(std::string_view a_model);
 	/** @brief Whether a tree model path names a conifer. */
 	static bool IsEvergreenModel(std::string_view a_model);
 
@@ -244,7 +256,8 @@ private:
 	ParticleDebug particleDebug;
 
 	/** Main thread: tree base form -> drops no autumn leaves (evergreen or leafless), apart from the render thread's evergreenTrees. */
-	ankerl::unordered_dense::map<RE::FormID, bool> scanEvergreenTrees;
+	/** Tree base form -> bit 0 conifer, bit 1 leafless (dead, burnt, stump). Main-update thread only. */
+	ankerl::unordered_dense::map<RE::FormID, std::uint8_t> scanEvergreenTrees;
 	float treeScanTimer = 0.0f;
 	std::mutex treeGridMutex;
 	TreeGridData pendingTreeGrid;

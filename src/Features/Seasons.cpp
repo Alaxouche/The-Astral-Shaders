@@ -11,6 +11,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Seasons::Settings,
 	Enabled,
 	AffectTrees,
+	KeepConifersGreen,
 	AffectTreeLOD,
 	AffectGrass,
 	SpringStrength,
@@ -66,6 +67,7 @@ namespace
 	}
 
 	constexpr std::uint32_t kEvergreenFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsEvergreen);
+	constexpr std::uint32_t kFoliageFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsFoliage);
 
 	struct BSLightingShader_SetupGeometry
 	{
@@ -113,20 +115,47 @@ bool Seasons::IsEvergreenModel(std::string_view a_model)
 void Seasons::UpdatePermutation(RE::BSRenderPass* a_pass)
 {
 	auto& extra = globals::state->permutationData.ExtraShaderDescriptor;
-	extra &= ~kEvergreenFlag;
+	extra &= ~(kEvergreenFlag | kFoliageFlag);
 	if (!settings.Enabled || !settings.AffectTrees || !a_pass || !a_pass->geometry)
 		return;
 	auto* reference = a_pass->geometry->GetUserData();
 	auto* base = reference ? reference->GetBaseObject() : nullptr;
-	if (!base || base->GetFormType() != RE::FormType::Tree)
+	if (!base)
 		return;
-	auto [it, inserted] = evergreenTrees.try_emplace(base->GetFormID(), false);
+	auto [it, inserted] = evergreenTrees.try_emplace(base->GetFormID(), Vegetation::None);
 	if (inserted) {
-		const auto* model = static_cast<const RE::TESObjectTREE*>(base)->GetModel();
-		it->second = model && IsEvergreenModel(model);
+		const auto* model = base->As<RE::TESModel>();
+		const char* path = model ? model->GetModel() : nullptr;
+		if (path && *path) {
+			const bool tree = base->GetFormType() == RE::FormType::Tree;
+			if (IsEvergreenModel(path))
+				it->second = tree ? Vegetation::Evergreen : Vegetation::None;
+			else if (tree)
+				it->second = Vegetation::Broadleaf;
+			else if (IsFoliageModel(path))
+				it->second = Vegetation::Foliage;
+		}
 	}
-	if (it->second)
+	if (it->second == Vegetation::Evergreen && settings.KeepConifersGreen)
 		extra |= kEvergreenFlag;
+	else if (it->second == Vegetation::Foliage)
+		extra |= kFoliageFlag;
+}
+
+bool Seasons::IsFoliageModel(std::string_view a_model)
+{
+	std::string lower(a_model);
+	std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	// Moss, lichen and mushrooms are not seasonal; flowers' petals are not green and the shader only shifts greens.
+	static constexpr std::array<std::string_view, 3> kNot{ "moss", "lichen", "mushroom" };
+	for (const auto word : kNot)
+		if (lower.find(word) != std::string::npos)
+			return false;
+	static constexpr std::array<std::string_view, 13> kPlants{ "plants\\", "plants/", "shrub", "bush", "fern", "ivy", "vine", "hedge", "foliage", "leaves", "reed", "landscape\\grass", "landscape/grass" };
+	for (const auto word : kPlants)
+		if (lower.find(word) != std::string::npos)
+			return true;
+	return false;
 }
 
 float Seasons::GetMonth()
@@ -183,6 +212,12 @@ void Seasons::DrawSettings()
 	ImGui::Checkbox(T(TKEY("affect_trees"), "Trees"), &settings.AffectTrees);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("affect_trees_tooltip"), "Tree leaves, and TruePBR materials flagged as foliage."));
+	{
+		Util::DisableGuard disable(!settings.AffectTrees);
+		ImGui::Checkbox(T(TKEY("keep_conifers_green"), "Keep Conifers Green"), &settings.KeepConifersGreen);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("keep_conifers_green_tooltip"), "Pines, spruces, firs, cedars and junipers keep their green all year, recognised by model name. Off: every tree turns yellow, orange and red in autumn."));
+	}
 	ImGui::Checkbox(T(TKEY("affect_tree_lod"), "Tree LOD"), &settings.AffectTreeLOD);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("affect_tree_lod_tooltip"), "Distant tree billboards, and object LOD trees when Snow Cover is loaded (it recognises them)."));
@@ -247,9 +282,12 @@ void Seasons::DrawDebugSection()
 	ImGui::Text(T(TKEY("debug_amounts"), "Spring %.2f  Late summer %.2f  Autumn %.2f  Winter %.2f"), data.Amounts.x, data.Amounts.y, data.Amounts.z, data.Amounts.w);
 
 	std::size_t evergreen = 0;
-	for (const auto& [form, isEvergreen] : evergreenTrees)
-		evergreen += isEvergreen ? 1 : 0;
-	ImGui::Text(T(TKEY("debug_trees"), "Tree models seen: %u, evergreen (kept green): %u"), static_cast<std::uint32_t>(evergreenTrees.size()), static_cast<std::uint32_t>(evergreen));
+	std::size_t foliage = 0;
+	for (const auto& [form, kind] : evergreenTrees) {
+		evergreen += kind == Vegetation::Evergreen ? 1 : 0;
+		foliage += kind == Vegetation::Foliage ? 1 : 0;
+	}
+	ImGui::Text(T(TKEY("debug_trees"), "Models seen: %u, evergreen trees (kept green): %u, other vegetation: %u"), static_cast<std::uint32_t>(evergreenTrees.size()), static_cast<std::uint32_t>(evergreen), static_cast<std::uint32_t>(foliage));
 
 	bool overrideMonth = debugMonth >= 0.0f;
 	if (ImGui::Checkbox(T(TKEY("debug_override"), "Preview Another Month"), &overrideMonth))

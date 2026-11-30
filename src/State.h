@@ -455,6 +455,7 @@ public:
 		IsSecunda = 1 << 23,
 		IsStarField = 1 << 24,
 		IsGalaxyLayer = 1 << 25,
+		SeasonsFoliage = 1 << 26,    // fork: Seasons, non-tree vegetation (bushes, ferns, ivy) recognised by model path
 		SeasonsEvergreen = 1 << 27,  // fork: Seasons, conifer tree (keeps its colour)
 	};
 

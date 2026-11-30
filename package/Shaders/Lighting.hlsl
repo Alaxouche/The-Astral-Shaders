@@ -2830,6 +2830,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			if defined(DO_ALPHA_TEST)
 		seasonsFoliage = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SnowLODTree) != 0 && Seasons::IsActive(Seasons::FlagTreeLOD);
 #			endif
+		// Bushes, ferns, ivy and other plant statics, flagged from their model path.
+		seasonsFoliage = seasonsFoliage || ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SeasonsFoliage) != 0 && Seasons::IsActive(Seasons::FlagTrees));
 #			if defined(TRUE_PBR)
 		seasonsFoliage = seasonsFoliage || (isFoliage && Seasons::IsActive(Seasons::FlagTrees));
 #			endif

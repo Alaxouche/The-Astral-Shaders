@@ -82,17 +82,17 @@ namespace Seasons
 		float dry = Stagger(amounts.y, timing) * (grass ? 1 : 0.35);
 		target.x = lerp(target.x, 0.17, 0.35 * dry);
 		target.y = target.y * (1 - 0.1 * dry);
-		// Autumn: leaves turn yellow to orange to red by grove. Grass only ripens part way (an olive-gold, not straw):
-		// it covers the whole ground, and a full shift read as dead turf.
+		// Autumn: leaves turn yellow to orange to red by grove. Grass turns golden but keeps its saturation: the grey
+		// turf of build 108 came from desaturating it (and from Snow Cover's tint on top).
 		float autumn = Stagger(amounts.z, timing);
-		float autumnHue = grass ? 0.15 : lerp(0.135, 0.015, palette * palette);
-		target.x = lerp(target.x, autumnHue, autumn * (grass ? 0.55 : 1.0));
-		target.y = lerp(target.y, grass ? target.y * 0.9 : max(target.y, 0.7), autumn);
+		float autumnHue = grass ? 0.12 : lerp(0.135, 0.015, palette * palette);
+		target.x = lerp(target.x, autumnHue, autumn * (grass ? 0.8 : 1.0));
+		target.y = lerp(target.y, grass ? target.y : max(target.y, 0.7), autumn);
 		target.z = target.z * (1 + (grass ? 0.03 : 0.1) * autumn);
 		// Winter: dormant, desaturated browns on leaves; grass only dulls, it does not darken.
 		float winter = Stagger(amounts.w, timing);
-		target.x = lerp(target.x, grass ? 0.13 : 0.075, winter * (grass ? 0.5 : 1.0));
-		target.y = lerp(target.y, target.y * (grass ? 0.7 : 0.45), winter);
+		target.x = lerp(target.x, grass ? 0.12 : 0.075, winter * (grass ? 0.6 : 1.0));
+		target.y = lerp(target.y, target.y * (grass ? 0.8 : 0.45), winter);
 		target.z = target.z * (1 - (grass ? 0.0 : 0.25) * winter);
 
 		color = lerp(color, Color::HSVtoRGB(saturate(target.xyz) * float3(1, 1, 0) + float3(0, 0, max(target.z, 0))), green * deciduous);

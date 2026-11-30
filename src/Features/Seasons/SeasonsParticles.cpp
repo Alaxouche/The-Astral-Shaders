@@ -320,12 +320,13 @@ void Seasons::UpdateParticleTrees()
 			auto* base = a_ref->GetBaseObject();
 			if (!base || base->GetFormType() != RE::FormType::Tree)
 				return RE::BSContainer::ForEachResult::kContinue;
-			auto [it, inserted] = scanEvergreenTrees.try_emplace(base->GetFormID(), false);
+			auto [it, inserted] = scanEvergreenTrees.try_emplace(base->GetFormID(), std::uint8_t{ 0 });
 			if (inserted) {
 				const auto* model = static_cast<const RE::TESObjectTREE*>(base)->GetModel();
-				it->second = !model || IsEvergreenModel(model) || IsLeaflessModel(model);
+				it->second = static_cast<std::uint8_t>((model && IsEvergreenModel(model) ? 1u : 0u) | (!model || IsLeaflessModel(model) ? 2u : 0u));
 			}
-			if (it->second)
+			// Conifers shed only while Keep Conifers Green is off (they turn with the rest then).
+			if ((it->second & 2u) || ((it->second & 1u) && settings.KeepConifersGreen))
 				return RE::BSContainer::ForEachResult::kContinue;
 			const auto position = a_ref->GetPosition();
 			const auto cellX = static_cast<int32_t>(std::floor((position.x - grid.origin.x) / kTreeCellSize));
