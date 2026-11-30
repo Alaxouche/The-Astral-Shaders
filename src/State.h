@@ -565,6 +565,13 @@ public:
 		// zero when the draw is not an actor or it carries no snow.
 		float4 ActorSnow;
 
+		// Wind: bend data of the loaded tree being drawn, zero for every other Lighting/Utility draw.
+		// Mirrored under #if defined(WIND) at the end of PerShader in Permutation.hlsli.
+		float4 TreeWindProbeBase;  // xyz model-space trunk base, w 1 while the draw bends
+		float4 TreeWindProbeTop;   // xyz model-space crown top, w model bound height
+		float4 TreeWindShape;      // x upper bend range %, y maximum displacement %, z bend sensitivity, w leaf sensitivity
+		float4 TreeWindTransient;  // x maximum transient bend multiplier, y leaf transient flutter maximum, z/w trunk/leaf transient influence
+
 		bool operator==(const PermutationCB& other) const
 		{
 			return VertexShaderDescriptor == other.VertexShaderDescriptor &&
@@ -573,7 +580,9 @@ public:
 			       ExtraFeatureDescriptor == other.ExtraFeatureDescriptor &&
 			       EffectRadius == other.EffectRadius && BaseTextureIsWorking == other.BaseTextureIsWorking && RenderToUI == other.RenderToUI &&
 			       LivingWindowBound == other.LivingWindowBound && ActorSnow == other.ActorSnow &&
-			       GrassCanopyHeight == other.GrassCanopyHeight;
+			       GrassCanopyHeight == other.GrassCanopyHeight &&
+			       TreeWindProbeBase == other.TreeWindProbeBase && TreeWindProbeTop == other.TreeWindProbeTop &&
+			       TreeWindShape == other.TreeWindShape && TreeWindTransient == other.TreeWindTransient;
 		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);

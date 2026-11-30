@@ -110,11 +110,15 @@ void Wind::SetupResources()
 	samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
 	DX::ThrowIfFailed(globals::d3d::device->CreateSamplerState(&samplerDesc, grassState.springSampler.put()));
 	Util::SetResourceName(grassState.springSampler.get(), "Wind::GrassWindSpringSampler");
+
+	SetupTreeWindResources();
 }
 
 void Wind::ClearShaderCache()
 {
 	grassState.springComputeShader.Reset();
+	treeState.springFieldComputeShader.Reset();
+	treeState.ambientFieldComputeShader.Reset();
 }
 
 void Wind::AdvanceGrassWindSpring(ID3D11DeviceContext* a_context)
@@ -195,7 +199,7 @@ void Wind::AdvanceGrassWindSpring(ID3D11DeviceContext* a_context)
 	                   grassState.springComputeShader.Get(L"Data\\Shaders\\Wind\\GrassWindSpringCS.hlsl", {}, "cs_5_0", "main", "Wind::GrassWindSpringCS") :
 	                   nullptr;
 	if (shader) {
-		grassState.fieldConstantBuffer->Update(GetFieldGPUData());
+		UploadFieldData();
 		// This frame's outputs were last frame's "previous" fields, still bound to the grass vertex shader.
 		UnbindGrassVertexFields(a_context);
 		ID3D11Buffer* constantBuffers[]{ grassState.springConstantBuffer->CB(), grassState.fieldConstantBuffer->CB() };

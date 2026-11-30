@@ -5,7 +5,7 @@
 #include <string_view>
 
 /**
- * @brief Persisted Wind settings: the shared gust field, transient coverage and the grass response.
+ * @brief Persisted Wind settings: the shared gust field, transient coverage, and the tree and grass response.
  * @details Key names match Open Shaders' Wind settings so a copied settings block loads unchanged.
  */
 struct WindSettings
@@ -17,6 +17,16 @@ struct WindSettings
 		float maxDistance;
 	};
 
+	/** @brief Bends loaded trees with the wind field. */
+	bool enableTrunkBend = true;
+	float trunkWindBendSensitivity = 1.02f;
+	float treeLeafBaseWindFlutterGain = 5.0f;
+	float treeWindGustScale = 1.0f;
+	float treeWindGustSoftLimit = 0.75f;
+	float treeWindSpringFrequency = 0.6f;
+	float treeWindSpringDamping = 0.7f;
+	float treeTransientSpringFrequency = 2.0f;
+	float treeTransientSpringDamping = 0.7f;
 	/** @brief Scales Skyrim's own grass wind where the spring fields have no data. */
 	bool overrideTrunkWindIntensity = false;
 	float trunkWindIntensityOverride = 1.0f;
@@ -59,6 +69,22 @@ struct WindSettings
 
 namespace WindSettingsLimits
 {
+	inline constexpr float kTrunkWindSensitivityMin = 0.0f;
+	inline constexpr float kTrunkWindSensitivityMax = 20.0f;
+	inline constexpr float kTreeLeafBaseWindFlutterGainMin = 0.0f;
+	inline constexpr float kTreeLeafBaseWindFlutterGainMax = 20.0f;
+	inline constexpr float kTreeWindGustScaleMin = 0.0f;
+	inline constexpr float kTreeWindGustScaleMax = 2.0f;
+	inline constexpr float kTreeWindGustSoftLimitMin = 0.0f;
+	inline constexpr float kTreeWindGustSoftLimitMax = 2.0f;
+	inline constexpr float kTreeWindSpringFrequencyMin = 0.25f;
+	inline constexpr float kTreeWindSpringFrequencyMax = 2.0f;
+	inline constexpr float kTreeWindSpringDampingMin = 0.5f;
+	inline constexpr float kTreeWindSpringDampingMax = 1.5f;
+	inline constexpr float kTreeTransientSpringFrequencyMin = 0.5f;
+	inline constexpr float kTreeTransientSpringFrequencyMax = 8.0f;
+	inline constexpr float kTreeTransientSpringDampingMin = 0.5f;
+	inline constexpr float kTreeTransientSpringDampingMax = 1.5f;
 	inline constexpr float kWindFieldGustScaleMin = 128.0f;
 	inline constexpr float kWindFieldGustScaleMax = 16384.0f;
 	inline constexpr float kWindFieldGustCrosswindScaleMin = 128.0f;

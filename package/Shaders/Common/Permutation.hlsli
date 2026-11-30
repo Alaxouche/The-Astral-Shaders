@@ -139,6 +139,14 @@ namespace Permutation
 
 		// Actor Snow: x amount, y pattern seed, z slush, w strength; zero off actors.
 		float4 ActorSnow;
+
+#if defined(WIND)
+		// Wind tree bend, set per Lighting/Utility draw of a loaded tree and zero otherwise (src/Features/Wind/WindTrees.cpp).
+		float4 TreeWindProbeBase;  // xyz model-space trunk base, w 1 while the draw bends
+		float4 TreeWindProbeTop;   // xyz model-space crown top, w model bound height
+		float4 TreeWindShape;      // x upper bend range %, y maximum displacement %, z bend sensitivity, w leaf sensitivity
+		float4 TreeWindTransient;  // x maximum transient bend multiplier, y leaf transient flutter maximum, z trunk transient influence, w leaf transient influence
+#endif
 	};
 
 }

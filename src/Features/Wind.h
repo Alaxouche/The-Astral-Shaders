@@ -3,9 +3,11 @@
 #include "Feature.h"
 #include "Features/Wind/GrassWindState.h"
 #include "Features/Wind/TransientWindImpulse.h"
+#include "Features/Wind/TreeWindState.h"
 #include "Features/Wind/WindEffects/WindEffect.h"
 #include "Features/Wind/WindField.h"
 #include "Features/Wind/WindSettings.h"
+#include "Features/Wind/WindTreeBounds.h"
 
 #include <array>
 #include <memory>
@@ -16,13 +18,14 @@
 
 /**
  * @brief Wind (ported from Open Shaders): a travelling procedural gust field driven by the weather's wind,
- * transient gusts from shouts, spells, explosions and Storm Call strikes, and a GPU spring that makes grass
- * bend and flutter with both.
+ * transient gusts from shouts, spells, dragons, heavy impacts, explosions and Storm Call strikes, and GPU
+ * springs that make grass and loaded trees bend with both.
  *
  * The gust field is evaluated on the CPU for sampling (Tree Wind, Fur Shells) and on the GPU by
- * GrassWindSpringCS, which advances three rings of spring textures around the player once per frame.
- * RunGrass samples those rings at each instance root (VS b3, t105-t110, s14) and falls back to Skyrim's
- * own grass wind outside them or with Ambient Grass Wind off.
+ * GrassWindSpringCS and TreeWindSpringCS, which advance rings of spring textures around the player once
+ * per frame. RunGrass samples the grass rings at each instance root (VS b3, t105-t110, s14) and falls back
+ * to Skyrim's own grass wind outside them. Lighting and Utility bend trees from the tree rings (VS b8,
+ * t111-t116, t121-t126, s14) with per-draw tree data in PerShader (VS b4), so shadows and depth follow.
  */
 struct Wind : Feature
 {
@@ -75,7 +78,10 @@ struct Wind : Feature
 	virtual inline std::string GetShortName() override { return "Wind"; }
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kGrassAndFoliage; }
 	virtual inline std::string_view GetShaderDefineName() override { return "WIND"; }
-	virtual inline bool HasShaderDefine(RE::BSShader::Type a_type) override { return a_type == RE::BSShader::Type::Grass; }
+	virtual inline bool HasShaderDefine(RE::BSShader::Type a_type) override
+	{
+		return a_type == RE::BSShader::Type::Grass || a_type == RE::BSShader::Type::Lighting || a_type == RE::BSShader::Type::Utility;
+	}
 
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
@@ -109,6 +115,12 @@ struct Wind : Feature
 	 * @note Called from BSGrassShader::SetupGeometry for every grass pass, native or optimized.
 	 */
 	void UpdateGrassWindSpring();
+
+	/**
+	 * @brief Writes the bend data of the tree drawn by this pass into PerShader, or clears it, and binds the tree rings.
+	 * @note Called from BSLightingShader and BSUtilityShader SetupGeometry for every pass.
+	 */
+	void SetupTreeDraw(const RE::BSRenderPass* a_pass, RE::BSShader::Type a_type);
 
 	/** @brief Samples a position batch from one published render-thread state. */
 	[[nodiscard]] bool SamplePublishedWind(std::span<const float3> a_worldPositions,
@@ -164,6 +176,8 @@ private:
 
 	RuntimeState runtimeState;
 	GrassWindState grassState;
+	TreeWindState treeState;
+	uint32_t fieldUploadFrame = UINT32_MAX;
 
 	// Wind effects live until process exit because their Bethesda event sinks remain registered for that lifetime.
 	std::vector<std::unique_ptr<WindEffect>> windEffects;
@@ -199,6 +213,10 @@ private:
 	[[nodiscard]] WindField::WindSample SampleWind(const float3& a_worldPosition) const noexcept;
 	[[nodiscard]] uint32_t GetTransientFieldMask() const;
 	[[nodiscard]] WindFieldGPUData GetFieldGPUData() const;
+	/** @brief Uploads the field constant buffer once per frame, for whichever spring update runs first. */
+	void UploadFieldData();
+	/** @brief Mean ambient wind velocity, blended through a direction change. */
+	[[nodiscard]] float2 GetBlendedAmbientWind() const;
 
 	static void SanitizeSettings(Settings& a_settings);
 	static void SanitizeGrassWindSettings(Settings& a_settings);
@@ -206,9 +224,15 @@ private:
 	void ResetGrassWindSettings();
 	void RecreateGrassWindSpringTextures(uint32_t a_qualityIndex, uint32_t a_textureSize);
 	void AdvanceGrassWindSpring(ID3D11DeviceContext* a_context);
+	void InstallTreeHooks();
+	void SetupTreeWindResources();
+	void RecreateTreeWindSpringTextures(uint32_t a_qualityIndex);
+	void AdvanceTreeWindSpring(ID3D11DeviceContext* a_context, uint32_t a_frame);
+	void UpdateTreeWindSpring();
 
 	void DrawWindFieldSettings();
 	void DrawWindEffectsSettings();
+	void DrawTreeSettings();
 	void DrawGrassTransientSettings();
 	void DrawGrassWindSettings();
 };
