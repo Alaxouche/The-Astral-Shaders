@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 /** Adds an Unrelenting Force pressure wave to the shared wind field. */
@@ -47,6 +48,10 @@ public:
 
 	/** @copydoc WindEffect::Reset */
 	void Reset() override;
+
+	/** Adds every Unrelenting Force variation, including dragon records, to an exclusion set. */
+	static void CollectOwnedMagicItems(RE::TESDataHandler& a_dataHandler,
+		std::unordered_set<RE::FormID>& a_formIDs);
 
 private:
 	struct Route

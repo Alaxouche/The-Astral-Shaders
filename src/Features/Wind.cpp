@@ -1,7 +1,9 @@
 #include "Wind.h"
 
+#include "Features/Wind/WindEffects/DragonWind.h"
 #include "Features/Wind/WindEffects/ExplosionWindRouter.h"
 #include "Features/Wind/WindEffects/FusRoDahWind.h"
+#include "Features/Wind/WindEffects/HeavyImpactWindRouter.h"
 #include "Features/Wind/WindEffects/SpellShoutWindRouter.h"
 #include "Features/Wind/WindEffects/StormCallWindRouter.h"
 #include "Features/Wind/WindMath.h"
@@ -44,9 +46,11 @@ namespace
 Wind::Wind()
 {
 	windEffects.emplace_back(std::make_unique<FusRoDahWind>());
+	windEffects.emplace_back(std::make_unique<DragonWind>());
 	windEffects.emplace_back(std::make_unique<SpellShoutWindRouter>());
 	windEffects.emplace_back(std::make_unique<ExplosionWindRouter>());
 	windEffects.emplace_back(std::make_unique<StormCallWindRouter>());
+	windEffects.emplace_back(std::make_unique<HeavyImpactWindRouter>());
 }
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(

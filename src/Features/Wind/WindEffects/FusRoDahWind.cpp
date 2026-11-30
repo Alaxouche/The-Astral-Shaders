@@ -229,6 +229,13 @@ void FusRoDahWind::DataLoaded()
 	logger::info("Registered {} player and dragon Unrelenting Force variations", routes.size());
 }
 
+void FusRoDahWind::CollectOwnedMagicItems(RE::TESDataHandler& a_dataHandler,
+	std::unordered_set<RE::FormID>& a_formIDs)
+{
+	for (const auto& variation : ResolveVariations(a_dataHandler))
+		a_formIDs.emplace(variation.spellFormID);
+}
+
 void FusRoDahWind::Reset()
 {
 	{

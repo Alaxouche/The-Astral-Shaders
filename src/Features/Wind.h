@@ -46,7 +46,9 @@ struct Wind : Feature
 		FusRoDah,
 		SpellShout,
 		StormCall,
-		Explosion
+		Explosion,
+		Dragon,
+		HeavyImpact
 	};
 
 	/** @brief Marks whether a transient's triggering event already applies native Havok force. */
