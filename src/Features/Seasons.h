@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Buffer.h"
+
+#include <mutex>
 #include <string>
 
 /**
@@ -11,6 +14,10 @@
  * keep their colour. A coarse world-space noise lets groves turn at different times and in different colours.
  * Applies to trees and their LOD, grass, and TruePBR foliage materials. Snow Cover's altitude tint near the
  * snow line still applies on top.
+ *
+ * Seasonal particles (Seasons/SeasonsParticles.cpp) add the season to the air around the camera outdoors: falling
+ * leaves in autumn, gathered under deciduous trees, pollen and petals in spring and drifting seeds in late summer.
+ * A compute pass spawns, simulates and lights them; they are drawn in the effects pass like Footstep Particles.
  */
 struct Seasons : Feature
 {
@@ -31,7 +38,8 @@ struct Seasons : Feature
 			{ T("feature.seasons.key_feature_1", "Driven by the in-game month, no texture swaps"),
 				T("feature.seasons.key_feature_2", "Groves turn at different times and in different colours"),
 				T("feature.seasons.key_feature_3", "Evergreen needles keep most of their colour"),
-				T("feature.seasons.key_feature_4", "Trees, tree LOD, grass and TruePBR foliage") }
+				T("feature.seasons.key_feature_4", "Trees, tree LOD, grass and TruePBR foliage"),
+				T("feature.seasons.key_feature_5", "Falling leaves, pollen and drifting seeds that follow the season and the wind") }
 		};
 	}
 
@@ -50,6 +58,22 @@ struct Seasons : Feature
 		float WinterStrength = 0.75f;
 		/** @brief How far apart groves change, in world units (about 70 units per metre). */
 		float PatchSize = 2048.0f;
+		/** @brief Seasonal particles around the camera, outdoors only. */
+		bool Particles = true;
+		/** @brief Autumn: falling leaves, gathered under deciduous trees. */
+		bool ParticleLeaves = true;
+		/** @brief Spring: pollen and a few petals. */
+		bool ParticlePollen = true;
+		/** @brief Late summer: drifting seeds and fluff. */
+		bool ParticleSeeds = true;
+		/** @brief Multiplies how many particles the season asks for, 0 to 2. */
+		float ParticleDensity = 1.0f;
+		/** @brief Multiplies particle size, 0.5 to 2. */
+		float ParticleSize = 1.0f;
+		/** @brief Particles live within this distance of the camera, in world units. */
+		float ParticleDistance = 2500.0f;
+		/** @brief Hard cap on live particles. */
+		uint32_t ParticleMaxCount = 2000;
 	};
 
 	Settings settings;
@@ -73,7 +97,11 @@ struct Seasons : Feature
 	virtual void RestoreDefaultSettings() override;
 	virtual void PostPostLoad() override;
 	/** @brief Forgets the tree classification: forms belong to the loaded data. */
-	virtual void DataLoaded() override { evergreenTrees.clear(); }
+	virtual void DataLoaded() override;
+	virtual void SetupResources() override;
+	virtual void ClearShaderCache() override;
+	/** @brief Drops the particles and the tree grid: they belong to the scene being left. */
+	virtual void GameReset() override;
 
 	/**
 	 * @brief Flags the Lighting pass's tree as evergreen (pine, fir, spruce...) in ExtraShaderDescriptor, or clears the flag.
@@ -84,6 +112,60 @@ struct Seasons : Feature
 	/** @brief Season amounts for this frame, cheap enough for every shared-data upload. */
 	GPUSettings GetCommonBufferData();
 
+	/**
+	 * @brief Simulates and draws the seasonal particles once per frame, before the engine's own effects.
+	 * @param a_accumulator The accumulator whose effects pass is about to run; only the main scene's is used.
+	 * @note Render thread, from the BSShaderAccumulator::RenderEffects hook.
+	 */
+	void RenderParticles(RE::BSShaderAccumulator* a_accumulator);
+
+	/**
+	 * @brief Rebuilds the grid of deciduous trees around the player that autumn leaves spawn under, about once a second.
+	 * @note Main thread, from the engine's main update: it walks loaded references.
+	 */
+	void UpdateParticleTrees();
+
+	/** @brief One particle, mirrored by SeasonsParticles::Particle in SeasonsParticles.hlsli. */
+	struct alignas(16) Particle
+	{
+		float3 Position;
+		float Age;
+		float3 Velocity;
+		float Lifetime;
+		float3 Color;
+		float Alpha;
+		uint32_t Packed;
+		uint32_t Seed;
+		float Spin;
+		float Size;
+	};
+	static_assert(sizeof(Particle) == 64);
+
+	/** @brief Grid of deciduous trees around the player: 16 x 16 cells of 512 units. */
+	static constexpr uint32_t kTreeGridSize = 16;
+	static constexpr uint32_t kTreeCells = kTreeGridSize * kTreeGridSize;
+
+	/** @brief Per-frame particle constants, mirrored by the ParticleFrame cbuffer in SeasonsParticles.hlsli. */
+	struct alignas(16) ParticleFrame
+	{
+		float4 FogNearColor;
+		float4 FogFarColor;
+		float4 FogParams;
+		float4 Wind[9];
+		float4 WindGrid;
+		float4 TreeGrid;
+		float4 Shares;
+		float4 Params;
+		float4 Params2;
+		uint32_t ActiveCount;
+		uint32_t SlotCount;
+		uint32_t FrameSeed;
+		uint32_t FrameFlags;
+		float4 TreeCdf[kTreeCells / 4];
+		float4 TreeBaseZ[kTreeCells / 4];
+	};
+	static_assert(sizeof(ParticleFrame) % 16 == 0);
+
 private:
 	/** @brief The calendar month as 0 (start of Morning Star) to 12; -1 without a calendar. */
 	static float GetMonth();
@@ -92,8 +174,82 @@ private:
 
 	// Debug only, not saved: a month to show instead of the calendar's (-1 = calendar).
 	float debugMonth = -1.0f;
+	// Debug only, not saved: 0 follows the calendar, 1 spring, 2 late summer, 3 autumn, 4 winter.
+	int particlePreview = 0;
 	/** Tree base form -> evergreen, from its model path. Render thread only. */
 	ankerl::unordered_dense::map<RE::FormID, bool> evergreenTrees;
 	/** @brief Whether a tree model path names a conifer. */
 	static bool IsEvergreenModel(std::string_view a_model);
+
+	/** @brief Deciduous trees around the player, built on the main thread and read on the render thread. */
+	struct TreeGridData
+	{
+		float2 origin{};
+		float4 cdf[kTreeCells / 4]{};
+		float4 baseZ[kTreeCells / 4]{};
+		/** 0 without deciduous trees nearby, 1 in a wood. */
+		float coverage = 0.0f;
+		uint32_t trees = 0;
+		bool valid = false;
+	};
+
+	/** @brief Live particle counts read back from the GPU a few frames late, only while the Debug section is open. */
+	struct ParticleDebug
+	{
+		uint32_t liveCount = 0;
+		uint32_t activeCount = 0;
+		float4 densities{};
+		float windSpeed = 0.0f;
+		float rain = 0.0f;
+		float snow = 0.0f;
+		uint64_t renderedFrames = 0;
+		uint32_t readbackRequestFrame = 0;
+		uint32_t readbackIndex = 0;
+	};
+
+	/** @brief Hooks the effects pass (drawing) and the main update (tree grid). */
+	void InstallParticleHooks();
+	/** @brief Settings, Debug section rows for the particles. */
+	void DrawParticleDebug();
+	/** @brief Season curves the particles follow: the calendar's, or the Debug preview's. */
+	float4 GetParticleCurves() const;
+	void DispatchParticles(const ParticleFrame& a_frame, bool a_clear);
+	void ReadBackParticleCount(ID3D11DeviceContext* a_context);
+	ID3D11ComputeShader* GetParticleCS();
+	ID3D11VertexShader* GetParticleVS();
+	ID3D11PixelShader* GetParticlePS();
+
+	eastl::unique_ptr<Buffer> particleBuffer;
+	eastl::unique_ptr<Buffer> particleCounter;
+	eastl::unique_ptr<ConstantBuffer> particleConstants;
+	std::array<winrt::com_ptr<ID3D11Buffer>, 3> particleCountReadback;
+	winrt::com_ptr<ID3D11SamplerState> particleShadowSampler;
+	winrt::com_ptr<ID3D11BlendState> particleBlendState;
+	winrt::com_ptr<ID3D11RasterizerState> particleRasterizerState;
+	winrt::com_ptr<ID3D11DepthStencilState> particleDepthState;
+	winrt::com_ptr<ID3D11ComputeShader> particleCS;
+	winrt::com_ptr<ID3D11VertexShader> particleVS;
+	winrt::com_ptr<ID3D11PixelShader> particlePS;
+	bool particleShadersFailed = false;
+
+	bool particleClearRequested = true;
+	uint32_t particleSlotCount = 0;
+	uint32_t particleFrameSeed = 0x9E3779B9u;
+	uint32_t lastParticleFrame = UINT32_MAX;
+	float particleTime = 0.0f;
+	/** Seconds since the season last asked for particles; the pass keeps running while the last ones live out. */
+	float particleIdleTime = 1000.0f;
+	RE::NiPoint3 lastParticleCamera;
+	bool hasParticleCamera = false;
+	ParticleDebug particleDebug;
+
+	/** Main thread: tree base form -> drops no autumn leaves (evergreen or leafless), apart from the render thread's evergreenTrees. */
+	ankerl::unordered_dense::map<RE::FormID, bool> scanEvergreenTrees;
+	float treeScanTimer = 0.0f;
+	std::mutex treeGridMutex;
+	TreeGridData pendingTreeGrid;
+	uint32_t pendingTreeGridVersion = 0;
+	/** Render thread copy. */
+	TreeGridData treeGrid;
+	uint32_t treeGridVersion = 0;
 };
