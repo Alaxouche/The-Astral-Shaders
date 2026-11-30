@@ -1,218 +1,118 @@
 /**
- * Motion Blur - Blur Pass (Pass 3 of 3)
+ * Motion Blur - Blur Pass (Pass 3)
  *
- * Final pass that applies motion blur using neighborhood velocities
- * Uses depth-aware sampling to prevent foreground/background bleeding
+ * Scatter-as-gather reconstruction filter (McGuire et al. 2012, Jimenez 2014): each pixel gathers
+ * mirrored sample pairs along its neighbourhood's dominant motion and, for every other pair, its
+ * own motion. Depth and spread comparisons let a moving foreground smear over the background while
+ * a still foreground stays sharp, and the mirror filter rebuilds background hidden behind it.
  */
 
-#include "Common/FrameBuffer.hlsli"
-#include "Common/MotionBlur.hlsli"
 #include "Common/SharedData.hlsli"
-#include "PostProcessing/common.hlsli"
+#include "PostProcessing/MotionBlur/motionblur_common.hlsli"
 
-// Textures and buffers
 Texture2D<float4> TexColor : register(t0);        // Color buffer
-Texture2D<float4> TexVelocity : register(t1);     // Motion vectors
-Texture2D<float4> TexNeighborMax : register(t2);  // Neighborhood velocities (20×20 grid)
+Texture2D<float2> TexVelocity : register(t1);     // Blur vectors (pixels)
+Texture2D<float2> TexNeighborMax : register(t2);  // Neighbourhood max blur vector per tile
 Texture2D<float> TexDepth : register(t3);         // Depth buffer
 RWTexture2D<float4> RWTexOut : register(u0);      // Output
 
-// Samplers
 SamplerState LinearSampler : register(s0);
-SamplerState PointSampler : register(s1);
 
-// Constants
-cbuffer MotionBlurCB : register(b0)
-{
-	float4 g_VelocityParams;  // x: velocity multiplier, yz: motion-vector source/display scale
-	int g_SampleCount;        // Number of samples
-}
-
-// Fixed parameters
-static const uint GRID_SIZE = 20;  // Fixed grid size
-static const float g_MaxBlurRadius = 40.0f;
-#define PI 3.14159265359f
 #define MB_SOFTZ_GAME_UNITS 1.0f
 
-// Extract velocity from encoded color
-float2 ExtractVelocity(float4 colorSample)
-{
-	// Direction from R,G channels
-	float2 dir;
-	dir.x = (colorSample.r * 2.0f) - 1.0f;
-	dir.y = (colorSample.g * 2.0f) - 1.0f;
-
-	float dirLength = length(dir);
-	if (dirLength > 0.001f)
-		dir /= dirLength;
-
-	// Magnitude from B channel
-	float magnitude = colorSample.b * 20.0f;
-
-	return dir * magnitude;
-}
-
-// Depth comparison - returns (foreground, background) weights
+// Depth comparison - returns (sample behind centre, sample in front of centre) weights
 float2 DepthCmp(float centerDepth, float sampleDepth, float depthScale)
 {
 	return saturate(0.5f + float2(depthScale, -depthScale) * (sampleDepth - centerDepth));
 }
 
-// Spread comparison
+// Spread comparison - whether a blur of the given lengths reaches this far
 float2 SpreadCmp(float offsetLen, float2 spreadLen, float pixelToSampleUnitsScale)
 {
 	return saturate(pixelToSampleUnitsScale * spreadLen - max(offsetLen - 1.0f, 0.0f));
 }
 
-// Calculate sample weight
-float SampleWeight(
-	float centerDepth, float sampleDepth, float offsetLen, float centerSpreadLen,
-	float sampleSpreadLen, float pixelToSampleUnitsScale, float depthScale)
+float InterleavedGradientNoise(float2 position)
 {
-	float2 depthCmp = DepthCmp(centerDepth, sampleDepth, depthScale);
-	float2 spreadCmp = SpreadCmp(offsetLen, float2(centerSpreadLen, sampleSpreadLen), pixelToSampleUnitsScale);
-	return dot(depthCmp, spreadCmp);
+	return frac(52.9829189f * frac(dot(position, float2(0.06711056f, 0.00583715f))));
 }
 
-// Generate dithered offset
-float GetDitheredOffset(uint2 position, float sampleIndex)
-{
-	float scale = 0.25f;
-	uint2 positionMod = position & 1;  // 2x2 checkerboard
-	return (-scale + 2.0f * scale * positionMod.x) * (-1.0f + 2.0f * positionMod.y);
-}
-
-float2 GetVelocityTexCoord(float2 targetTexCoord)
-{
-	uint2 targetDimensions;
-	TexColor.GetDimensions(targetDimensions.x, targetDimensions.y);
-
-	uint2 velocityDimensions;
-	TexVelocity.GetDimensions(velocityDimensions.x, velocityDimensions.y);
-
-	float2 targetToVelocityScale = g_VelocityParams.yz;
-	float2 sourceDimensions = max(float2(1.0f, 1.0f), float2(targetDimensions) * targetToVelocityScale);
-	sourceDimensions = min(sourceDimensions, float2(velocityDimensions));
-
-	float2 uvScale = sourceDimensions / float2(velocityDimensions);
-	float2 minUV = 0.5f / float2(velocityDimensions);
-	float2 maxUV = (sourceDimensions - 0.5f) / float2(velocityDimensions);
-
-	return clamp(targetTexCoord * uvScale, minUV, maxUV);
-}
-
-float VelocityToBlurPixels(float velocityLength)
-{
-	return min(velocityLength * rsqrt(g_VelocityParams.x / 300.0f), g_MaxBlurRadius);
-}
-
-// Main function
 [numthreads(8, 8, 1)] void main(uint3 DTid : SV_DispatchThreadID) {
-	// Get dimensions and check bounds
-	uint2 dimensions;
-	TexColor.GetDimensions(dimensions.x, dimensions.y);
-
-	if (DTid.x >= dimensions.x || DTid.y >= dimensions.y)
+	uint2 activeSize = MotionBlurPass::GetActiveSize();
+	if (any(DTid.xy >= activeSize))
 		return;
 
 	uint2 pixelPos = DTid.xy;
+	float4 centerColor = TexColor[pixelPos];
 
-	// Sample center pixel data
-	float2 texCoord = (pixelPos + 0.5f) / float2(dimensions);
-	float4 centerColor = TexColor.SampleLevel(LinearSampler, texCoord, 0);
-	float centerDepth = SharedData::GetScreenDepth(TexDepth.SampleLevel(PointSampler, texCoord, 0));
-	float2 centerVelocity = TexVelocity.SampleLevel(PointSampler, GetVelocityTexCoord(texCoord), 0).xy;
+	uint2 tile = min(pixelPos / max(g_Modes.w, 1u), g_Tiles.xy - 1);
+	float2 neighborMaxVelocity = TexNeighborMax[tile];
+	float blurLength = length(neighborMaxVelocity);
 
-	const float2 velocityAspect = float2(1.0f, (float)dimensions.y / (float)dimensions.x);
-	centerVelocity *= g_VelocityParams.x * velocityAspect;
-
-	// Calculate tile coordinates
-	uint2 gridCoord;
-	gridCoord.x = (pixelPos.x * GRID_SIZE) / dimensions.x;
-	gridCoord.y = (pixelPos.y * GRID_SIZE) / dimensions.y;
-
-	uint2 neighborMaxDimensions;
-	TexNeighborMax.GetDimensions(neighborMaxDimensions.x, neighborMaxDimensions.y);
-
-	gridCoord = min(gridCoord, neighborMaxDimensions - 1);
-
-	// Get max velocity from grid
-	float4 neighborMaxSample = TexNeighborMax[gridCoord];
-	float2 neighborMaxVelocity = ExtractVelocity(neighborMaxSample);
-
-	// Determine blur direction and length
-	float2 blurDir = length(neighborMaxVelocity) > 0.001f ? normalize(neighborMaxVelocity) : float2(0.0f, 0.0f);
-	// Scale blur length down for higher velocity scales to prevent over-blurring
-	float blurLength = VelocityToBlurPixels(length(neighborMaxVelocity));
-
-	// Skip if no motion
+	// Skip if nothing in reach moves
 	if (blurLength < 0.5f) {
 		RWTexOut[pixelPos] = centerColor;
 		return;
 	}
 
-	float centerVelocityLen = VelocityToBlurPixels(length(centerVelocity));
+	float centerDepth = SharedData::GetScreenDepth(TexDepth[pixelPos]);
+	float2 centerVelocity = TexVelocity[pixelPos];
+	float centerVelocityLen = length(centerVelocity);
 
-	// Initialize for sampling
-	float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
-	uint sampleCount = (uint)(clamp(g_SampleCount, 2, 32) & ~1);
+	float2 neighborDir = neighborMaxVelocity / blurLength;
+	float2 centerDir = centerVelocityLen > 0.5f ? centerVelocity / centerVelocityLen : neighborDir;
+
+	uint sampleCount = clamp(g_Tiles.z, 2u, 64u) & ~1u;
 	uint halfSampleCount = sampleCount / 2u;
 	float pixelToSampleUnitsScale = float(halfSampleCount) / blurLength;
 
-	// Sample in pairs (mirrored)
+	// Per-pixel jitter of half a step hides the sample banding
+	float jitter = InterleavedGradientNoise(float2(pixelPos)) - 0.5f;
+
+	float2 minCoord = 0.5f;
+	float2 maxCoord = float2(activeSize) - 0.5f;
+	float2 invTextureSize = 1.0f / g_Resolution.xy;
+	float2 centerCoord = float2(pixelPos) + 0.5f;
+
+	float4 sum = 0.0f;
 	for (uint i = 0; i < halfSampleCount; i++) {
-		// Calculate offset
-		float offset = (float(i) + 0.5f) / float(halfSampleCount) * blurLength;
-		offset += GetDitheredOffset(pixelPos, i);
+		// Alternate between the dominant neighbourhood direction and the pixel's own
+		float2 blurDir = (i & 1u) ? centerDir : neighborDir;
 
-		// Sample pairs in opposite directions
-		float2 pixelOffsetFwd = blurDir * offset;
-		float2 pixelOffsetBck = -pixelOffsetFwd;
+		float t = saturate((float(i) + 0.5f + jitter) / float(halfSampleCount));
+		float offset = t * blurLength;
+		float offsetLen = t * float(halfSampleCount);
 
-		float2 sampleTexCoordsFwd = (pixelPos + pixelOffsetFwd + 0.5f) / float2(dimensions);
-		float2 sampleTexCoordsBck = (pixelPos + pixelOffsetBck + 0.5f) / float2(dimensions);
+		float2 coordFwd = clamp(centerCoord + blurDir * offset, minCoord, maxCoord);
+		float2 coordBck = clamp(centerCoord - blurDir * offset, minCoord, maxCoord);
+		uint2 texelFwd = uint2(coordFwd);
+		uint2 texelBck = uint2(coordBck);
 
-		// Sample depth and velocity
-		float sampleDepthFwd = SharedData::GetScreenDepth(TexDepth.SampleLevel(PointSampler, sampleTexCoordsFwd, 0));
-		float sampleDepthBck = SharedData::GetScreenDepth(TexDepth.SampleLevel(PointSampler, sampleTexCoordsBck, 0));
+		float sampleDepthFwd = SharedData::GetScreenDepth(TexDepth[texelFwd]);
+		float sampleDepthBck = SharedData::GetScreenDepth(TexDepth[texelBck]);
+		float sampleVelocityLenFwd = length(TexVelocity[texelFwd]);
+		float sampleVelocityLenBck = length(TexVelocity[texelBck]);
 
-		float4 rawVelocityDepthFwd = TexVelocity.SampleLevel(PointSampler, GetVelocityTexCoord(sampleTexCoordsFwd), 0);
-		float4 rawVelocityDepthBck = TexVelocity.SampleLevel(PointSampler, GetVelocityTexCoord(sampleTexCoordsBck), 0);
+		float weightFwd = dot(DepthCmp(centerDepth, sampleDepthFwd, MB_SOFTZ_GAME_UNITS),
+			SpreadCmp(offsetLen, float2(centerVelocityLen, sampleVelocityLenFwd), pixelToSampleUnitsScale));
+		float weightBck = dot(DepthCmp(centerDepth, sampleDepthBck, MB_SOFTZ_GAME_UNITS),
+			SpreadCmp(offsetLen, float2(centerVelocityLen, sampleVelocityLenBck), pixelToSampleUnitsScale));
 
-		float2 sampleVelocityFwd = rawVelocityDepthFwd.xy * g_VelocityParams.x * velocityAspect;
-		float2 sampleVelocityBck = rawVelocityDepthBck.xy * g_VelocityParams.x * velocityAspect;
+		// Mirror filter: where one tap of the pair is hidden behind a moving foreground, borrow the
+		// other tap's weight so the background behind the smear is reconstructed
+		bool2 mirror = bool2(sampleDepthFwd > sampleDepthBck, sampleVelocityLenBck > sampleVelocityLenFwd);
+		weightFwd = all(mirror) ? weightBck : weightFwd;
+		weightBck = any(mirror) ? weightBck : weightFwd;
 
-		float sampleVelocityLenFwd = VelocityToBlurPixels(length(sampleVelocityFwd));
-		float sampleVelocityLenBck = VelocityToBlurPixels(length(sampleVelocityBck));
+		float3 sampleColorFwd = TexColor.SampleLevel(LinearSampler, coordFwd * invTextureSize, 0).rgb;
+		float3 sampleColorBck = TexColor.SampleLevel(LinearSampler, coordBck * invTextureSize, 0).rgb;
 
-		float offsetLen = offset * pixelToSampleUnitsScale;
-
-		// Calculate sample weights
-		float weightFwd = SampleWeight(
-			centerDepth, sampleDepthFwd, offsetLen, centerVelocityLen, sampleVelocityLenFwd,
-			pixelToSampleUnitsScale, MB_SOFTZ_GAME_UNITS);
-
-		float weightBck = SampleWeight(
-			centerDepth, sampleDepthBck, offsetLen, centerVelocityLen, sampleVelocityLenBck,
-			pixelToSampleUnitsScale, MB_SOFTZ_GAME_UNITS);
-
-		// Sample colors and accumulate
-		float4 sampleColorFwd = TexColor.SampleLevel(LinearSampler, sampleTexCoordsFwd, 0);
-		float4 sampleColorBck = TexColor.SampleLevel(LinearSampler, sampleTexCoordsBck, 0);
-
-		sum += weightFwd * float4(sampleColorFwd.rgb, 1.0f);
-		sum += weightBck * float4(sampleColorBck.rgb, 1.0f);
+		sum += weightFwd * float4(sampleColorFwd, 1.0f);
+		sum += weightBck * float4(sampleColorBck, 1.0f);
 	}
 
-	// Normalize
-	sum.rgb *= 1.0f / float(sampleCount);
-	sum.w *= 1.0f / float(sampleCount);
+	sum *= 1.0f / float(sampleCount);
 
-	// Final blend with background
-	float4 outputColor = float4(
-		sum.rgb + (1.0f - sum.w) * centerColor.rgb,
-		1.0f);
-
-	// Write output
-	RWTexOut[pixelPos] = outputColor;
+	// Whatever the samples did not cover keeps the pixel's own colour
+	RWTexOut[pixelPos] = float4(sum.rgb + (1.0f - sum.w) * centerColor.rgb, centerColor.a);
 }
