@@ -17,7 +17,15 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SummerStrength,
 	AutumnStrength,
 	WinterStrength,
-	PatchSize)
+	PatchSize,
+	Particles,
+	ParticleLeaves,
+	ParticlePollen,
+	ParticleSeeds,
+	ParticleDensity,
+	ParticleSize,
+	ParticleDistance,
+	ParticleMaxCount)
 
 namespace
 {
@@ -28,6 +36,15 @@ namespace
 
 	constexpr float kMinPatchSize = 256.0f;
 	constexpr float kMaxPatchSize = 16384.0f;
+
+	// Particle settings bounds. kMaxParticleCount must not exceed kParticleSlots in Seasons/SeasonsParticles.cpp.
+	constexpr float kMaxParticleDensity = 2.0f;
+	constexpr float kMinParticleSize = 0.5f;
+	constexpr float kMaxParticleSize = 2.0f;
+	constexpr float kMinParticleDistance = 1000.0f;
+	constexpr float kMaxParticleDistance = 4000.0f;
+	constexpr uint32_t kMinParticleCount = 250;
+	constexpr uint32_t kMaxParticleCount = 8000;
 
 	float Sanitize(float a_value, float a_fallback, float a_min, float a_max)
 	{
@@ -69,6 +86,13 @@ void Seasons::PostPostLoad()
 {
 	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
 	logger::info("[Seasons] Installed geometry setup hook");
+	InstallParticleHooks();
+}
+
+void Seasons::DataLoaded()
+{
+	evergreenTrees.clear();
+	scanEvergreenTrees.clear();
 }
 
 bool Seasons::IsEvergreenModel(std::string_view a_model)
@@ -182,6 +206,33 @@ void Seasons::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("patch_size"), "Grove Size"), &settings.PatchSize, kMinPatchSize, kMaxPatchSize, "%.0f", ImGuiSliderFlags_Logarithmic);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("patch_size_tooltip"), "Distance over which trees and grass turn at a different time and in a different colour, in world units (about 70 per metre)."));
+
+	ImGui::SeparatorText(T(TKEY("particles_header"), "Seasonal Particles"));
+	ImGui::Checkbox(T(TKEY("particles"), "Seasonal Particles"), &settings.Particles);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("particles_tooltip"), "Leaves, pollen and seeds in the air around you, outdoors only. They follow the season, the wind and the weather: rain grounds pollen and seeds, a strong wind strips more leaves."));
+	{
+		Util::DisableGuard disable(!settings.Particles);
+		ImGui::Checkbox(T(TKEY("particle_leaves"), "Autumn Leaves"), &settings.ParticleLeaves);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("particle_leaves_tooltip"), "Yellow, orange and red leaves in the colours of the groves above them, falling thickest under broadleaf trees and settling on the ground."));
+		ImGui::Checkbox(T(TKEY("particle_pollen"), "Spring Pollen and Petals"), &settings.ParticlePollen);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("particle_pollen_tooltip"), "Sparse, slow pollen that glows against the sun, and a few pale petals."));
+		ImGui::Checkbox(T(TKEY("particle_seeds"), "Late Summer Seeds"), &settings.ParticleSeeds);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("particle_seeds_tooltip"), "Sparse thistle and dandelion fluff riding the wind."));
+		ImGui::SliderFloat(T(TKEY("particle_density"), "Density"), &settings.ParticleDensity, 0.0f, kMaxParticleDensity, "%.2f");
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("particle_density_tooltip"), "How many particles the season asks for, before the cap below."));
+		ImGui::SliderFloat(T(TKEY("particle_size"), "Size"), &settings.ParticleSize, kMinParticleSize, kMaxParticleSize, "%.2f");
+		ImGui::SliderFloat(T(TKEY("particle_distance"), "Distance"), &settings.ParticleDistance, kMinParticleDistance, kMaxParticleDistance, "%.0f");
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("particle_distance_tooltip"), "Particles live within this distance of the camera and fade out toward it, in world units (about 70 per metre)."));
+		ImGui::SliderScalar(T(TKEY("particle_max_count"), "Maximum Particles"), ImGuiDataType_U32, &settings.ParticleMaxCount, &kMinParticleCount, &kMaxParticleCount, "%u", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("particle_max_count_tooltip"), "Hard cap on live particles. The GPU cost grows with it, mostly when many are close to the camera."));
+	}
 }
 
 void Seasons::DrawDebugSection()
@@ -207,6 +258,8 @@ void Seasons::DrawDebugSection()
 		ImGui::Text("%s", T(TKEY("debug_override_tooltip"), "Shows the foliage of the month below instead of the calendar's. Not saved."));
 	if (overrideMonth)
 		ImGui::SliderFloat(T(TKEY("debug_preview_month"), "Month"), &debugMonth, 0.0f, 11.99f, "%.2f");
+
+	DrawParticleDebug();
 }
 
 #undef I18N_KEY_PREFIX
@@ -220,6 +273,10 @@ void Seasons::LoadSettings(json& o_json)
 	settings.AutumnStrength = Sanitize(settings.AutumnStrength, defaults.AutumnStrength, 0.0f, 1.0f);
 	settings.WinterStrength = Sanitize(settings.WinterStrength, defaults.WinterStrength, 0.0f, 1.0f);
 	settings.PatchSize = Sanitize(settings.PatchSize, defaults.PatchSize, kMinPatchSize, kMaxPatchSize);
+	settings.ParticleDensity = Sanitize(settings.ParticleDensity, defaults.ParticleDensity, 0.0f, kMaxParticleDensity);
+	settings.ParticleSize = Sanitize(settings.ParticleSize, defaults.ParticleSize, kMinParticleSize, kMaxParticleSize);
+	settings.ParticleDistance = Sanitize(settings.ParticleDistance, defaults.ParticleDistance, kMinParticleDistance, kMaxParticleDistance);
+	settings.ParticleMaxCount = std::clamp(settings.ParticleMaxCount, kMinParticleCount, kMaxParticleCount);
 }
 
 void Seasons::SaveSettings(json& o_json)
