@@ -26,6 +26,7 @@
 #include "Features/InteriorSun.h"
 #include "Features/LandscapeSeams.h"
 #include "Features/LightLimitFix.h"
+#include "Features/MotionBlur.h"
 #include "Features/NightEye.h"
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralNightSky.h"
@@ -484,6 +485,11 @@ namespace PostProcessingExtensions
 			const auto output = static_cast<RE::RENDER_TARGET>(a4);
 
 			const bool renderToUI = state->permutationData.RenderToUI;
+
+			// Motion Blur works on the HDR scene before any tonemapper reads it, so it runs ahead of the
+			// Effects11 / Post Processing arbitration and whichever of them, if any, is loaded.
+			if (globals::features::motionBlur.loaded)
+				globals::features::motionBlur.DrawBeforeTonemap(input);
 
 			// Effects11 replaces the pass outright; when it does, the vanilla call is skipped
 			// and HandlePostProcessing fixes up the render-target state the pass would have set.

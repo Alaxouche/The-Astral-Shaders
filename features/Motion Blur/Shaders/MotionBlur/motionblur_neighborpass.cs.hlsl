@@ -6,7 +6,7 @@
  * motion points towards the tile.
  */
 
-#include "PostProcessing/MotionBlur/motionblur_common.hlsli"
+#include "MotionBlur/motionblur_common.hlsli"
 
 Texture2D<float2> TexVertical : register(t0);         // [tiles x tiles] tile max
 RWTexture2D<float2> RWTexNeighborMax : register(u0);  // [tiles x tiles]

@@ -13,7 +13,7 @@
  */
 
 #include "Common/SharedData.hlsli"
-#include "PostProcessing/MotionBlur/motionblur_common.hlsli"
+#include "MotionBlur/motionblur_common.hlsli"
 
 Texture2D<float4> TexMotionVector : register(t0);  // Engine motion vectors (render resolution when upscaling)
 Texture2D<float> TexDepth : register(t1);          // Depth (output resolution)

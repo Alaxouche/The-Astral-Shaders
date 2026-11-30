@@ -68,7 +68,6 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing", "Color Grading and Tone Mapping", "useOpenDrt" },
 		{ "PostProcessing", "Color Grading and Tone Mapping", "currentTonemapper" },
 		{ "PostProcessing", "Color Grading and Tone Mapping", "tonemapParams" },
-		{ "PostProcessing", "Motion Blur", "VelocityScale" },
 		// Shader defines: a change recompiles every SSGI compute shader on the render thread.
 		{ "ScreenSpaceGI", "HalfRes" },
 		{ "ScreenSpaceGI", "QuarterRes" },

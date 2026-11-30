@@ -31,6 +31,9 @@
 
 namespace
 {
+	/// Settings key of the effect that moved to the standalone Motion Blur feature.
+	constexpr const char* kRetiredMotionBlurKey = "Motion Blur";
+
 	constexpr std::array kPointerButtons{ ImGuiMouseButton_Left, ImGuiMouseButton_Right, ImGuiMouseButton_Middle };
 	constexpr std::array kActivateKeys{ ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space, ImGuiKey_GamepadFaceDown };
 
@@ -331,7 +334,6 @@ void PostProcessing::DrawSettings()
 				drawLinked(FeaturePipelineIndex::PhysicalLens, "Physical Lens");
 				drawLinked(FeaturePipelineIndex::PhysicalGlare, "Physical Glare");
 				drawLinked(FeaturePipelineIndex::Vignette, "Vignette");
-				drawLinked(FeaturePipelineIndex::MotionBlur, "Motion Blur");
 				drawLinked(FeaturePipelineIndex::AutoExposure, "Histogram Auto Exposure");
 				drawLinked(FeaturePipelineIndex::Camera, "Camera");
 				ImGui::EndTable();
@@ -377,6 +379,14 @@ void PostProcessing::ProcessSettings(json& o_json)
 	// Scene blends reload every frame, so no info-level log and no per-load SetupResources:
 	// settings-dependent resources are reconciled in Draw.
 	logger::debug("Loading post processing settings...");
+
+	// Motion Blur left the effect chain for its own feature; older files still carry its block.
+	if (o_json.is_object() && o_json.contains(kRetiredMotionBlurKey)) {
+		static std::once_flag retiredMotionBlurLogged;
+		std::call_once(retiredMotionBlurLogged, [] {
+			logger::info("Post Processing settings contain the retired \"{}\" effect; it is now the standalone Motion Blur feature and these values are ignored", kRetiredMotionBlurKey);
+		});
+	}
 
 	for (auto& feat : pipeline) {
 		if (!feat)
@@ -462,7 +472,6 @@ void PostProcessing::BuildPipeline()
 	pipeline[static_cast<size_t>(FeaturePipelineIndex::AutoExposure)] = std::make_shared<HistogramAutoExposure>();
 	pipeline[static_cast<size_t>(FeaturePipelineIndex::ColorGrading)] = std::make_shared<ColorGrading>();
 	pipeline[static_cast<size_t>(FeaturePipelineIndex::LUT)] = std::make_shared<LUT>();
-	pipeline[static_cast<size_t>(FeaturePipelineIndex::MotionBlur)] = std::make_shared<MotionBlur>();
 	pipeline[static_cast<size_t>(FeaturePipelineIndex::DoF)] = std::make_shared<DoF>();
 	pipeline[static_cast<size_t>(FeaturePipelineIndex::PhysicalGlare)] = std::make_shared<PhysicalGlare>();
 	pipeline[static_cast<size_t>(FeaturePipelineIndex::CODBloom)] = std::make_shared<CODBloom>();
@@ -478,7 +487,7 @@ void PostProcessing::BuildPipeline()
 void PostProcessing::ApplyDefaultEnabledStates()
 {
 	using enum FeaturePipelineIndex;
-	constexpr std::array kOffByDefault = { Fire, LUT, MotionBlur, PhysicalGlare, PhysicalLens, Camera, Border };
+	constexpr std::array kOffByDefault = { Fire, LUT, PhysicalGlare, PhysicalLens, Camera, Border };
 	for (size_t index = 0; index < pipeline.size(); ++index) {
 		if (auto& pipe = pipeline[index]; pipe && !pipe->IsAutoEnabled())
 			pipe->enabled = std::ranges::find(kOffByDefault, static_cast<FeaturePipelineIndex>(index)) == kOffByDefault.end();

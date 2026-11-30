@@ -16,7 +16,6 @@
 #include "PostProcessing/LUT.h"
 #include "PostProcessing/LensFlare.h"
 #include "PostProcessing/LocalExposure.h"
-#include "PostProcessing/MotionBlur.h"
 #include "PostProcessing/PhysicalGlare.h"
 #include "PostProcessing/PhysicalLens.h"
 #include "PostProcessing/Vignette.h"
@@ -121,7 +120,6 @@ struct PostProcessing : Feature
 		Vignette,
 		LocalExposure,
 		AutoExposure,
-		MotionBlur,
 		PhysicalGlare,
 		CODBloom,
 		LensFlare,

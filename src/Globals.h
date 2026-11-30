@@ -21,6 +21,7 @@ struct LivingWindows;
 struct Seasons;
 struct Wind;
 struct ActorSnow;
+struct MotionBlur;
 struct PhysicalSky;
 struct RainRefraction;
 struct NRD;
@@ -142,6 +143,7 @@ namespace globals
 		extern Seasons seasons;
 		extern Wind wind;
 		extern ActorSnow actorSnow;
+		extern MotionBlur motionBlur;
 		extern PhysicalSky physicalSky;
 		extern RainRefraction rainRefraction;
 		extern NRD nrd;

@@ -8,7 +8,7 @@
  */
 
 #include "Common/SharedData.hlsli"
-#include "PostProcessing/MotionBlur/motionblur_common.hlsli"
+#include "MotionBlur/motionblur_common.hlsli"
 
 Texture2D<float4> TexColor : register(t0);        // Color buffer
 Texture2D<float2> TexVelocity : register(t1);     // Blur vectors (pixels)
@@ -32,6 +32,25 @@ float2 SpreadCmp(float offsetLen, float2 spreadLen, float pixelToSampleUnitsScal
 	return saturate(pixelToSampleUnitsScale * spreadLen - max(offsetLen - 1.0f, 0.0f));
 }
 
+// The scene arrives in the game's gamma unless Linear Lighting is on; blend in linear light
+float3 ToLinear(float3 color)
+{
+	return g_Params.z != 1.0f ? pow(max(color, 0.0f), g_Params.z) : color;
+}
+
+float3 FromLinear(float3 color)
+{
+	return g_Params.z != 1.0f ? pow(max(color, 0.0f), 1.0f / g_Params.z) : color;
+}
+
+/** Debug colour of a blur vector: direction as hue, length as brightness. */
+float3 VelocityColor(float2 velocity)
+{
+	float len = length(velocity);
+	float2 dir = len > 1e-3f ? velocity / len : 0.0f;
+	return float3(0.5f + 0.5f * dir.x, 0.5f + 0.5f * dir.y, 0.5f) * saturate(len / max(g_VelocityParams.w, 1.0f));
+}
+
 float InterleavedGradientNoise(float2 position)
 {
 	return frac(52.9829189f * frac(dot(position, float2(0.06711056f, 0.00583715f))));
@@ -48,6 +67,13 @@ float InterleavedGradientNoise(float2 position)
 	uint2 tile = min(pixelPos / max(g_Modes.w, 1u), g_Tiles.xy - 1);
 	float2 neighborMaxVelocity = TexNeighborMax[tile];
 	float blurLength = length(neighborMaxVelocity);
+
+	[branch] if (g_Tiles.w != MB_DEBUG_OFF)
+	{
+		float2 shown = g_Tiles.w == MB_DEBUG_TILES ? neighborMaxVelocity : TexVelocity[pixelPos];
+		RWTexOut[pixelPos] = float4(FromLinear(0.1f * ToLinear(centerColor.rgb) + VelocityColor(shown)), centerColor.a);
+		return;
+	}
 
 	// Skip if nothing in reach moves
 	if (blurLength < 0.5f) {
@@ -104,8 +130,8 @@ float InterleavedGradientNoise(float2 position)
 		weightFwd = all(mirror) ? weightBck : weightFwd;
 		weightBck = any(mirror) ? weightBck : weightFwd;
 
-		float3 sampleColorFwd = TexColor.SampleLevel(LinearSampler, coordFwd * invTextureSize, 0).rgb;
-		float3 sampleColorBck = TexColor.SampleLevel(LinearSampler, coordBck * invTextureSize, 0).rgb;
+		float3 sampleColorFwd = ToLinear(TexColor.SampleLevel(LinearSampler, coordFwd * invTextureSize, 0).rgb);
+		float3 sampleColorBck = ToLinear(TexColor.SampleLevel(LinearSampler, coordBck * invTextureSize, 0).rgb);
 
 		sum += weightFwd * float4(sampleColorFwd, 1.0f);
 		sum += weightBck * float4(sampleColorBck, 1.0f);
@@ -114,5 +140,5 @@ float InterleavedGradientNoise(float2 position)
 	sum *= 1.0f / float(sampleCount);
 
 	// Whatever the samples did not cover keeps the pixel's own colour
-	RWTexOut[pixelPos] = float4(sum.rgb + (1.0f - sum.w) * centerColor.rgb, centerColor.a);
+	RWTexOut[pixelPos] = float4(FromLinear(sum.rgb + (1.0f - sum.w) * ToLinear(centerColor.rgb)), centerColor.a);
 }
