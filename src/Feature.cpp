@@ -40,6 +40,7 @@
 #include "Features/Seasons.h"
 #include "Features/Wind.h"
 #include "Features/ActorSnow.h"
+#include "Features/MotionBlur.h"
 #include "Features/ProceduralLightning.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/RainRefraction.h"
@@ -277,6 +278,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::seasons,
 		&globals::features::wind,
 		&globals::features::actorSnow,
+		&globals::features::motionBlur,
 		&globals::features::skin,
 		&globals::features::snowCover,
 		&globals::features::footstepParticles,

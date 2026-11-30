@@ -5,7 +5,7 @@
  * longest blur vector of every tile.
  */
 
-#include "PostProcessing/MotionBlur/motionblur_common.hlsli"
+#include "MotionBlur/motionblur_common.hlsli"
 
 Texture2D<float2> TexHorizontal : register(t0);    // [tiles x height]
 RWTexture2D<float2> RWTexVertical : register(u0);  // [tiles x tiles]

@@ -42,6 +42,7 @@
 #include "Features/Seasons.h"
 #include "Features/Wind.h"
 #include "Features/ActorSnow.h"
+#include "Features/MotionBlur.h"
 #include "Features/ProceduralLightning.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/RainRefraction.h"
@@ -109,6 +110,7 @@ namespace globals
 		Seasons seasons{};
 		Wind wind{};
 		ActorSnow actorSnow{};
+		MotionBlur motionBlur{};
 		PhysicalSky physicalSky{};
 		RainRefraction rainRefraction{};
 		NRD nrd{};

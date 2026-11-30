@@ -5,7 +5,7 @@
  * First stage of the separable tile max.
  */
 
-#include "PostProcessing/MotionBlur/motionblur_common.hlsli"
+#include "MotionBlur/motionblur_common.hlsli"
 
 Texture2D<float2> TexVelocity : register(t0);        // Blur vectors (pixels)
 RWTexture2D<float2> RWTexHorizontal : register(u0);  // [tiles x height]
