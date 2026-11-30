@@ -110,6 +110,11 @@ float2 SmoothSaturate(float2 value)
 #		include "TreeWind/TreeWind.hlsli"
 #	endif
 
+#	if defined(WIND) && !defined(LOD_OBJECT) && !defined(LOD_LANDSCAPE) && !defined(SKINNED)
+#		define TREE_BEND_VS
+#		include "Wind/TreeWind.hlsli"
+#	endif
+
 #	if defined(TREE_WIND_VS)
 VS_OUTPUT main(VS_INPUT input, uint vertexID : SV_VertexID)
 #	else
@@ -134,6 +139,23 @@ VS_OUTPUT main(VS_INPUT input)
 	precise float4 positionMS = float4(input.PositionMS.xyz, 1.0);
 	float4 positionCS = float4(0, 0, 0, 0);
 
+#		if defined(TREE_BEND_VS)
+	// Same bend as Lighting.hlsl, so depth and shadows follow the bending trees.
+	const bool treeBendEnabled = TreeBendWind::IsEnabled();
+	TreeBendWind::Sample treeWindSample = (TreeBendWind::Sample)0;
+	float3x3 treeBendNormalTransform = (float3x3)Math::IdentityMatrix;
+	[branch] if (treeBendEnabled)
+	{
+		TreeBendWind::SamplePositions treePositions = TreeBendWind::BuildSamplePositions((float3x4)World, FrameBuffer::CameraPosAdjust.xyz);
+#			if defined(VC) && defined(NORMALS) && defined(TREE_ANIM)
+		float3 leafWorldPosition = mul(World, positionMS).xyz + FrameBuffer::CameraPosAdjust.xyz;
+		treeWindSample = TreeBendWind::SampleTree(treePositions, leafWorldPosition, false);
+#			else
+		treeWindSample = TreeBendWind::SampleTree(treePositions, false);
+#			endif
+	}
+#		endif
+
 	float3 normalMS = float3(1, 1, 1);
 #		if defined(NORMALS)
 	normalMS = input.Normal.xyz * 2 - 1;
@@ -141,7 +163,12 @@ VS_OUTPUT main(VS_INPUT input)
 
 #		if defined(VC) && defined(NORMALS) && defined(TREE_ANIM)
 	float2 treeTmp1 = SmoothSaturate(abs(2 * frac(float2(0.1, 0.25) * (TreeParams.w * TreeParams.y * TreeParams.x) + dot(input.PositionMS.xyz, 1.0.xxx) + 0.5) - 1));
+#			if defined(TREE_BEND_VS)
+	const float leafAnimationStrength = treeBendEnabled ? treeWindSample.leafAnimationStrength : TreeParams.z;
+	float normalMult = (treeTmp1.x + 0.1 * treeTmp1.y) * (input.Color.w * leafAnimationStrength);
+#			else
 	float normalMult = (treeTmp1.x + 0.1 * treeTmp1.y) * (input.Color.w * TreeParams.z);
+#			endif
 	positionMS.xyz += normalMS.xyz * normalMult;
 #		endif
 
@@ -167,6 +194,15 @@ VS_OUTPUT main(VS_INPUT input)
 #		else
 	precise float4x4 modelViewProj = mul(FrameBuffer::CameraViewProj, World);
 	positionCS = mul(modelViewProj, positionMS);
+#			if defined(TREE_BEND_VS)
+	[branch] if (treeBendEnabled)
+	{
+		precise float4 treePositionWS = mul(World, positionMS);
+		float3 restWorldPosition = mul(World, float4(input.PositionMS.xyz, 1.0)).xyz;
+		treePositionWS.xyz += TreeBendWind::GetWorldDisplacement(restWorldPosition, treePositionWS.xyz, (float3x4)World, treeWindSample.trunkVelocity.xy, treeBendNormalTransform);
+		positionCS = mul(FrameBuffer::CameraViewProj, treePositionWS);
+	}
+#			endif
 #		endif
 
 #		if defined(RENDER_SHADOWMAP) && !defined(RENDER_SHADOWMAP_PB)
@@ -196,6 +232,13 @@ VS_OUTPUT main(VS_INPUT input)
 	normalVS = mul(FrameBuffer::CameraView, float4(normalMS, 0)).xyz;
 #			else
 	normalVS = mul(mul(FrameBuffer::CameraView, World), float4(normalMS, 0)).xyz;
+#				if defined(TREE_BEND_VS)
+	[branch] if (treeBendEnabled)
+	{
+		float3 normalWS = mul(World, float4(normalMS, 0.0)).xyz;
+		normalVS = mul(FrameBuffer::CameraView, float4(normalize(mul(treeBendNormalTransform, normalWS)), 0.0)).xyz;
+	}
+#				endif
 #			endif
 #			if defined(RENDER_NORMAL_CLAMP)
 	normalVS = max(min(normalVS, 0.1), -0.1);

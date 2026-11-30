@@ -102,6 +102,23 @@ WindFieldGPUData Wind::GetFieldGPUData() const
 	return data;
 }
 
+void Wind::UploadFieldData()
+{
+	const uint32_t frame = globals::state->frameCount;
+	if (fieldUploadFrame == frame || !grassState.fieldConstantBuffer)
+		return;
+	fieldUploadFrame = frame;
+	grassState.fieldConstantBuffer->Update(GetFieldGPUData());
+}
+
+float2 Wind::GetBlendedAmbientWind() const
+{
+	const float3 transitionVelocity = windFieldTransition.direction * windFieldTransition.speed;
+	const float3 currentVelocity = windFieldCurrent.direction * windFieldCurrent.speed;
+	const float3 velocity = transitionVelocity + (currentVelocity - transitionVelocity) * windFieldTransitionBlend;
+	return { velocity.x, velocity.y };
+}
+
 WindField::WindSample Wind::SampleWind(const float3& a_worldPosition) const noexcept
 {
 	auto sample = WindField::SampleField(a_worldPosition, windFieldCurrent, windFieldTuning);

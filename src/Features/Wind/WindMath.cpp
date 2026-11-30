@@ -3,7 +3,7 @@
 #include <cctype>
 #include <string_view>
 
-namespace
+namespace WindMath
 {
 	bool IContains(std::string_view a_text, std::string_view a_needle)
 	{
@@ -12,15 +12,14 @@ namespace
 				   return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
 			   }) != a_text.end();
 	}
-}
 
-namespace WindMath
-{
-	bool IsDragon(const RE::Actor& a_actor)
+	bool IsDragon(const RE::Actor& a_actor, const RE::BGSKeyword* a_dragonKeyword)
 	{
 		const auto* race = a_actor.GetRace();
 		if (!race)
 			return false;
+		if (a_dragonKeyword)
+			return race->HasKeyword(a_dragonKeyword);
 		if (race->HasKeywordString("ActorTypeDragon"))
 			return true;
 

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 /** @brief Small math and actor helpers shared by the Wind feature and its effect routers. */
 namespace WindMath
@@ -18,6 +19,18 @@ namespace WindMath
 		const float amount = std::clamp((a_value - a_edge0) / range, 0.0f, 1.0f);
 		return amount * amount * (3.0f - 2.0f * amount);
 	}
+
+	/**
+	 * @brief Fraction of the way a value moves toward its target in one step of an exponential approach.
+	 * @param a_tau Time constant in seconds; zero or less jumps to the target (1).
+	 */
+	[[nodiscard]] inline float ExpBlend(float a_deltaTime, float a_tau) noexcept
+	{
+		return a_tau > 0.0f ? 1.0f - std::exp(-a_deltaTime / a_tau) : 1.0f;
+	}
+
+	/** @brief Case-insensitive ASCII substring test; an empty needle always matches. */
+	[[nodiscard]] bool IContains(std::string_view a_text, std::string_view a_needle);
 
 	/** @brief True when every component of the vector is finite. */
 	[[nodiscard]] inline bool IsFinite(const float3& a_value) noexcept
@@ -45,7 +58,7 @@ namespace WindMath
 	 * @brief True for dragon actors: the ActorTypeDragon keyword, or the dragon behavior graph for races without it.
 	 * @note Reads only race records, safe from any thread.
 	 */
-	[[nodiscard]] bool IsDragon(const RE::Actor& a_actor);
+	[[nodiscard]] bool IsDragon(const RE::Actor& a_actor, const RE::BGSKeyword* a_dragonKeyword = nullptr);
 
 	/**
 	 * @brief World position of the actor's 3D root, or its bound centre while unloaded.

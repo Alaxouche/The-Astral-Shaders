@@ -50,6 +50,7 @@ void Wind::DrawSettings()
 		Util::EndPillTabItem();
 	}
 	DrawWindEffectsSettings();
+	DrawTreeSettings();
 	DrawGrassWindSettings();
 	Util::EndPillTabBar();
 }
@@ -150,6 +151,41 @@ void Wind::DrawWindEffectsSettings()
 		Util::EndPillTabBar();
 	}
 
+	Util::EndPillTabItem();
+}
+
+void Wind::DrawTreeSettings()
+{
+	if (!Util::BeginPillTabItem(T(TKEY("tab_trees"), "Trees")))
+		return;
+
+	ImGui::Checkbox(T(TKEY("enable_trunk_bend"), "Enable Trunk Bend"), &settings.enableTrunkBend);
+	Tooltip(T(TKEY("enable_trunk_bend_tooltip"), "Bends loaded trees from their crown with the gust field and transient gusts, in shadows and depth too. Tree LOD keeps Tree Wind's sway."));
+	{
+		auto disabled = Util::DisableGuard(!settings.enableTrunkBend);
+		ImGui::SeparatorText(T(TKEY("trunk_wind_response"), "Tree Response"));
+		ImGui::SliderFloat(T(TKEY("trunk_wind_bend_sensitivity"), "Trunk Wind Sensitivity"), &settings.trunkWindBendSensitivity,
+			kTrunkWindSensitivityMin, kTrunkWindSensitivityMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		Tooltip(T(TKEY("trunk_wind_bend_sensitivity_tooltip"), "Scales how far every tree bends for a given wind. Each tree uses the same default response."));
+		ImGui::SliderFloat(T(TKEY("tree_wind_gust_scale"), "Tree Gust Scale"), &settings.treeWindGustScale,
+			kTreeWindGustScaleMin, kTreeWindGustScaleMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+		Tooltip(T(TKEY("tree_wind_gust_scale_tooltip"), "Scales gust variation only for trees. Grass keeps the full shared gust amplitude."));
+		ImGui::SliderFloat(T(TKEY("tree_wind_gust_soft_limit"), "Tree Gust Soft Limit"), &settings.treeWindGustSoftLimit,
+			kTreeWindGustSoftLimitMin, kTreeWindGustSoftLimitMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		Tooltip(T(TKEY("tree_wind_gust_soft_limit_tooltip"), "Smoothly compresses only the strongest tree gust peaks instead of clipping them. Set to 0 to disable."));
+		ImGui::SliderFloat(T(TKEY("tree_wind_spring_frequency"), "Tree Spring Frequency"), &settings.treeWindSpringFrequency,
+			kTreeWindSpringFrequencyMin, kTreeWindSpringFrequencyMax, "%.2f Hz", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat(T(TKEY("tree_wind_spring_damping"), "Tree Spring Damping"), &settings.treeWindSpringDamping,
+			kTreeWindSpringDampingMin, kTreeWindSpringDampingMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderFloat(T(TKEY("tree_transient_spring_frequency"), "Transient Rebound Frequency"), &settings.treeTransientSpringFrequency,
+			kTreeTransientSpringFrequencyMin, kTreeTransientSpringFrequencyMax, "%.2f Hz", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat(T(TKEY("tree_transient_spring_damping"), "Transient Rebound Damping"), &settings.treeTransientSpringDamping,
+			kTreeTransientSpringDampingMin, kTreeTransientSpringDampingMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SeparatorText(T(TKEY("tree_leaf_flutter"), "Leaf Flutter"));
+		ImGui::SliderFloat(T(TKEY("tree_leaf_base_wind_flutter_gain"), "Base Wind Flutter Gain"), &settings.treeLeafBaseWindFlutterGain,
+			kTreeLeafBaseWindFlutterGainMin, kTreeLeafBaseWindFlutterGainMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+		Tooltip(T(TKEY("tree_leaf_base_wind_flutter_gain_tooltip"), "Leaf animation strength driven by the shared base wind, replacing Skyrim's own leaf wind on bending trees."));
+	}
 	Util::EndPillTabItem();
 }
 
@@ -353,6 +389,11 @@ void Wind::DrawDebugSection()
 		totalSpringMemoryMiB += static_cast<double>(textureSize) * textureSize * kGrassWindSpringTextureCount * kGrassWindSpringBytesPerPixel / kBytesPerMiB;
 	}
 	ImGui::Text(T(TKEY("debug_spring_memory"), "Spring textures: %.2f MiB"), totalSpringMemoryMiB);
+	ImGui::Text(T(TKEY("debug_tree_draws"), "Bending tree draws last frame: %u"), treeState.bentDrawsLastFrame);
+	ImGui::Text(T(TKEY("debug_tree_rings"), "Tree rings running: near %s, mid %s, far %s"),
+		treeState.springFieldAvailable[0] ? T(TKEY("debug_yes"), "yes") : T(TKEY("debug_no"), "no"),
+		treeState.springFieldAvailable[1] ? T(TKEY("debug_yes"), "yes") : T(TKEY("debug_no"), "no"),
+		treeState.springFieldAvailable[2] ? T(TKEY("debug_yes"), "yes") : T(TKEY("debug_no"), "no"));
 }
 
 #undef I18N_KEY_PREFIX

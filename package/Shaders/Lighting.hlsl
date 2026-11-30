@@ -171,6 +171,10 @@ cbuffer VS_PerFrame : register(b12)
 #	if defined(SKINNED)
 	float3 BonesPivot : packoffset(c40);
 	float3 PreviousBonesPivot : packoffset(c41);
+#	elif defined(WIND)
+	// Wind's tree bend samples its rings in absolute world space.
+	float3 CameraPosAdjust : packoffset(c40);
+	float3 CameraPreviousPosAdjust : packoffset(c41);
 #	endif  // SKINNED
 };
 
@@ -184,6 +188,23 @@ float2 GetTreeShiftVector(float4 position, float4 color)
 	return (tmp4.xz + 0.1.xx * tmp4.yw) * (TreeParams.z * color.w).xx;
 }
 #	endif  // TREE_ANIM
+
+#	if defined(WIND) && !defined(LOD) && !defined(LODLANDSCAPE) && !defined(LANDSCAPE) && !defined(SKINNED) && !defined(EYE) && !defined(FUR_SHELLS)
+#		define TREE_BEND_VS
+#		include "Wind/TreeWind.hlsli"
+#	endif
+
+#	if defined(TREE_ANIM) && defined(TREE_BEND_VS)
+// Leaf flutter with the strength the Wind feature resolved for this tree (current, previous).
+float2 GetTreeShiftVector(float4 position, float4 color, float2 animationStrength)
+{
+	precise float4 tmp1 = (TreeParams.w * TreeParams.y).xxxx * WindTimers.xxyy;
+	precise float4 tmp2 = float4(0.1, 0.25, 0.1, 0.25) * tmp1 + dot(position.xyz, 1.0.xxx).xxxx;
+	precise float4 tmp3 = abs(-1.0.xxxx + 2.0.xxxx * frac(0.5.xxxx + tmp2.xyzw));
+	precise float4 tmp4 = (tmp3 * tmp3) * (3.0.xxxx - 2.0.xxxx * tmp3);
+	return (tmp4.xz + 0.1.xx * tmp4.yw) * color.w.xx * animationStrength;
+}
+#	endif
 
 #	if defined(TREE_WIND) && defined(VC) && !defined(TREE_ANIM) && !defined(LOD) && !defined(LODLANDSCAPE) && !defined(LANDSCAPE) && !defined(SKINNED) && !defined(EYE)
 #		define TREE_WIND_VS
@@ -203,6 +224,28 @@ VS_OUTPUT main(VS_INPUT input)
 	VS_OUTPUT vsout;
 
 	precise float4 inputPosition = float4(input.Position.xyz, 1.0);
+
+#	if defined(TREE_BEND_VS)
+	const bool treeBendEnabled = TreeBendWind::IsEnabled();
+	TreeBendWind::Sample treeWindSample = (TreeBendWind::Sample)0;
+	TreeBendWind::Sample previousTreeWindSample = (TreeBendWind::Sample)0;
+	float3x3 treeBendNormalTransform = (float3x3)Math::IdentityMatrix;
+	[branch] if (treeBendEnabled)
+	{
+		// World is camera-relative; the rings are in absolute world space.
+		TreeBendWind::SamplePositions treePositions = TreeBendWind::BuildSamplePositions(World, CameraPosAdjust);
+		TreeBendWind::SamplePositions previousTreePositions = TreeBendWind::BuildSamplePositions(PreviousWorld, CameraPreviousPosAdjust);
+#		if defined(TREE_ANIM)
+		float3 leafWorldPosition = mul(World, inputPosition).xyz + CameraPosAdjust;
+		float3 previousLeafWorldPosition = mul(PreviousWorld, inputPosition).xyz + CameraPreviousPosAdjust;
+		treeWindSample = TreeBendWind::SampleTree(treePositions, leafWorldPosition, false);
+		previousTreeWindSample = TreeBendWind::SampleTree(previousTreePositions, previousLeafWorldPosition, true);
+#		else
+		treeWindSample = TreeBendWind::SampleTree(treePositions, false);
+		previousTreeWindSample = TreeBendWind::SampleTree(previousTreePositions, true);
+#		endif
+	}
+#	endif
 
 #	if defined(LODLANDNOISE) || defined(LODLANDSCAPE)
 	inputPosition = LodLandscape::AdjustLodLandscapeVertexPositionMS(inputPosition, float4x4(World, float4(0, 0, 0, 1)), HighDetailRange);
@@ -224,7 +267,12 @@ VS_OUTPUT main(VS_INPUT input)
 #	endif
 
 #	if defined(TREE_ANIM)
+#		if defined(TREE_BEND_VS)
+	const float2 leafAnimationStrength = treeBendEnabled ? float2(treeWindSample.leafAnimationStrength, previousTreeWindSample.leafAnimationStrength) : TreeParams.z.xx;
+	precise float2 treeShiftVector = GetTreeShiftVector(input.Position, input.Color, leafAnimationStrength);
+#		else
 	precise float2 treeShiftVector = GetTreeShiftVector(input.Position, input.Color);
+#		endif
 	float3 normal = -1.0.xxx + 2.0.xxx * input.Normal.xyz;
 
 	inputPosition.xyz += normal.xyz * treeShiftVector.x;
@@ -276,6 +324,18 @@ VS_OUTPUT main(VS_INPUT input)
 	precise float4x4 world4x4 = float4x4(World[0], World[1], World[2], float4(0, 0, 0, 1));
 	precise float4x4 modelView = mul(ViewProj, world4x4);
 	float4 viewPos = mul(modelView, inputPosition);
+
+#		if defined(TREE_BEND_VS)
+	[branch] if (treeBendEnabled)
+	{
+		float3 restWorldPosition = mul(World, float4(input.Position.xyz, 1.0)).xyz;
+		float3 previousRestWorldPosition = mul(PreviousWorld, float4(input.Position.xyz, 1.0)).xyz;
+		float3x3 previousTreeBendNormalTransform;
+		worldPosition.xyz += TreeBendWind::GetWorldDisplacement(restWorldPosition, worldPosition.xyz, World, treeWindSample.trunkVelocity.xy, treeBendNormalTransform);
+		previousWorldPosition.xyz += TreeBendWind::GetWorldDisplacement(previousRestWorldPosition, previousWorldPosition.xyz, PreviousWorld, previousTreeWindSample.trunkVelocity.xy, previousTreeBendNormalTransform);
+		viewPos = mul(ViewProj, worldPosition);
+	}
+#		endif
 
 #		if defined(FUR_SHELLS)
 	const float furWetLength = FurShells::GetWetLength(GetFurWet());
@@ -348,6 +408,15 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.TBN0.xyz = tempTbnTr[0];
 	vsout.TBN1.xyz = tempTbnTr[1];
 	vsout.TBN2.xyz = tempTbnTr[2];
+#			if defined(TREE_BEND_VS)
+	[branch] if (treeBendEnabled)
+	{
+		float3x3 bentTbn = mul(treeBendNormalTransform, float3x3(vsout.TBN0.xyz, vsout.TBN1.xyz, vsout.TBN2.xyz));
+		vsout.TBN0.xyz = bentTbn[0];
+		vsout.TBN1.xyz = bentTbn[1];
+		vsout.TBN2.xyz = bentTbn[2];
+	}
+#			endif
 #		endif
 #	elif defined(SKINNED)
 	float3x3 boneRSMatrixTr = transpose(boneRSMatrix);

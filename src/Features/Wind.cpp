@@ -1,7 +1,9 @@
 #include "Wind.h"
 
+#include "Features/Wind/WindEffects/DragonWind.h"
 #include "Features/Wind/WindEffects/ExplosionWindRouter.h"
 #include "Features/Wind/WindEffects/FusRoDahWind.h"
+#include "Features/Wind/WindEffects/HeavyImpactWindRouter.h"
 #include "Features/Wind/WindEffects/SpellShoutWindRouter.h"
 #include "Features/Wind/WindEffects/StormCallWindRouter.h"
 #include "Features/Wind/WindMath.h"
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace WindSettingsLimits;
 
@@ -44,9 +47,11 @@ namespace
 Wind::Wind()
 {
 	windEffects.emplace_back(std::make_unique<FusRoDahWind>());
+	windEffects.emplace_back(std::make_unique<DragonWind>());
 	windEffects.emplace_back(std::make_unique<SpellShoutWindRouter>());
 	windEffects.emplace_back(std::make_unique<ExplosionWindRouter>());
 	windEffects.emplace_back(std::make_unique<StormCallWindRouter>());
+	windEffects.emplace_back(std::make_unique<HeavyImpactWindRouter>());
 }
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -56,6 +61,15 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Wind::Settings,
+	enableTrunkBend,
+	trunkWindBendSensitivity,
+	treeLeafBaseWindFlutterGain,
+	treeWindGustScale,
+	treeWindGustSoftLimit,
+	treeWindSpringFrequency,
+	treeWindSpringDamping,
+	treeTransientSpringFrequency,
+	treeTransientSpringDamping,
 	overrideTrunkWindIntensity,
 	trunkWindIntensityOverride,
 	windFieldGustScale,
@@ -95,6 +109,22 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 void Wind::SanitizeSettings(Settings& a_settings)
 {
 	const Settings defaults{};
+	a_settings.trunkWindBendSensitivity = Util::ClampFiniteRange(a_settings.trunkWindBendSensitivity,
+		kTrunkWindSensitivityMin, kTrunkWindSensitivityMax, defaults.trunkWindBendSensitivity);
+	a_settings.treeLeafBaseWindFlutterGain = Util::ClampFiniteRange(a_settings.treeLeafBaseWindFlutterGain,
+		kTreeLeafBaseWindFlutterGainMin, kTreeLeafBaseWindFlutterGainMax, defaults.treeLeafBaseWindFlutterGain);
+	a_settings.treeWindGustScale = Util::ClampFiniteRange(a_settings.treeWindGustScale,
+		kTreeWindGustScaleMin, kTreeWindGustScaleMax, defaults.treeWindGustScale);
+	a_settings.treeWindGustSoftLimit = Util::ClampFiniteRange(a_settings.treeWindGustSoftLimit,
+		kTreeWindGustSoftLimitMin, kTreeWindGustSoftLimitMax, defaults.treeWindGustSoftLimit);
+	a_settings.treeWindSpringFrequency = Util::ClampFiniteRange(a_settings.treeWindSpringFrequency,
+		kTreeWindSpringFrequencyMin, kTreeWindSpringFrequencyMax, defaults.treeWindSpringFrequency);
+	a_settings.treeWindSpringDamping = Util::ClampFiniteRange(a_settings.treeWindSpringDamping,
+		kTreeWindSpringDampingMin, kTreeWindSpringDampingMax, defaults.treeWindSpringDamping);
+	a_settings.treeTransientSpringFrequency = Util::ClampFiniteRange(a_settings.treeTransientSpringFrequency,
+		kTreeTransientSpringFrequencyMin, kTreeTransientSpringFrequencyMax, defaults.treeTransientSpringFrequency);
+	a_settings.treeTransientSpringDamping = Util::ClampFiniteRange(a_settings.treeTransientSpringDamping,
+		kTreeTransientSpringDampingMin, kTreeTransientSpringDampingMax, defaults.treeTransientSpringDamping);
 	a_settings.windFieldGustScale = Util::ClampFiniteRange(a_settings.windFieldGustScale,
 		kWindFieldGustScaleMin, kWindFieldGustScaleMax, defaults.windFieldGustScale);
 	a_settings.windFieldGustCrosswindScale = Util::ClampFiniteRange(a_settings.windFieldGustCrosswindScale,
@@ -247,6 +277,7 @@ void Wind::PostPostLoad()
 {
 	stl::write_thunk_call<MainUpdate_UpdateWindEffects>(Util::MainUpdateCallSite());
 	logger::info("[Wind] Installed main update hook");
+	InstallTreeHooks();
 }
 
 void Wind::DataLoaded()
@@ -284,6 +315,7 @@ void Wind::Reset()
 
 	const float frameTime = GetFrameTime();
 	windFieldFrameTime = frameTime;
+	treeState.bentDrawsLastFrame = std::exchange(treeState.bentDrawsThisFrame, 0u);
 	UpdateTransientWindImpulses(frameTime);
 	UpdateWeatherWind();
 
