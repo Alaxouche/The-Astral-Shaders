@@ -709,7 +709,8 @@ Texture2D<float4> TexSkinWetnessSampler : register(t74);
 Texture2D<float4> TexSkinSkSampler : register(t99);
 #	endif
 
-#	if !defined(DEFERRED)
+// Eyes only (forward SSGI), so never in landscape permutations: t75 is Landscape Seams' Aux1 there (Astral, keep on syncs).
+#	if !defined(DEFERRED) && !defined(LANDSCAPE)
 Texture2D<float4> ForwardSSGITexture : register(t75);
 #	endif
 
@@ -3882,7 +3883,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 	bool forwardSSGIAmbient = false;
-#	if !defined(DEFERRED)
+#	if !defined(DEFERRED) && !defined(LANDSCAPE)
 	[branch] if (IsEyeMaterial() && SharedData::ssgiSettings.ReplaceAmbient != 0 && inWorld && !inReflection)
 	{
 		uint forwardSSGIWidth, forwardSSGIHeight;
@@ -4114,6 +4115,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if !defined(DEFERRED)
 	color.xyz = ColorManagement::SceneToLinear(color.xyz);
+#		if !defined(LANDSCAPE)
 	[branch] if (forwardSSGIAmbient)
 	{
 		const float4 forwardSSGI = ForwardSSGITexture.Load(int3(input.Position.xy, 0));
@@ -4125,6 +4127,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		color.xyz = (color.xyz + forwardIL * forwardLinAlbedo) * sqrt(MultiBounceAO(forwardLinAlbedo, forwardSSGIAo));
 		indirectLobeWeights.specular *= SpecularAOLagarde(saturate(dot(worldNormal.xyz, viewDirection)), forwardSSGIAo, material.Roughness);
 	}
+#		endif
 	color.xyz += specularColor;
 	float3 specularNormal = worldNormal;
 #		if defined(TRUE_PBR)
