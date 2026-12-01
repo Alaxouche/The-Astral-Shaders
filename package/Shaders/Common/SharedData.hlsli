@@ -855,6 +855,25 @@ namespace SharedData
 		float4 Neutral;
 	};
 
+	struct WaterCustomizationSettings
+	{
+		float Brightness;
+		float ReflectionAmount;
+		float RefractionAmount;
+		float SunSpecularMultiplier;
+		float WaveAmplitude;
+		float FresnelMin;
+		float FresnelMax;
+		float Muddiness;
+		float CausticsStrength;
+		float CausticsTiling;
+		float CausticsSpeed;
+		float CausticsDispersion;
+		float ParallaxStrength;
+		uint ParallaxQuality;
+		float2 pad0;
+	};
+
 	cbuffer FeatureData : register(b6)
 	{
 		GrassLightingSettings grassLightingSettings;
@@ -889,6 +908,7 @@ namespace SharedData
 		PostProcessingSettings postProcessingSettings;
 		PhysSkyData physSkyData;
 		ViewAtmosphereSettings viewAtmosphereSettings;
+		WaterCustomizationSettings waterCustomizationSettings;
 		LivingWindowsSettings livingWindowsSettings;  // fork: Living Windows, then Seasons, last, as in FeatureBuffer.cpp
 		SeasonsSettings seasonsSettings;
 	};

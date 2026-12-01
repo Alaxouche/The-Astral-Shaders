@@ -68,6 +68,7 @@ namespace
 
 	constexpr std::uint32_t kEvergreenFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsEvergreen);
 	constexpr std::uint32_t kFoliageFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsFoliage);
+	constexpr std::uint32_t kGrassFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsGrass);
 
 	struct BSLightingShader_SetupGeometry
 	{
@@ -115,7 +116,7 @@ bool Seasons::IsEvergreenModel(std::string_view a_model)
 void Seasons::UpdatePermutation(RE::BSRenderPass* a_pass)
 {
 	auto& extra = globals::state->permutationData.ExtraShaderDescriptor;
-	extra &= ~(kEvergreenFlag | kFoliageFlag);
+	extra &= ~(kEvergreenFlag | kFoliageFlag | kGrassFlag);
 	if (!settings.Enabled || !settings.AffectTrees || !a_pass || !a_pass->geometry)
 		return;
 	auto* reference = a_pass->geometry->GetUserData();
@@ -132,14 +133,20 @@ void Seasons::UpdatePermutation(RE::BSRenderPass* a_pass)
 				it->second = tree ? Vegetation::Evergreen : Vegetation::None;
 			else if (tree)
 				it->second = Vegetation::Broadleaf;
-			else if (IsFoliageModel(path))
-				it->second = Vegetation::Foliage;
+			else if (IsFoliageModel(path)) {
+				// Grass placed as a static (cliff grass) takes the grass palette, so it matches the grass around it.
+				std::string lower(path);
+				std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				it->second = lower.find("grass") != std::string::npos ? Vegetation::Grass : Vegetation::Foliage;
+			}
 		}
 	}
 	if (it->second == Vegetation::Evergreen && settings.KeepConifersGreen)
 		extra |= kEvergreenFlag;
 	else if (it->second == Vegetation::Foliage)
 		extra |= kFoliageFlag;
+	else if (it->second == Vegetation::Grass)
+		extra |= kFoliageFlag | kGrassFlag;
 }
 
 bool Seasons::IsFoliageModel(std::string_view a_model)
@@ -151,7 +158,7 @@ bool Seasons::IsFoliageModel(std::string_view a_model)
 	for (const auto word : kNot)
 		if (lower.find(word) != std::string::npos)
 			return false;
-	static constexpr std::array<std::string_view, 13> kPlants{ "plants\\", "plants/", "shrub", "bush", "fern", "ivy", "vine", "hedge", "foliage", "leaves", "reed", "landscape\\grass", "landscape/grass" };
+	static constexpr std::array<std::string_view, 13> kPlants{ "plants\\", "plants/", "shrub", "bush", "fern", "ivy", "vine", "hedge", "foliage", "leaves", "reed", "grass", "clover" };
 	for (const auto word : kPlants)
 		if (lower.find(word) != std::string::npos)
 			return true;
@@ -285,7 +292,7 @@ void Seasons::DrawDebugSection()
 	std::size_t foliage = 0;
 	for (const auto& [form, kind] : evergreenTrees) {
 		evergreen += kind == Vegetation::Evergreen ? 1 : 0;
-		foliage += kind == Vegetation::Foliage ? 1 : 0;
+		foliage += kind == Vegetation::Foliage || kind == Vegetation::Grass ? 1 : 0;
 	}
 	ImGui::Text(T(TKEY("debug_trees"), "Models seen: %u, evergreen trees (kept green): %u, other vegetation: %u"), static_cast<std::uint32_t>(evergreenTrees.size()), static_cast<std::uint32_t>(evergreen), static_cast<std::uint32_t>(foliage));
 

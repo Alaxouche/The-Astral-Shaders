@@ -506,12 +506,11 @@ SnowCover::PerFrame SnowCover::GetCommonBufferData()
 	perFrame.settings = settings;
 	perFrame.wsettings = wsettings;
 	// Seasons recolours foliage by month (and keeps conifers green): this altitude tint would stack on top of it.
-	if (const auto& seasons = globals::features::seasons; seasons.loaded && seasons.settings.Enabled) {
-		if (seasons.settings.AffectGrass)
-			perFrame.wsettings.AffectGrassTint = 0;
-		if (seasons.settings.AffectTrees)
-			perFrame.wsettings.AffectTreeTint = 0;
-	}
+	// Astral: never on grass. It reaches the cached grass (RunGrass) but not grass placed as statics, so the two
+	// drifted apart in colour; Seasons does the seasonal shift on both.
+	perFrame.wsettings.AffectGrassTint = 0;
+	if (const auto& seasons = globals::features::seasons; seasons.loaded && seasons.settings.Enabled && seasons.settings.AffectTrees)
+		perFrame.wsettings.AffectTreeTint = 0;
 
 	if (fireMeltFrame.IsNewFrame()) {
 		UpdateFireMelt();

@@ -185,6 +185,7 @@ private:
 		Broadleaf,
 		Evergreen,
 		Foliage,
+		Grass,
 	};
 	/** Base form -> vegetation class (trees, and statics/flora whose model names a plant). Render thread only. */
 	ankerl::unordered_dense::map<RE::FormID, Vegetation> evergreenTrees;

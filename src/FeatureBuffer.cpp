@@ -34,6 +34,7 @@
 #include "Features/VanillaFresnel.h"
 #include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricLighting.h"
+#include "Features/WaterCustomization.h"
 #include "Features/WetnessEffects.h"
 #include "TruePBR.h"
 
@@ -104,6 +105,7 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::postProcessing.GetCommonBufferData(),
 		globals::features::physicalSky.cbData,
 		globals::features::viewAtmosphere.settings,
+		globals::features::waterCustomization.GetCommonBufferData(),
 		globals::features::livingWindows.GetCommonBufferData(),  // fork: Living Windows, then Seasons, last
 		globals::features::seasons.GetCommonBufferData());
 }

@@ -1284,8 +1284,8 @@ private:
 	/** @brief Records the entry's transition duration, or the global one, for its address. */
 	void RecordLocationTransitionDuration(const SettingEntry& entry, const SettingAddress& address,
 		std::map<SettingAddress, float>& transitionDurations) const;
-	/** @brief Writes one source's resolvable entries over resolved; a tombstone erases its address, so the
-	 *  layers beneath show through. */
+	/** @brief Writes one source's resolvable entries over resolved, clamped to their control's range; a
+	 *  tombstone only withholds the same set's mod value, so the layers beneath show through. */
 	void OverlayEntries(ResolvedSettingMap& resolved, const std::vector<SettingEntry>& sourceEntries,
 		SceneType type, EntrySource source,
 		std::map<SettingAddress, float>* transitionDurations = nullptr) const;

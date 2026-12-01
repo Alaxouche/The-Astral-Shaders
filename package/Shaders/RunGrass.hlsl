@@ -682,10 +682,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	vertexColor = Color::LinearSRGBToWorking(vertexColor / max(vertexAO, EPSILON_DIVISION));
 
 	material.BaseColor = Color::LinearToPBRMaterial(Color::PBRMaterialToLinear(baseColor.xyz) * vertexColor);
-#				if defined(SEASONS)
-	[branch] if (Seasons::IsActive(Seasons::FlagGrass))
-		Seasons::ApplyFoliage(material.BaseColor, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, true);
-#				endif
 	material.F0 = lerp(saturate(rawRMAOS.w), Color::PBRColorPow(Color::UndoEnbColorPow(material.BaseColor)), material.Metallic);
 	material.BaseColor *= 1 - material.Metallic;
 	material.Thickness = 1.0f;
@@ -719,6 +715,18 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			material.FuzzWeight *= fuzz.w;
 		}
 	}
+
+#				if defined(SEASONS)
+	// After the subsurface and fuzz layers: PBR grass shows mostly its backlit translucency, so tinting the base
+	// colour alone left the season invisible and the blades two-toned.
+	[branch] if (Seasons::IsActive(Seasons::FlagGrass))
+	{
+		const float3 seasonsPosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
+		Seasons::ApplyFoliage(material.BaseColor, seasonsPosition, true);
+		Seasons::ApplyFoliage(material.SubsurfaceColor, seasonsPosition, true);
+		Seasons::ApplyFoliage(material.FuzzColor, seasonsPosition, true);
+	}
+#				endif
 
 	float3 viewPosition = mul(FrameBuffer::CameraView, float4(input.WorldPosition.xyz, 1)).xyz;
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition);

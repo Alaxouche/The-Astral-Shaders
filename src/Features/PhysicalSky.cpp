@@ -410,9 +410,9 @@ namespace
 		auto* property = moon && moon->moonMesh ? skyrim_cast<RE::BSSkyShaderProperty*>(moon->moonMesh->GetGeometryRuntimeData().shaderProperty.get()) : nullptr;
 		const auto* bound = property ? property->GetBaseTexture() : nullptr;
 		const std::string_view boundPath = bound ? bound->name.c_str() : "";
-		if (boundPath == photometry.texturePath)
+		if (boundPath == photometry.texturePath && linearLighting == photometry.linearLighting)
 			return;
-		photometry = { .texturePath = std::string(boundPath) };
+		photometry = { .texturePath = std::string(boundPath), .linearLighting = linearLighting };
 		const auto full = bound ? MoonTexture::GetMeanColor(moon->stateTextures[RE::Moon::Phases::Phase::kFull].c_str(), linearLighting) : std::nullopt;
 		const auto current = full ? MoonTexture::GetMeanColor(boundPath, linearLighting) : std::nullopt;
 		const float fullLuminance = full ? GetWorkingLuminance(*full) : 0.f;
@@ -935,7 +935,7 @@ void PhysicalSky::SettingsCelestials()
 	const auto drawMoonIlluminance = [](float3& color) {
 		DrawIlluminanceControl(T(TKEY("moon_illuminance"), "Lunar Illuminance"), color, kMoonIlluminanceSpeed);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T(TKEY("moon_illuminance_hint"), "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit. The visible disc brightens with it, keeping the same contrast against the ground it lights. Scales all channels together, preserving the color."));
+			ImGui::TextUnformatted(T(TKEY("moon_illuminance_hint"), "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, never below Sky Sync's New Moon Intensity. The visible disc brightens with it, keeping the same contrast against the ground it lights. Scales all channels together, preserving the color."));
 	};
 
 	const auto drawDiscMatchLight = [](bool& matchLight) {
@@ -2150,7 +2150,7 @@ void PhysicalSky::Reset()
 
 	auto& linearLighting = globals::features::linearLighting;
 
-	bool allGood = IsActive() && ShadersOK() && skySync.loaded && skySync.settings.Enabled;
+	bool allGood = IsActive() && ShadersOK() && skySync.loaded && skySync.settings.Enabled && skySync.active;
 
 	// check worldspace
 	bool worldspaceEnabled = false;
@@ -2195,9 +2195,13 @@ void PhysicalSky::Reset()
 	float2 dynres = Util::ConvertToDynamic(res);
 	dynres = { floor(dynres.x), floor(dynres.y) };
 
-	auto sunDir = skySync.rawDirections[static_cast<int>(SkySync::Caster::Sun)];
-	auto masserDir = skySync.rawDirections[static_cast<int>(SkySync::Caster::Masser)];
-	auto secundaDir = skySync.rawDirections[static_cast<int>(SkySync::Caster::Secunda)];
+	const auto* sky = globals::game::sky;
+	const auto toWorld = [sky](const RE::NiPoint3& dir) {
+		return sky && sky->root ? sky->root->world.rotate * dir : dir;
+	};
+	auto sunDir = toWorld(skySync.rawDirections[static_cast<int>(SkySync::Caster::Sun)]);
+	auto masserDir = toWorld(skySync.rawDirections[static_cast<int>(SkySync::Caster::Masser)]);
+	auto secundaDir = toWorld(skySync.rawDirections[static_cast<int>(SkySync::Caster::Secunda)]);
 
 	// Wide gamut support: when ACEScg is active, transform color parameters
 	// from sRGB gamut to AP1 gamut so that the LUTs are natively generated in AP1 space.
@@ -2214,9 +2218,11 @@ void PhysicalSky::Reset()
 	};
 
 	const bool linearLightingActive = linearLighting.IsLinearLightingActive();
-	const auto* sky = globals::game::sky;
 	UpdateMoonPhotometry(moonPhotometry[0], sky ? sky->masser : nullptr, linearLightingActive);
 	UpdateMoonPhotometry(moonPhotometry[1], sky ? sky->secunda : nullptr, linearLightingActive);
+	const float newMoonFloor = std::isfinite(skySync.settings.NewMoonIntensity) ? std::clamp(skySync.settings.NewMoonIntensity, 0.f, 1.f) : 0.f;
+	const float3 masserLight = sRGBToWorkingGamut(settings.masserColor) * std::max(moonPhotometry[0].phase, newMoonFloor);
+	const float3 secundaLight = sRGBToWorkingGamut(settings.secundaColor) * std::max(moonPhotometry[1].phase, newMoonFloor);
 
 	if (cbData.zBottom != zBottom)
 		cloudAmbientValid = false;
@@ -2230,10 +2236,10 @@ void PhysicalSky::Reset()
 		.trMix = settings.trMix,
 		.masserDir = { masserDir.x, masserDir.y, masserDir.z },
 		.apLumMix = settings.apLumMix,
-		.masserColor = sRGBToWorkingGamut(settings.masserColor) * moonPhotometry[0].phase,
+		.masserColor = masserDir.SqrLength() > 0.f ? masserLight : float3(0.f),
 		.apTrMix = settings.apTrMix,
 		.secundaDir = { secundaDir.x, secundaDir.y, secundaDir.z },
-		.secundaColor = sRGBToWorkingGamut(settings.secundaColor) * moonPhotometry[1].phase,
+		.secundaColor = secundaDir.SqrLength() > 0.f ? secundaLight : float3(0.f),
 		.enabled = allGood,
 		.vanillaMix = settings.vanillaMix,
 		.zBottom = zBottom,
@@ -2288,8 +2294,8 @@ void PhysicalSky::Reset()
 		};
 		skySync.workingLightColors = std::array{
 			LightConvFn(cbData.sunlightColor),
-			LightConvFn(cbData.masserColor),
-			LightConvFn(cbData.secundaColor)
+			LightConvFn(masserLight),
+			LightConvFn(secundaLight)
 		};
 	}
 
@@ -2351,7 +2357,8 @@ void PhysicalSky::Reset()
 	const auto blend = skySync.GetDirectionalLightBlend();
 	const std::array bodyRadii{ cbData.diskAngularRadius.x, cbData.diskAngularRadius.y, cbData.diskAngularRadius.z };
 	cbData.diskAngularRadius.w = std::lerp(bodyRadii[static_cast<size_t>(blend.source)], bodyRadii[static_cast<size_t>(blend.target)], blend.targetWeight);
-	cbData.dirLightBodyDir = { blend.direction.x, blend.direction.y, blend.direction.z };
+	const auto bodyDir = toWorld(blend.direction);
+	cbData.dirLightBodyDir = { bodyDir.x, bodyDir.y, bodyDir.z };
 	cbData.dirLightDiskIndex = static_cast<uint>(blend.discBody);
 	const auto discDir = skySync.GetCelestialDirection(globals::game::sky, blend.discBody);
 	cbData.dirLightDisc = { discDir.x, discDir.y, discDir.z, blend.discWeight };

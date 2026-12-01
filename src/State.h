@@ -457,6 +457,7 @@ public:
 		IsGalaxyLayer = 1 << 25,
 		SeasonsFoliage = 1 << 26,    // fork: Seasons, non-tree vegetation (bushes, ferns, ivy) recognised by model path
 		SeasonsEvergreen = 1 << 27,  // fork: Seasons, conifer tree (keeps its colour)
+		SeasonsGrass = 1 << 28,      // fork: Seasons, grass placed as a static (cliff grass): grass palette
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */

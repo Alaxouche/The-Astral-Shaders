@@ -97,7 +97,8 @@ namespace Permutation
 		static const uint IsStarField = (1 << 24);
 		static const uint IsGalaxyLayer = (1 << 25);
 		static const uint SeasonsFoliage = (1 << 26);    // fork: Seasons, non-tree vegetation (bushes, ferns, ivy)
-		static const uint SeasonsEvergreen = (1 << 27);  // fork: Seasons, conifer tree (keeps its colour)
+		static const uint SeasonsEvergreen = (1 << 27);
+		static const uint SeasonsGrass = (1 << 28);  // fork: Seasons, grass placed as a static (cliff grass): grass palette  // fork: Seasons, conifer tree (keeps its colour)
 		// Character rain flags reserve the high end so upstream's next sequential flag never collides.
 		static const uint IsCharacterRainSurface = (1u << 30);
 		static const uint IsHeldWeapon = (1u << 29);
