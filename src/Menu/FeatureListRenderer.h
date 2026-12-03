@@ -19,8 +19,10 @@
  */
 namespace MenuPageIds
 {
-	/// Alias: opens General, the page shown when nothing else is selected
+	/// Dashboard, the page shown when nothing else is selected
 	inline constexpr std::string_view kHome = "Home";
+	/// Frame summary, cost by feature and overlay settings
+	inline constexpr std::string_view kPerformance = "Performance";
 	inline constexpr std::string_view kPresets = "Presets";
 	/// Alias: opens General
 	inline constexpr std::string_view kSettings = "Settings";

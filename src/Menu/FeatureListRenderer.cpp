@@ -22,6 +22,10 @@
 #include "FeatureIssues.h"
 #include "Features/CSEditor.h"
 #include "Fonts.h"
+#include "Menu/Icons/helpers/IconFonts.h"
+#include "Menu/HomePageRenderer.h"
+#include "Menu/MenuIcons.h"
+#include "Menu/PerformanceRenderer.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "IconsTabler.h"
@@ -40,12 +44,18 @@
 
 namespace
 {
-	constexpr size_t CORE_MENU_COUNT = 4;
+	// Footer pages, below the scrolling feature list.
+	constexpr size_t CORE_MENU_COUNT = 3;
 
 	bool IsCoreMenu(std::string_view menuId)
 	{
-		return menuId == MenuPageIds::kPresets || menuId == MenuPageIds::kGeneral ||
-		       menuId == MenuPageIds::kAdvanced || menuId == MenuPageIds::kCSEditor;
+		return menuId == MenuPageIds::kGeneral || menuId == MenuPageIds::kAdvanced || menuId == MenuPageIds::kCSEditor;
+	}
+
+	/** @brief Pages pinned above the feature list (Open Shaders layout): the dashboard, presets and performance. */
+	bool IsTopMenu(std::string_view menuId)
+	{
+		return menuId == MenuPageIds::kHome || menuId == MenuPageIds::kPresets || menuId == MenuPageIds::kPerformance;
 	}
 
 	constexpr std::string_view kNoSettingsSectionKey = "No Settings";
@@ -117,6 +127,26 @@ namespace
 	 * disclosure triangles alone sit in the gutter and the groups read as groups; never less than the
 	 * room the selected row's accent bar needs.
 	 */
+	/** @brief Tabler glyph of a built-in page in the feature list, or nullptr. */
+	const char* BuiltInPageIcon(std::string_view a_id)
+	{
+		if (a_id == MenuPageIds::kHome)
+			return MenuIcons::kHome;
+		if (a_id == MenuPageIds::kPresets)
+			return MenuIcons::kPresets;
+		if (a_id == MenuPageIds::kGeneral)
+			return MenuIcons::kSettings;
+		if (a_id == MenuPageIds::kAdvanced)
+			return ICON_TI_FLASK;
+		if (a_id == MenuPageIds::kPerformance)
+			return MenuIcons::kPerformance;
+		if (a_id == MenuPageIds::kCSEditor)
+			return MenuIcons::kCSEditor;
+		if (a_id == MenuPageIds::kIssues)
+			return MenuIcons::kIssues;
+		return nullptr;
+	}
+
 	float ListRowTextInset()
 	{
 		return std::max({ g_headerLabelInset, ImGui::GetStyle().FramePadding.x, ThemeManager::Constants::ANIM_SELECTED_BAR_WIDTH * Util::GetUIScale() });
@@ -693,7 +723,9 @@ std::vector<FeatureListRenderer::MenuFuncInfo> FeatureListRenderer::BuildMenuLis
 	}
 
 	auto menuList = std::vector<MenuFuncInfo>{
+		BuiltInMenu{ MenuPageIds::kHome, T("menu.features.home", "Home"), []() { HomePageRenderer::RenderHomePage(); } },
 		BuiltInMenu{ MenuPageIds::kPresets, T("menu.features.presets", "Presets"), []() { PresetsPageRenderer::Render(); } },
+		BuiltInMenu{ MenuPageIds::kPerformance, T("menu.features.performance", "Performance"), []() { PerformanceRenderer::Render(); } },
 		BuiltInMenu{ MenuPageIds::kGeneral, T("menu.features.general", "General"), drawGeneralSettings, T("menu.features.general_description", "Shader compilation, keybindings, language and the look of this menu.") },
 		BuiltInMenu{ MenuPageIds::kAdvanced, T("menu.features.advanced", "Advanced"), drawAdvancedSettings, T("menu.features.advanced_description", "Developer tools, logging, profiling and utility features.") },
 		BuiltInMenu{ MenuPageIds::kCSEditor, T("menu.features.cs_editor", "CS Editor"), []() {} }
@@ -801,7 +833,7 @@ void FeatureListRenderer::ResolveSelectionFromKey(
 	// The selected entry is gone: its category was collapsed, or the search filtered it out.
 	// Falling back to General is deterministic; keeping the stale index would render whichever
 	// unrelated entry has shifted into that slot.
-	const std::string generalKey = BuiltInEntryKey(MenuPageIds::kGeneral);
+	const std::string generalKey = BuiltInEntryKey(MenuPageIds::kHome);
 	for (size_t i = 0; i < menuList.size(); ++i) {
 		if (EntryKey(menuList[i]) == generalKey) {
 			selectedMenu = i;
@@ -821,7 +853,7 @@ void FeatureListRenderer::HandlePendingFeatureSelection(
 	if (pendingFeatureSelection.empty())
 		return;
 
-	if (pendingFeatureSelection == MenuPageIds::kHome || pendingFeatureSelection == MenuPageIds::kSettings)
+	if (pendingFeatureSelection == MenuPageIds::kSettings)
 		pendingFeatureSelection = std::string(MenuPageIds::kGeneral);
 	else if (pendingFeatureSelection == MenuPageIds::kProfiling)
 		pendingFeatureSelection = std::string(MenuPageIds::kAdvanced);
@@ -951,11 +983,22 @@ bool FeatureListRenderer::RenderNavigation(
 		const auto* menu = std::get_if<BuiltInMenu>(&entry);
 		return menu && IsCoreMenu(menu->id);
 	};
+	auto isTopEntry = [](const MenuFuncInfo& entry) {
+		const auto* menu = std::get_if<BuiltInMenu>(&entry);
+		return menu && IsTopMenu(menu->id);
+	};
+
+	// Home, Presets and Performance stay in view above the scrolling list.
+	for (size_t i = 0; i < menuList.size(); i++) {
+		if (isTopEntry(menuList[i]))
+			std::visit(ListMenuVisitor{ i, selectedMenu, categoryExpansionStates, currentKey, selectOnNav, selectionMade, hooks }, menuList[i]);
+	}
+	ImGui::Separator();
 
 	if (ImGui::BeginChild("##FeatureNavList", ImVec2(0.0f, -footerHeight), ImGuiChildFlags_NavFlattened)) {
 		bool anyFeature = false;
 		for (size_t i = 0; i < menuList.size(); i++) {
-			if (isCoreEntry(menuList[i]))
+			if (isCoreEntry(menuList[i]) || isTopEntry(menuList[i]))
 				continue;
 			anyFeature = anyFeature || std::holds_alternative<Feature*>(menuList[i]);
 			std::visit(ListMenuVisitor{ i, selectedMenu, categoryExpansionStates, currentKey, selectOnNav, selectionMade, hooks }, menuList[i]);
@@ -1137,13 +1180,28 @@ void FeatureListRenderer::ListMenuVisitor::operator()(const BuiltInMenu& menu)
 	if (isFeatureIssues)
 		ImGui::PushStyleColor(ImGuiCol_Text, globals::menu->GetSettings().Theme.StatusPalette.Error);
 
-	// The row's text lines up with the category labels; the highlight still spans the whole row
-	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ListRowTextInset());
+	// The row's text lines up with the category labels; the highlight still spans the whole row. A page glyph sits at
+	// the label's start and pushes the text right.
+	const char* glyph = BuiltInPageIcon(menu.id);
+	ImFont* iconFont = glyph ? Icons::GetFont(Icons::Family::Tabler) : nullptr;
+	const float iconSize = ImGui::GetFontSize() * 0.95f;
+	const ImVec2 glyphSize = iconFont ? iconFont->CalcTextSizeA(iconSize, FLT_MAX, 0.0f, glyph) : ImVec2(0.0f, 0.0f);
+	const float glyphX = ImGui::GetCursorScreenPos().x + ListRowTextInset();
+	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ListRowTextInset() + (iconFont ? glyphSize.x + ImGui::GetStyle().ItemInnerSpacing.x : 0.0f));
 	const std::string label = std::format("{} ###{}", menu.name, menu.id);
+	const auto drawGlyph = [&] {
+		if (!iconFont)
+			return;
+		const float rowY = ImGui::GetItemRectMin().y;
+		const float rowH = ImGui::GetItemRectSize().y;
+		ImGui::GetWindowDrawList()->AddText(iconFont, iconSize, ImVec2(glyphX, rowY + (rowH - glyphSize.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), glyph);
+	};
 	if (menu.id == MenuPageIds::kCSEditor) {
 		// Launcher entry: opens the editor without leaving the current page.
 		const bool canOpenEditor = EditorWindow::CanBeOpen();
-		if (Util::Selectable(label.c_str(), false, NavigationSelectableFlags(false))) {
+		const bool openEditor = Util::Selectable(label.c_str(), false, NavigationSelectableFlags(false));
+		drawGlyph();
+		if (openEditor) {
 			if (canOpenEditor)
 				CSEditor::OpenEditorWindow();
 			else  // Without a save, says why
@@ -1151,8 +1209,11 @@ void FeatureListRenderer::ListMenuVisitor::operator()(const BuiltInMenu& menu)
 		}
 		Util::HoverTip(canOpenEditor ? T("menu.features.cs_editor_tooltip", "Opens the CS Editor window") :
 		                               T("menu.features.cs_editor_needs_save", "Load a save to open the CS Editor"));
-	} else if (Util::Selectable(label.c_str(), key == currentKey, NavigationSelectableFlags(selectOnNav))) {
-		Select(key);
+	} else {
+		const bool picked = Util::Selectable(label.c_str(), key == currentKey, NavigationSelectableFlags(selectOnNav));
+		drawGlyph();
+		if (picked)
+			Select(key);
 	}
 
 	if (isFeatureIssues)
@@ -1174,7 +1235,7 @@ void FeatureListRenderer::ListMenuVisitor::operator()(const CategoryHeader& head
 	bool isExpanded = header.expanded;
 	const ImVec2 rowMin = ImGui::GetCursorScreenPos();
 	const float rowWidth = ImGui::GetContentRegionAvail().x;
-	if (Util::DrawCategoryHeader(header.name.c_str(), header.label.c_str(), isExpanded, header.count))
+	if (Util::DrawCategoryHeader(header.name.c_str(), header.label.c_str(), isExpanded, header.count, MenuIcons::CategoryIcon(header.name)))
 		globals::menu->SetFeatureSectionExpanded(header.name, isExpanded);
 	const ImVec2 rowMax(rowMin.x + rowWidth, ImGui::GetCursorScreenPos().y);
 

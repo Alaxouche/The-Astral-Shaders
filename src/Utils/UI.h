@@ -1069,7 +1069,7 @@ namespace Util
 	 * @param categoryCount Number of features in the category
 	 * @return true if the expansion state was toggled
 	 */
-	bool DrawCategoryHeader(const char* categoryKey, const char* displayName, bool& isExpanded, int categoryCount);
+	bool DrawCategoryHeader(const char* categoryKey, const char* displayName, bool& isExpanded, int categoryCount, const char* tablerGlyph = nullptr);
 
 	/**
 	 * Draws a non-interactive list heading using the same metrics and alignment as

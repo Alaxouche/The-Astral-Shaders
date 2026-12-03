@@ -2,6 +2,8 @@
 
 #include "IconsTabler.h"
 
+#include <string_view>
+
 /**
  * @brief The one Tabler glyph for each concept the menu shows.
  *
@@ -28,4 +30,46 @@ namespace MenuIcons
 	inline constexpr const char* kExternal = ICON_TI_EXTERNAL_LINK;
 	inline constexpr const char* kFolder = ICON_TI_FOLDER_OPEN;
 	inline constexpr const char* kLogs = ICON_TI_FILE_TEXT;
+
+	// Not declared in IconsTabler.h (it only lists the glyphs used before); codepoints read from the bundled
+	// tabler-icons.ttf cmap. All inside the loaded U+EA06..U+FFB2 range.
+	inline constexpr const char* kPerformance = "îª±";  // U+eab1 gauge
+	inline constexpr const char* kGpu = "î¾";          // U+ef8e cpu
+	inline constexpr const char* kGame = "î­£";         // U+eb63 device-gamepad
+	inline constexpr const char* kDisplay = "îª";      // U+ea89 device-desktop
+	inline constexpr const char* kPlant = "îµ";        // U+ed50 plant
+	inline constexpr const char* kMountain = "î¾";     // U+ef97 mountain
+	inline constexpr const char* kTexture = "ï";      // U+f51b texture
+	inline constexpr const char* kShadow = "î»";       // U+eed8 shadow
+	inline constexpr const char* kCircleCheck = "î©§";  // U+ea67 circle-check
+
+	/** @brief The glyph shown beside a feature category in the feature list (FeatureCategories names). */
+	[[nodiscard]] constexpr const char* CategoryIcon(std::string_view a_category)
+	{
+		if (a_category == "Characters")
+			return ICON_TI_USER;
+		if (a_category == "Display")
+			return kDisplay;
+		if (a_category == "Grass & Foliage")
+			return kPlant;
+		if (a_category == "Landscape & Textures")
+			return kMountain;
+		if (a_category == "Lighting")
+			return ICON_TI_BULB;
+		if (a_category == "Materials")
+			return kTexture;
+		if (a_category == "Post-Processing")
+			return ICON_TI_SPARKLES;
+		if (a_category == "Shadows")
+			return kShadow;
+		if (a_category == "Sky & Weather")
+			return ICON_TI_CLOUD;
+		if (a_category == "Utility")
+			return ICON_TI_TOOLS;
+		if (a_category == "Water")
+			return ICON_TI_DROPLET;
+		if (a_category == "Pinned")
+			return ICON_TI_PIN;
+		return ICON_TI_CATEGORY;
+	}
 }

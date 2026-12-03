@@ -2079,7 +2079,7 @@ namespace Util
 		}
 	}
 
-	bool DrawCategoryHeader(const char* categoryKey, const char* displayName, bool& isExpanded, int categoryCount)
+	bool DrawCategoryHeader(const char* categoryKey, const char* displayName, bool& isExpanded, int categoryCount, const char* tablerGlyph)
 	{
 		// Keep state keyed on the stable category key and render the translated label separately.
 		const std::string countText = std::format("({})", categoryCount);
@@ -2128,7 +2128,18 @@ namespace Util
 				arrowColor);
 		}
 
-		DrawCategoryRowText(rowPos, rowHeight, rowPos.x + arrowSlot, displayName, countText.c_str());
+		float textX = rowPos.x + arrowSlot;
+		if (tablerGlyph && *tablerGlyph) {
+			// Category glyph between the arrow and the label, centred on the row like the arrow.
+			if (ImFont* iconFont = Icons::GetFont(Icons::Family::Tabler)) {
+				const float iconSize = fontSize * 0.95f;
+				const ImVec2 glyphSize = iconFont->CalcTextSizeA(iconSize, FLT_MAX, 0.0f, tablerGlyph);
+				drawList->AddText(iconFont, iconSize, ImVec2(textX, rowPos.y + (rowHeight - glyphSize.y) * 0.5f),
+					ImGui::GetColorU32(globals::menu->GetSettings().Theme.Palette.Text), tablerGlyph);
+				textX += glyphSize.x + ImGui::GetStyle().ItemInnerSpacing.x;
+			}
+		}
+		DrawCategoryRowText(rowPos, rowHeight, textX, displayName, countText.c_str());
 
 		if (clicked)
 			isExpanded = !isExpanded;
