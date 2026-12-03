@@ -38,6 +38,9 @@ namespace
 			stat(T(TKEY("p99"), "1% slowest"), "%.2f ms", frame.p99Ms);             // i18n-ignore: unit format
 			ImGui::EndTable();
 		}
+		ImGui::Spacing();
+		ImGui::TextColored(Util::Colors::GetSecondary(), "%s", T(TKEY("budget_hint"), "Where the frame goes. Click a feature to open it."));
+		ProfilingRenderer::RenderFrameBudget(frame.avgMs);
 	}
 }
 

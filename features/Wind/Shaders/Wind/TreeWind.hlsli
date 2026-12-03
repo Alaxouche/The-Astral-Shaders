@@ -118,12 +118,21 @@ namespace TreeBendWind
 		float3 radialPosition = restPosition - root - treeAxis * vertexHeight;
 		float curvature = vertexHeight < treeHeight ? slopeRate / (1.0 + slopeSquared) : 0.0;
 		float axialScale = 1.0 - curvature * dot(radialPosition, bendDirection);
-		float inverseAxialScale = rcp((axialScale < 0.0 ? -1.0 : 1.0) * max(abs(axialScale), EPSILON_WIND_GEOMETRY));
+		// Wide crowns in strong wind reach curvature * radius >= 1: the exact inverse-transpose then scales the
+		// axial normal component by 1/0 or flips its sign, folding every leaf normal onto the trunk axis (the
+		// crown turns pale, lit by the sky alone). Kept to a 1:4 stretch either way, the shading stays plausible.
+		float inverseAxialScale = rcp(clamp(axialScale, 0.25, 4.0));
 		normalTransform = mul(rotation, (float3x3)Math::IdentityMatrix +
 											(inverseAxialScale - 1.0) * float3x3(treeAxis.x * treeAxis, treeAxis.y * treeAxis, treeAxis.z * treeAxis));
 		float3 centerDisplacement = bendDirection * horizontalDistance + treeAxis * (verticalDistance - arcLength);
 		float3 sectionPosition = radialPosition + treeAxis * max(vertexHeight - treeHeight, 0.0) + (animatedPosition - restPosition);
-		return centerDisplacement + mul(rotation, sectionPosition) - sectionPosition;
+		float3 displacement = centerDisplacement + mul(rotation, sectionPosition) - sectionPosition;
+		// A non-finite wind sample must not take the whole tree with it.
+		if (any(!isfinite(displacement)) || any(!isfinite(normalTransform[0])) || any(!isfinite(normalTransform[1])) || any(!isfinite(normalTransform[2]))) {
+			normalTransform = (float3x3)Math::IdentityMatrix;
+			return 0.0.xxx;
+		}
+		return displacement;
 	}
 
 	struct SamplePositions

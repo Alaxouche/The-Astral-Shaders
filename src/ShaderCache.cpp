@@ -2852,6 +2852,62 @@ namespace SIE
 		compilationSet.conditionVariable.notify_one();
 	}
 
+	void ShaderCache::SetIdleBoost(bool value)
+	{
+		{
+			std::scoped_lock lock{ compilationSet.compilationMutex };
+			idleCompileBoost.store(value, std::memory_order_relaxed);
+		}
+		// More slots may be free now: every waiting worker re-checks the budget.
+		compilationSet.conditionVariable.notify_all();
+	}
+
+	namespace
+	{
+		// The main menu and loading screens leave most of the CPU idle while the player waits, so the
+		// on-demand compiles queued there (a cold cache after an update) run on every compiler thread
+		// rather than on the background share meant to protect the frame rate in play.
+		class IdleCompileBoostSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+		{
+		public:
+			static IdleCompileBoostSink* GetSingleton()
+			{
+				static IdleCompileBoostSink singleton;
+				return &singleton;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+			{
+				if (!a_event)
+					return RE::BSEventNotifyControl::kContinue;
+				if (a_event->menuName == RE::MainMenu::MENU_NAME)
+					mainMenuOpen = a_event->opening;
+				else if (a_event->menuName == RE::LoadingMenu::MENU_NAME)
+					loadingMenuOpen = a_event->opening;
+				else
+					return RE::BSEventNotifyControl::kContinue;
+				if (auto* shaderCache = globals::shaderCache)
+					shaderCache->SetIdleBoost(mainMenuOpen || loadingMenuOpen);
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			bool mainMenuOpen = false;
+			bool loadingMenuOpen = false;
+		};
+	}
+
+	void ShaderCache::RegisterIdleBoost()
+	{
+		auto* ui = RE::UI::GetSingleton();
+		if (!ui)
+			return;
+		auto* sink = IdleCompileBoostSink::GetSingleton();
+		sink->mainMenuOpen = ui->IsMenuOpen(RE::MainMenu::MENU_NAME);
+		sink->loadingMenuOpen = ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+		ui->GetEventSource<RE::MenuOpenCloseEvent>()->AddEventSink(sink);
+		SetIdleBoost(sink->mainMenuOpen || sink->loadingMenuOpen);
+	}
+
 	void ShaderCache::DeleteDiskCache()
 	{
 		std::scoped_lock lock{ compilationSet.compilationMutex };
@@ -3746,8 +3802,7 @@ namespace SIE
 				[this, &shaderCache]() { return (!availableTasks.empty() || !demandedTasks.empty() || (!pendingAuxTasks.empty() && auxTasksInFlight.load(std::memory_order_relaxed) < GetAuxBudget())) &&
 			                                    // Count matrix and auxiliary tasks; ReleaseDispatchSlot()
 			                                    // decrements under this mutex before notifying the waiter.
-			                                    static_cast<int32_t>(dispatchedTasksInFlight.load(std::memory_order_relaxed)) <
-			                                        (!shaderCache.backgroundCompilation ? shaderCache.compilationThreadCount : shaderCache.backgroundCompilationThreadCount); })) {
+			                                    static_cast<int32_t>(dispatchedTasksInFlight.load(std::memory_order_relaxed)) < shaderCache.GetThreadBudget(); })) {
 			/*Woke up because of a stop request. */
 			return std::nullopt;
 		}
@@ -3794,7 +3849,7 @@ namespace SIE
 	uint32_t CompilationSet::GetAuxBudget() const
 	{
 		const auto* shaderCache = globals::shaderCache;
-		const int32_t budget = !shaderCache->backgroundCompilation ? shaderCache->compilationThreadCount : shaderCache->backgroundCompilationThreadCount;
+		const int32_t budget = shaderCache->GetThreadBudget();
 		// With three background threads, half the budget left Physical Sky's ~60 cloud shaders on one thread for most
 		// of an hour on a cold cache. Permutations only need the slots while some are queued.
 		const bool matrixQueued = !availableTasks.empty() || !demandedTasks.empty();

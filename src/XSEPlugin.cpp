@@ -171,6 +171,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				// The boot compile pass is over.
 				shaderCache->SetBackgroundCompilation(true);
+				shaderCache->RegisterIdleBoost();
 
 				if (globals::game::quitGame) {
 					logger::info("Game was closed, skipping feature DataLoaded methods");

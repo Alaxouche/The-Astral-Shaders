@@ -119,6 +119,14 @@ public:
 	 */
 	static void OpenProfilingPage(const std::string& group);
 
+	/**
+	 * @brief Draws the frame as one bar split by the heaviest feature groups, with a clickable legend that opens each
+	 * feature's page. Reads the statistics RenderStatistics last refreshed, in its GPU/CPU mode.
+	 * @param frameMs Average frame interval the bar spans; the share no group claims reads as the rest of the frame.
+	 * @param maxGroups How many groups get their own segment; the others are summed into one.
+	 */
+	static void RenderFrameBudget(float frameMs, size_t maxGroups = 6);
+
 private:
 	static inline TimingMode timingMode = TimingMode::GPU;
 	// UI state only: the Profiling page's selected tool

@@ -686,6 +686,16 @@ namespace SIE
 		/** @brief Switches compilation mode, dropping unstarted precompiles when entering background mode, and wakes the dispatcher. */
 		void SetBackgroundCompilation(bool value);
 		std::atomic_bool backgroundCompilation{ false };
+		/** @brief Lifts background compiles to the full thread budget while the main menu or a loading screen is up, and wakes the dispatcher. */
+		void SetIdleBoost(bool value);
+		/** @brief Watches the main and loading menus to drive SetIdleBoost; call once from the main thread after the boot pass. */
+		void RegisterIdleBoost();
+		std::atomic_bool idleCompileBoost{ false };
+		/** @brief Threads the dispatcher may keep busy right now: all of them at boot and while the game waits in a menu, the background share in play. */
+		[[nodiscard]] int32_t GetThreadBudget() const
+		{
+			return (!backgroundCompilation.load(std::memory_order_relaxed) || idleCompileBoost.load(std::memory_order_relaxed)) ? compilationThreadCount : backgroundCompilationThreadCount;
+		}
 		std::atomic<uint32_t> standalonePending{ 0 };  ///< EnqueueStandaloneShaderCompile calls whose callback has not returned.
 		bool menuLoaded = false;
 

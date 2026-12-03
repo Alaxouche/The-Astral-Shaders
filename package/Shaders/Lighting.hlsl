@@ -412,6 +412,12 @@ VS_OUTPUT main(VS_INPUT input)
 	[branch] if (treeBendEnabled)
 	{
 		float3x3 bentTbn = mul(treeBendNormalTransform, float3x3(vsout.TBN0.xyz, vsout.TBN1.xyz, vsout.TBN2.xyz));
+		// Columns are the world tangent, bitangent and normal: unit length again, as the unbent path leaves them.
+		bentTbn = transpose(bentTbn);
+		bentTbn[0] = normalize(bentTbn[0]);
+		bentTbn[1] = normalize(bentTbn[1]);
+		bentTbn[2] = normalize(bentTbn[2]);
+		bentTbn = transpose(bentTbn);
 		vsout.TBN0.xyz = bentTbn[0];
 		vsout.TBN1.xyz = bentTbn[1];
 		vsout.TBN2.xyz = bentTbn[2];
@@ -2434,6 +2440,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		livingWindowPaneSource = LivingWindows::kPaneLayerAlpha;
 #		endif
 	LivingWindows::Surface livingWindowSurface = LivingWindows::InitSurface();
+	// Every call is inlined whole, so the layer-alpha copy exists only where that source can be picked:
+	// a second copy in every permutation tripled the Lighting PS compile time.
+#		if defined(MULTI_LAYER_PARALLAX)
 	[branch] if (livingWindowPaneSource == LivingWindows::kPaneLayerAlpha)
 	{
 		LivingWindows::EvaluateSurfaceInto(livingWindowSurface, input.WorldPosition.xyz, viewDirection, vertexNormal, normalColor, uv, viewPosition.z,
@@ -2441,6 +2450,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			livingWindowNormalDx, livingWindowNormalDy);
 	}
 	else
+#		endif
 	{
 		LivingWindows::EvaluateSurfaceInto(livingWindowSurface, input.WorldPosition.xyz, viewDirection, vertexNormal, normalColor, uv, viewPosition.z,
 			TexGlowSampler, SampGlowSampler, livingWindowPaneSource, livingWindowUvDx, livingWindowUvDy, livingWindowPosDx, livingWindowPosDy,

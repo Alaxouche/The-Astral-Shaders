@@ -407,7 +407,7 @@ public:
 	// Atomic: written from the UI thread, read from compilation pool workers.
 	std::atomic_bool enableAvoidFlowControl{ false };
 
-	std::atomic_bool optimizeLightingShaders{ true };
+	std::atomic_bool optimizeLightingShaders{ false };  // fork: /Od by default, /O3 made a cold cache take about an hour
 
 	uint modifiedVertexDescriptor = 0;
 	uint modifiedPixelDescriptor = 0;

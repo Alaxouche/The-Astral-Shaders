@@ -152,15 +152,16 @@ namespace LivingWindows
 		float2 grid = plane / kCellSize;
 		float3 field = 0.0;
 
-		[unroll] for (int i = 0; i < 2; ++i)
+		// Dynamic loops: unrolled, the 18 taps were inlined into every static Lighting PS and dominated its compile.
+		[loop] for (int i = 0; i < 2; ++i)
 		{
 			float2 offsetGrid = grid + float2(i * 0.37, i * 0.71);
 			float2 cell = floor(offsetGrid);
 			float2 local = frac(offsetGrid);
 
-			[unroll] for (int y = -1; y <= 1; ++y)
+			[loop] for (int y = -1; y <= 1; ++y)
 			{
-				[unroll] for (int x = -1; x <= 1; ++x)
+				[loop] for (int x = -1; x <= 1; ++x)
 				{
 					float2 neighbour = cell + float2(x, y);
 					float seed = Hash21(neighbour + i * 37.0);
@@ -460,8 +461,8 @@ namespace LivingWindows
 			// Narrow panes vanish at the guide mip; look at the adjacent guide texels only. The
 			// candidates stay on the same grid, so the agreement above still holds.
 			const float2 gridSeed = seed;
-			for (int y = -1; y <= 1; ++y) {
-				for (int x = -1; x <= 1; ++x) {
+			[loop] for (int y = -1; y <= 1; ++y) {
+				[loop] for (int x = -1; x <= 1; ++x) {
 					float2 candidate = gridSeed + float2(x, y) * stepUV;
 					float guide = Guide(glowTex, samp, candidate, mip, tile, source) - (abs(x) + abs(y)) * 0.006;
 					if (guide > best) {

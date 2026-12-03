@@ -937,3 +937,77 @@ bool ProfilingRenderer::IsFeatureTimerResult(const Profiler::TimerResult& result
 {
 	return result.valid && result.name.starts_with(prefix);
 }
+
+void ProfilingRenderer::RenderFrameBudget(float frameMs, size_t maxGroups)
+{
+	if (cachedGroups.empty() || frameMs <= 0.0f) {
+		ImGui::TextDisabled("%s", T("menu.profiling.no_timing_data_world", "No timing data available (enter game world)"));
+		return;
+	}
+
+	std::vector<const GroupEntry*> groups;
+	groups.reserve(cachedGroups.size());
+	for (const auto& group : cachedGroups) {
+		if (group.totalAvgMs > 0.0f)
+			groups.push_back(&group);
+	}
+	std::ranges::sort(groups, std::greater{}, &GroupEntry::totalAvgMs);
+	float othersMs = 0.0f;
+	for (size_t index = maxGroups; index < groups.size(); ++index)
+		othersMs += groups[index]->totalAvgMs;
+	if (groups.size() > maxGroups)
+		groups.resize(maxGroups);
+
+	// The bar spans the frame, or the measured passes when they outrun it (CPU and GPU overlap).
+	const float span = std::max(frameMs, cachedTotalAvgMs);
+	const float barHeight = ImGui::GetFrameHeight() * 0.75f;
+	const float width = ImGui::GetContentRegionAvail().x;
+	const ImVec2 origin = ImGui::GetCursorScreenPos();
+	auto* drawList = ImGui::GetWindowDrawList();
+	const float rounding = ImGui::GetStyle().FrameRounding;
+	drawList->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + barHeight), ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
+
+	float x = origin.x;
+	const auto segment = [&](float ms, ImVec4 color, const std::string& tip) {
+		const float segmentWidth = width * std::clamp(ms / span, 0.0f, 1.0f);
+		if (segmentWidth < 1.0f)
+			return;
+		drawList->AddRectFilled(ImVec2(x, origin.y), ImVec2(x + segmentWidth, origin.y + barHeight), ImGui::GetColorU32(color));
+		if (ImGui::IsMouseHoveringRect(ImVec2(x, origin.y), ImVec2(x + segmentWidth, origin.y + barHeight)))
+			ImGui::SetTooltip("%s", tip.c_str());  // i18n-ignore: already localized
+		x += segmentWidth;
+	};
+	for (const auto* group : groups)
+		segment(group->totalAvgMs, ImGui::ColorConvertU32ToFloat4(GetGroupColor(group->name)),
+			std::format("{}: {:.2f} ms ({:.0f}%)", GetGroupDisplayName(group->name), group->totalAvgMs, 100.0f * group->totalAvgMs / span));  // i18n-ignore: name and units
+	if (othersMs > 0.0f)
+		segment(othersMs, Util::Colors::GetSecondary(),
+			std::format("{}: {:.2f} ms", T("menu.performance.budget_others", "Other features"), othersMs));  // i18n-ignore: units
+	ImGui::Dummy(ImVec2(width, barHeight));
+
+	// Legend: one line per segment, the name opening the feature's page.
+	const float swatch = ImGui::GetTextLineHeight() * 0.7f;
+	for (const auto* group : groups) {
+		ImGui::PushID(group->name.c_str());
+		const ImVec2 cursor = ImGui::GetCursorScreenPos();
+		const float inset = (ImGui::GetTextLineHeight() - swatch) * 0.5f;
+		drawList->AddRectFilled(ImVec2(cursor.x, cursor.y + inset), ImVec2(cursor.x + swatch, cursor.y + inset + swatch),
+			ImGui::GetColorU32(ImGui::ColorConvertU32ToFloat4(GetGroupColor(group->name))), rounding * 0.5f);
+		ImGui::Dummy(ImVec2(swatch, ImGui::GetTextLineHeight()));
+		ImGui::SameLine();
+		const std::string label = std::format("{}  {:.2f} ms", GetGroupDisplayName(group->name), group->totalAvgMs);  // i18n-ignore: name and units
+		const bool isFeature = std::ranges::any_of(Feature::GetFeatureList(), [&](Feature* a_feature) { return a_feature->GetShortName() == group->name; });
+		if (isFeature) {
+			if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_None, ImVec2(ImGui::CalcTextSize(label.c_str()).x, 0.0f)))
+				globals::menu->SelectFeatureMenu(group->name);
+			if (ImGui::IsItemHovered())
+				ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+		} else {
+			ImGui::TextUnformatted(label.c_str());
+		}
+		ImGui::PopID();
+	}
+	const float restMs = std::max(frameMs - cachedTotalAvgMs, 0.0f);
+	ImGui::TextColored(Util::Colors::GetSecondary(), "%s",
+		I18n::GetSingleton()->Format("menu.performance.budget_rest", { { "ms", std::format("{:.2f}", restMs) } }, "Game and engine (unmeasured): {ms} ms").c_str());
+}
