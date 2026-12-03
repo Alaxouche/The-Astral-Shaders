@@ -308,8 +308,7 @@ struct PerformanceOverlay : OverlayFeature
 		static constexpr int kMinFrameHistorySize = 120;             // 2s @ 60fps, 0.5s @ 240fps
 		static constexpr int kMaxFrameHistorySize = 1800;            // 30s @ 60fps, 7.5s @ 240fps
 
-		bool ShowInOverlay = false;
-		bool ShowWeatherPicker = false;  // standalone weather picker window, independent of the overlay above
+		bool ShowWeatherPicker = false;  // standalone weather picker window, independent of the overlay
 		bool ShowDrawCalls = true;
 		bool ShowCSPasses = true;
 		bool ShowVRAM = true;

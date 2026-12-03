@@ -880,6 +880,7 @@ namespace Hooks
 		static void thunk(int64_t a1)
 		{
 			const bool temporal = Util::GetTemporal();
+			globals::state->UpdateSharedData(false, false);
 			Util::SetTemporal(temporal && globals::state->isLoadingMenuOpen);
 			func(a1);
 			Util::SetTemporal(temporal);
@@ -1184,8 +1185,9 @@ namespace Hooks
 					if ((pass == HiZOcclusion::kCameraPass ? hiz.IsGeometryOccluded(geo) : hiz.IsShadowCasterOccluded(geo)) && hiz.IsStillHidden(geo, pass)) {
 						if (collectStats)
 							hiz.stats.earlyCulledCount.fetch_add(1, std::memory_order_relaxed);
-						if (pass == HiZOcclusion::kSunShadowPass)
+						if (pass == HiZOcclusion::kSunShadowPass) {
 							HiZOcclusion::MarkShadowReceiver(accum, geo);
+						}
 						return 0;
 					}
 				}

@@ -633,6 +633,10 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp,
 	ID3D11Resource* mvec, ID3D11Resource* reactiveMask, ID3D11Resource* transparencyMask,
 	const sl::Extent& extentIn, const sl::Extent& extentOut, uint32_t outputWidth)
 {
+	// Bottle: a minimized window reports tiny extents; skip DLSS (not evaluated, like the other failures).
+	if (extentIn.width < 16 || extentIn.height < 16 || extentOut.width < 16 || extentOut.height < 16)
+		return false;
+
 	auto context = globals::d3d::context;
 
 	sl::Resource colorInRes = { sl::ResourceType::eTex2d, colorIn, 0 };

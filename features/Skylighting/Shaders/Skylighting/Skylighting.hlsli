@@ -20,7 +20,7 @@ namespace Skylighting
 	Texture2D<float> SkylightingZenithDepth : register(SKYLIGHTING_ZENITH_REGISTER);
 #	define SKYLIGHTING_COVERAGE
 #elif defined(PSHADER)
-	// t119/t121 here, not upstream's t51/t52: this fork's Landscape Seams binds those in Lighting
+	// t119/t121 here, not upstream's t51/t52: this fork's Landscape Seams binds those in Lighting (Astral, keep on syncs)
 	Texture3D<uint> SkylightingProbeCoverage : register(t119);
 	Texture2D<float> SkylightingZenithDepth : register(t121);
 #	define SKYLIGHTING_COVERAGE
@@ -217,11 +217,15 @@ namespace Skylighting
 			float tangentWeight = saturate(dot(probeOffset, normalWS) * rsqrt(max(dot(probeOffset, probeOffset), EPSILON_LENGTH_SQ))) + MIN_TANGENT_WEIGHT;
 #	if defined(SKYLIGHTING_COVERAGE)
 			// An open probe above the occluder covering the receiver sees sky through that roof; open probes below it are beside the receiver
-			[branch] if (receiverCovered && SkylightingProbeCoverage[cellTexID] == COVERAGE_OPEN)
+			// Nested so uncovered receivers skip the coverage load
+			[branch] if (receiverCovered)
 			{
-				float3 cellCentreMS = (cellID + 0.5 - ARRAY_DIM / 2) * CELL_SIZE;
-				if (ZenithProject(cellCentreMS + SharedData::skylightingSettings.PosOffset.xyz).z < receiverOccluderDepth)
-					tangentWeight = MIN_TANGENT_WEIGHT;
+				[branch] if (SkylightingProbeCoverage[cellTexID] == COVERAGE_OPEN)
+				{
+					float3 cellCentreMS = (cellID + 0.5 - ARRAY_DIM / 2) * CELL_SIZE;
+					if (ZenithProject(cellCentreMS + SharedData::skylightingSettings.PosOffset.xyz).z < receiverOccluderDepth)
+						tangentWeight = MIN_TANGENT_WEIGHT;
+				}
 			}
 #	endif
 			float shW = triW * tangentWeight;

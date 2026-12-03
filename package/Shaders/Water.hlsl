@@ -2,33 +2,7 @@
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
 #if defined(HORIZON_FIX)
-namespace HorizonFix
-{
-	// Depth (z/w) that water folded back from beyond the far clip plane lands at: eight
-	// depth quanta inside the far plane, exactly representable in both D24 and D32F
-	// buffers - behind everything the scene rendered, in front of the depth clear.
-	static const float FoldedDepthStandard = 1.0 - 8.0 / 16777216.0;
-	static const float FoldedDepthReversed = 8.0 / 16777216.0;
-
-	// Scene depth at or beyond this counts as "nothing rendered behind the water": the
-	// clear value, folded far water (FoldedDepth), or an external plugin's depth-clamped
-	// far-water backdrop a few quanta inside that. The margin is a few world units at the
-	// far plane, where no real surface can render.
-#	ifdef REVERSE_Z
-	static const float EmptyDepthThreshold = 64.0 / 16777216.0;
-#	else
-	static const float EmptyDepthThreshold = 1.0 - 64.0 / 16777216.0;
-#	endif
-
-	bool IsEmptyDepth(float depth)
-	{
-#	ifdef REVERSE_Z
-		return depth <= EmptyDepthThreshold;
-#	else
-		return depth >= EmptyDepthThreshold;
-#	endif
-	}
-}
+#	include "Common/HorizonFix.hlsli"
 #endif
 
 #if defined(UNDERWATERMASK)
@@ -481,6 +455,50 @@ float GetWaterDeltaLightDistributionFromCos(float3 normal, float3 viewDirection,
 
 #		if defined(PHYSICAL_SKY)
 #			include "PhysicalSky/Common.hlsli"
+#		endif
+
+#		if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
+#			include "Common/ViewMedium.hlsli"
+
+/**
+ * @brief Adds the view medium between where the scene depth puts this water and where it really is.
+ *
+ * The medium composite after water (ViewAtmosphere/Composite.cs.hlsl) fogs each pixel at the distance its
+ * scene depth gives. With HorizonFix that falls short of the water's true distance in two places: water past
+ * the far plane is folded onto it (HorizonFix::FoldedDepth), and on a triangle that crosses the far plane the
+ * folded vertices also pull in the interpolated depth of the fragments in front of it. The skirt's tiles are
+ * large, so that reaches well inside the far plane. This applies the medium from the stored point out to the
+ * water itself; the composite's camera-to-stored part then completes it to the medium at the true distance:
+ * (c * Tseg + Lseg) * Tnear + Lnear = c * Tfar + Lfar.
+ *
+ * @param color Water color before the medium, in scene space
+ * @param worldPosition Camera-relative world position of the water
+ * @param storedDepth The depth this fragment writes (SV_Position.z), which the composite reads back
+ * @param screenUV Screen position of the pixel
+ * @return Water color with the medium the stored depth misses applied
+ */
+float3 ApplyFarWaterMedium(float3 color, float3 worldPosition, float storedDepth, float2 screenUV)
+{
+	// Where the composite reconstructs this pixel from its stored depth
+	const float4 clip = mul(FrameBuffer::CameraViewProj, float4(worldPosition, 1));
+	float4 stored = mul(FrameBuffer::CameraViewProjInverse, float4(clip.xy / clip.w, storedDepth, 1));
+	stored.xyz /= stored.w;
+
+	// Only where the stored point falls measurably short of the water (about 0.2%); everywhere else the two
+	// agree to depth rounding
+	if (dot(stored.xyz, stored.xyz) * 1.004 >= dot(worldPosition, worldPosition))
+		return color;
+
+	const ViewAtmosphere::Medium nearMedium = ViewMedium::SampleHeightMedium(stored.xyz, screenUV, LinearSampler);
+	const ViewAtmosphere::Medium farMedium = ViewMedium::SampleHeightMedium(worldPosition, screenUV, LinearSampler);
+
+	// Where the near stretch is opaque the composite hides the water anyway, so skip the division
+	const float3 seen = step(1e-4, nearMedium.transmittance);
+	const float3 nearT = max(nearMedium.transmittance, 1e-4);
+	const float3 segmentT = lerp(1.0, saturate(farMedium.transmittance / nearT), seen);
+	const float3 segmentL = seen * max(farMedium.luminance - nearMedium.luminance, 0.0) / nearT;
+	return ColorManagement::SceneColor::ScaleAndAddLinear(color, segmentT, segmentL);
+}
 #		endif
 
 #		include "Common/ShadowSampling.hlsli"
@@ -1039,18 +1057,12 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	float4 refractionNormal = mul(transpose(TextureProj), float4((VarAmounts.w * SharedData::waterCustomizationSettings.RefractionAmount * refractionsDepthFactor * normal.xy) + input.MPosition.xy, input.MPosition.z, 1));
 
 	float2 refractionUvRaw = float2(refractionNormal.x, refractionNormal.w - refractionNormal.y) / refractionNormal.ww;
-	// Keep the refraction lookup inside the texels the frame actually rendered. With dynamic
-	// resolution or an upscaler the rendered region is a sub-rectangle of the target, and a
-	// displaced sample that leaves it reads stale or unwritten pixels, which shows as a smeared
-	// band along the edges of the screen through water. Half-texel insets on both the refraction
-	// target and the depth buffer, whichever is the tighter bound.
 	uint2 refractionDimensions;
 	RefractionTex.GetDimensions(refractionDimensions.x, refractionDimensions.y);
-	const float2 refractionRenderSize = float2(refractionDimensions) * FrameBuffer::DynamicResolutionParams1.xy;
-	const float2 depthRenderSize = FrameBuffer::DynamicResolutionParams1.xy / VPOSOffset.xy;
-	const float2 refractionMinUV = max(0.5 / refractionRenderSize, 0.5 / depthRenderSize);
-	const float2 refractionMaxUV = min((refractionRenderSize - 0.5) / refractionRenderSize,
-		(depthRenderSize - 0.5) / depthRenderSize);
+	float2 refractionRenderSize = float2(refractionDimensions) * FrameBuffer::DynamicResolutionParams1.xy;
+	float2 depthRenderSize = FrameBuffer::DynamicResolutionParams1.xy / VPOSOffset.xy;
+	float2 refractionMinUV = max(0.5 / refractionRenderSize, 0.5 / depthRenderSize);
+	float2 refractionMaxUV = min((floor(refractionRenderSize) - 0.5) / refractionRenderSize, (floor(depthRenderSize) - 0.5) / depthRenderSize);
 	refractionUvRaw = clamp(refractionUvRaw, refractionMinUV, refractionMaxUV);
 	float2 screenPosition = FrameBuffer::DynamicResolutionParams1.xy * (FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy);
 
@@ -1083,7 +1095,7 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 #					endif
 #				endif
 
-	float2 refractionUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(refractionUvRaw);
+	float2 refractionUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(clamp(refractionUvRaw, refractionMinUV, refractionMaxUV));
 	float3 refractionColor = PreExposure::Decode(RefractionTex.Sample(RefractionSampler, refractionUV).xyz);
 
 #				if defined(UNDERWATER)
@@ -1576,6 +1588,11 @@ PS_OUTPUT main(PS_INPUT input)
 		finalColor = debugColor;
 	}
 #						endif
+#					endif
+
+#					if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
+	if (SharedData::PostWaterComposite && inWorld && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection))
+		finalColor = ApplyFarWaterMedium(finalColor, input.WPosition.xyz, input.HPosition.z, screenUV);
 #					endif
 
 #				endif

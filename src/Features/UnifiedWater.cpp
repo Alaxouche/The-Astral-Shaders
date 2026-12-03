@@ -427,13 +427,12 @@ namespace
 	// steal each other's Normals01/02/03. Fold texture-name hashes into CRC via this side channel —
 	// never stash them in normalTexture1 (that used to null the pointer and kill BLEND_NORMALS scroll).
 	thread_local uint32_t t_waterNormalTextureHash = 0;
-	thread_local bool t_hasWaterNormalTextureHash = false;
+	thread_local const RE::BSWaterShaderMaterial* t_pendingHashMaterial = nullptr;
 }
 
 void UnifiedWater::TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams::thunk(RE::TESWaterForm* form, RE::BSWaterShaderMaterial* material)
 {
-	t_hasWaterNormalTextureHash = false;
-	t_waterNormalTextureHash = 0;
+	t_pendingHashMaterial = nullptr;
 
 	func(form, material);
 
@@ -450,15 +449,14 @@ void UnifiedWater::TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams::
 	addStrToHash(form->noiseTextures[2].textureName.c_str());
 	addStrToHash(form->noiseTextures[3].textureName.c_str());
 	t_waterNormalTextureHash = hash;
-	t_hasWaterNormalTextureHash = true;
+	t_pendingHashMaterial = material;
 }
 
 int32_t UnifiedWater::BSWaterShaderMaterial_ComputeCRC32::thunk(RE::BSWaterShaderMaterial* material, uint32_t srcHash)
 {
-	if (t_hasWaterNormalTextureHash) {
+	if (t_pendingHashMaterial == material) {
 		srcHash ^= t_waterNormalTextureHash + (srcHash << 6) + (srcHash >> 2);
-		t_hasWaterNormalTextureHash = false;
-		t_waterNormalTextureHash = 0;
+		t_pendingHashMaterial = nullptr;
 	}
 	return func(material, srcHash);
 }
@@ -685,8 +683,7 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 			}
 		}
 
-		if (const auto prop = shape->GetGeometryRuntimeData().shaderProperty.get(); prop && prop->GetRTTI() == globals::rtti::BSWaterShaderPropertyRTTI.get()) {
-			const auto waterShaderProp = static_cast<RE::BSWaterShaderProperty*>(prop);
+		if (const auto waterShaderProp = GetWaterShaderProperty(shape)) {
 			REX::EnumSet waterFlags = static_cast<RE::BSWaterShaderProperty::WaterFlag>(0b10000100);
 			waterFlags |= RE::BSWaterShaderProperty::WaterFlag::kUseCubemapReflections;
 			waterFlags |= RE::BSWaterShaderProperty::WaterFlag::kUseReflections;
@@ -763,8 +760,7 @@ void UnifiedWater::BSWaterShader_SetupGeometry::thunk(RE::BSShader* waterShader,
 		singleton.gDisplacementMeshFlowCellOffset->x = static_cast<float>(flowmapHeight);   // ObjectUV.y
 		singleton.gDisplacementMeshFlowCellOffset->y = 1.0f - pass->geometry->local.scale;  // ObjectUV.z (counters 1 - x in SetupGeometry)
 
-		if (const auto prop = pass->geometry->GetGeometryRuntimeData().shaderProperty.get(); prop && prop->GetRTTI() == globals::rtti::BSWaterShaderPropertyRTTI.get()) {
-			const auto waterShaderProp = static_cast<RE::BSWaterShaderProperty*>(prop);
+		if (const auto waterShaderProp = GetWaterShaderProperty(pass->geometry)) {
 			int32_t x, y;
 			Util::WorldToCell(pass->geometry->world.translate, x, y);
 			// CellTexCoordOffset.xyzw below - applies to non-displacement water only

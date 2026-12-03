@@ -779,6 +779,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float lightingInfluence = LightingInfluence.x;
 	float3 propertyColor = PropertyColor.xyz;
 	float unlitScale = 1.0;
+	bool sceneLit = false;
 	float shadowVariance = 1.0;
 
 	bool isFire = false;
@@ -935,38 +936,32 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 #	endif
 
+	const float3 fireColor = max(baseColor.xyz, 0.0);
+	float fireIntensity = 1.0;
 #	if defined(EFFECTS11)
 	if (SharedData::enbSettings.Enable) {
 		if (effectClass == EffectClass::Fire)
 			baseColor.xyz = pow(max(baseColor.xyz, 0.0), SharedData::enbSettings.FireCurve) * SharedData::enbSettings.FireIntensity;
 		else if (effectClass == EffectClass::LightSprite)
 			baseColor.xyz = pow(max(baseColor.xyz, 0.0), SharedData::enbSettings.LightSpriteCurve) * SharedData::enbSettings.LightSpriteIntensity;
-	} else
+		fireIntensity = SharedData::enbSettings.FireIntensity;
+	}
 #	endif
-	[branch] if (SharedData::postProcessingSettings.EnableFire)
+	const float fireColorPreservation = SharedData::fireColorSettings.ColorPreservation;
+	[branch] if (fireColorPreservation > 0.0 && GetEffectClass() == EffectClass::Fire)
 	{
-		const uint additiveClass = GetEffectClass();
-		if (additiveClass == EffectClass::Fire) {
-			const float3 fireColor = max(baseColor.xyz, 0.0);
-			baseColor.xyz = pow(fireColor, SharedData::postProcessingSettings.FireCurve) * SharedData::postProcessingSettings.FireIntensity;
-			const float fireColorPreservation = SharedData::postProcessingSettings.FireColorPreservation;
-			[branch] if (fireColorPreservation > 0.0)
-			{
 #	if defined(ENABLE_ACESCG)
-				float3 authoredFire = max(AP1TosRGB(fireColor), 0.0);
+		float3 authoredFire = max(AP1TosRGB(fireColor), 0.0);
 #	else
-				float3 authoredFire = fireColor;
+		float3 authoredFire = fireColor;
 #	endif
 #	if defined(ENABLE_LL)
-				authoredFire = pow(authoredFire, 1.0 / ColorManagement::LEGACY_TEXTURE_GAMMA);
+		authoredFire = pow(authoredFire, 1.0 / ColorManagement::LEGACY_TEXTURE_GAMMA);
 #	endif
-				const float3 displayedFire = Color::LinearSRGBToWorking(pow(saturate(authoredFire * pow(max(SharedData::postProcessingSettings.FireIntensity, 0.0), 1.0 / 2.2)), 2.2));
-				const float displayedLuminance = Color::RGBToLuminance(displayedFire);
-				const float3 matchedFire = displayedLuminance > 1e-6 ? displayedFire * (Color::RGBToLuminance(baseColor.xyz) / displayedLuminance) : baseColor.xyz;
-				baseColor.xyz = lerp(baseColor.xyz, matchedFire, fireColorPreservation);
-			}
-		} else if (additiveClass == EffectClass::LightSprite)
-			baseColor.xyz = pow(max(baseColor.xyz, 0.0), SharedData::postProcessingSettings.LightSpriteCurve) * SharedData::postProcessingSettings.LightSpriteIntensity;
+		const float3 displayedFire = Color::LinearSRGBToWorking(pow(saturate(authoredFire * pow(max(fireIntensity, 0.0), 1.0 / 2.2)), 2.2));
+		const float displayedLuminance = Color::RGBToLuminance(displayedFire);
+		const float3 matchedFire = displayedLuminance > 1e-6 ? displayedFire * (Color::RGBToLuminance(baseColor.xyz) / displayedLuminance) : baseColor.xyz;
+		baseColor.xyz = lerp(baseColor.xyz, matchedFire, fireColorPreservation);
 	}
 
 #	if !defined(MOTIONVECTORS_NORMALS)
@@ -980,6 +975,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 	// Light only pixels that survive the alpha test.
 #	if defined(SCENE_LIT)
+#		if defined(LIGHT_LIMIT_FIX)
+	uint lightCount = 0;
+#		endif
 #		if !defined(LIGHTING)
 	[branch] if ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) && !(Permutation::VertexShaderDescriptor & Permutation::EffectFlags::SkyObject) && lightingInfluence > 0.0)
 #		endif
@@ -992,8 +990,6 @@ PS_OUTPUT main(PS_INPUT input)
 		propertyColor = GetLightingColor(msPosition, input.WorldPosition.xyz, input.Position.xy, shadowVariance);
 
 #		if defined(LIGHT_LIMIT_FIX)
-		uint lightCount = 0;
-
 		bool inWorld = Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld;
 
 #			if defined(EFFECTS11)
@@ -1028,6 +1024,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #		endif
 		unlitScale = GetAuthoredColorScale(propertyColor);
+		sceneLit = true;
 	}
 #	elif defined(MEMBRANE)
 	propertyColor *= 0;
@@ -1050,7 +1047,8 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 
 #	if !defined(LIGHTING) && defined(VC) && defined(TEXCOORD) && defined(NORMALS) && defined(TEXTURE) && defined(FALLOFF) && defined(SOFT)
-	bool applyViewRayShadow = Permutation::PixelShaderDescriptor & Permutation::EffectFlags::GrayscaleToAlpha && lightingInfluence == 1.0;
+	// Scene-lit colour already holds the shadowed sun, ambient and point lights; the ratio below is for authored colour
+	bool applyViewRayShadow = Permutation::PixelShaderDescriptor & Permutation::EffectFlags::GrayscaleToAlpha && lightingInfluence == 1.0 && !sceneLit;
 #		if defined(EFFECTS11) && defined(IS_VOLUMETRIC_FOG)
 	// The fog block above already shadowed it
 	applyViewRayShadow = applyViewRayShadow && !isEnbVolumetricFog;
