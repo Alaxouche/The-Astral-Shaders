@@ -30,7 +30,7 @@ cbuffer HiZParams : register(b0)
 	float4 overlaySettings;
 	float4 overlayColorToggles;
 	float3 CameraWorldPos;
-	float MotionMargin;
+	float Pad0;
 	float2 BufferDim;
 	float2 GuardBand;
 };
@@ -56,20 +56,12 @@ float LinearizeHiZDepth(float depth)
 
 float NearPlaneZ()
 {
-#ifdef REVERSE_Z
-	return LinearizeHiZDepth(1.0);
-#else
 	return LinearizeHiZDepth(0.0);
-#endif
 }
 
 float FarthestDepth(float a, float b)
 {
-#ifdef REVERSE_Z
-	return min(a, b);
-#else
 	return max(a, b);
-#endif
 }
 
 void ExtendRect(float3 centerVS, float radius, inout float2 uvMin, inout float2 uvMax)
@@ -138,7 +130,7 @@ uint TestSegment(float3 aVS, float3 bVS, float radius, bool swept, out float2 uv
 		return SEGMENT_OUTSIDE;
 	if (any(uvMin < 0.0) || any(uvMax > 1.0))
 		return SEGMENT_UNDECIDED;
-	if (zMin >= LinearizeHiZDepth(FrameBuffer::FarPlaneDepth()))
+	if (zMin >= LinearizeHiZDepth(1.0))
 		return SEGMENT_UNDECIDED;
 
 	float sceneZ = SampleFarthestLinearDepth(uvMin, uvMax);
@@ -237,7 +229,6 @@ uint ResolveResult(TestEntry entry, out float2 uvMin, out float2 uvMax, out floa
 	float radius = entry.Bounds.w;
 	if (radius <= 0.0)
 		return RESULT_INVALID;
-	radius += MotionMargin;
 
 	float3 centerVS = mul(FrameBuffer::CameraView, float4(entry.Bounds.xyz - CameraWorldPos, 1)).xyz;
 	distance = length(centerVS);

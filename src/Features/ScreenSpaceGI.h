@@ -68,6 +68,8 @@ public:
 	 * like the non-SH output, so the SH1 target, its writes and the direction maths are skipped.
 	 */
 	bool UsesSH() const { return settings.EnableGI && settings.EnableSH && settings.EnableREBLUR; }
+	/** @brief Whether the half resolution denoise path is wanted and the NRD service can run it. */
+	bool UsesLowResDenoise() const;
 
 	/** @brief Executes the full SSGI pipeline: depth prefilter, radiance fetch, GI, and denoising. */
 	void DrawSSGI();
@@ -83,6 +85,7 @@ public:
 	bool recompileFlag = false;
 	bool tracedHalfRes = false;
 	bool tracedQuarterRes = false;
+	bool tracedLowRes = false;
 
 	// Loading screen radiance decays at only 1/MaxAccumFrames per frame, bleeding the old scene
 	// into the new one for some frames.
@@ -107,6 +110,7 @@ public:
 		uint SliceCount = 1u;
 		bool HalfRes = true;
 		bool QuarterRes = false;
+		bool HalfResDenoise = true;
 		// visual
 		float Thickness = 0.1f;
 		// mix
@@ -140,7 +144,7 @@ public:
 	};
 	E11Overlay appliedE11Overlay;
 
-	/** @brief Whether an active Effects 11 preset drives SSGI, i.e. it is not handed back to Bottled Shaders. */
+	/** @brief Whether an active Effects 11 preset drives SSGI, i.e. it is not handed back to Astral Shaders. */
 	bool IsManagedByE11() const;
 	/** @brief The overlay the active preset wants this frame, inactive when Effects 11 does not own SSGI. */
 	E11Overlay GetE11Overlay() const;
@@ -203,11 +207,18 @@ public:
 	eastl::unique_ptr<Texture2D> texNormal = nullptr;
 	winrt::com_ptr<ID3D11UnorderedAccessView> uavNormal[5] = { nullptr };
 
-	// REBLUR diffuse radiance in/out (RGBA16F, full-res)
+	// REBLUR diffuse radiance in/out (RGBA16F, full res or half res with HalfResDenoise)
 	eastl::unique_ptr<Texture2D> texNRDInput = nullptr;
 	eastl::unique_ptr<Texture2D> texNRDOutput = nullptr;
 	eastl::unique_ptr<Texture2D> texNRDInputSH1 = nullptr;
 	eastl::unique_ptr<Texture2D> texNRDOutputSH1 = nullptr;
+
+	// half res denoise: reblur runs on half res guides, then upsamples to these full res targets
+	eastl::unique_ptr<Texture2D> texUpsampled = nullptr;
+	eastl::unique_ptr<Texture2D> texUpsampledSH1 = nullptr;
+	eastl::unique_ptr<Texture2D> texHalfViewZ = nullptr;
+	eastl::unique_ptr<Texture2D> texHalfNormalRoughness = nullptr;
+	eastl::unique_ptr<Texture2D> texHalfMV = nullptr;
 
 	ID3D11ShaderResourceView* GetDiffuseOutputTexture();
 	ID3D11ShaderResourceView* GetDiffuseSH1Texture();
@@ -220,11 +231,14 @@ public:
 	winrt::com_ptr<ID3D11ComputeShader> prefilterNormalCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> giCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> compositeCompute = nullptr;
+	winrt::com_ptr<ID3D11ComputeShader> downsampleGuidesCompute = nullptr;
+	winrt::com_ptr<ID3D11ComputeShader> upsampleCompute = nullptr;
 
 	NRDReblurIntegration nrdReblur;
 	nrd::ReblurSettings reblurSettings{};
 	bool resetReblurHistory = true;
 	bool nrdReblurUsesSH = false;
+	bool nrdReblurUsesLowRes = false;
 	bool reblurInitAttempted = false;
 	// Prevent downstream passes from sampling stale GI when this frame could not
 	// produce a complete SSGI output (disabled feature, shader failure, etc.).

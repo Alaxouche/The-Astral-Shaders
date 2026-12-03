@@ -10,14 +10,15 @@
 #include "I18n/I18n.h"
 #include "IBL.h"
 #include "NRD.h"
-#include "ReverseZ.h"
 #include "Skylighting.h"
 #include "State.h"
 #include "TerrainBlending.h"
 #include "Upscaling.h"
 #include "Util.h"
-#include "Utils/MathUtils.h"
 #include "Utils/DebugSection.h"
+#include "ReverseZ.h"
+#include "Utils/MathUtils.h"
+#include "Utils/Serialize.h"
 
 #define I18N_KEY_PREFIX "feature.screen_space_gi."
 
@@ -31,6 +32,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SliceCount,
 	HalfRes,
 	QuarterRes,
+	HalfResDenoise,
 	Thickness,
 	AOPower,
 	GIStrength,
@@ -141,9 +143,21 @@ void ScreenSpaceGI::DrawSettings()
 	{
 		auto qualityGuard = Util::DisableGuard(!settings.Enabled);
 
+		{
+			auto lowResGuard = Util::DisableGuard(!settings.EnableREBLUR);
+			if (ImGui::Checkbox(T(TKEY("half_res_denoise"), "Half Resolution Denoise"), &settings.HalfResDenoise)) {
+				recompileFlag = true;
+				resetReblurHistory = true;
+				hasMultiBounceHistory = false;
+			}
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("half_res_denoise_tooltip"), "Traces and denoises at half resolution, then upscales along depth and normal edges. Much faster with slightly softer indirect light."));
+			}
+		}
+
 		int resolutionMode = settings.QuarterRes ? 2 : (settings.HalfRes ? 1 : 0);
 		bool resolutionChanged = false;
-		if (!SceneWidgetInterceptor::IsArmed() && ImGui::BeginTable("SSGI Resolution", 3)) {
+		if (auto resolutionGuard = Util::DisableGuard(settings.HalfResDenoise && settings.EnableREBLUR); !SceneWidgetInterceptor::IsArmed() && ImGui::BeginTable("SSGI Resolution", 3)) {
 			ImGui::TableNextColumn();
 			resolutionChanged |= ImGui::RadioButton(T(TKEY("full_resolution"), "Full Resolution"), &resolutionMode, 0);
 
@@ -646,17 +660,20 @@ void ScreenSpaceGI::SetupNRDResources()
 	hasFullResolutionMultiBounceHistory = false;
 	multiBounceHistoryUsesNRDOutput = false;
 	const bool useSH = UsesSH();
+	const bool lowRes = UsesLowResDenoise();
 	const bool modeChanged = nrdReblurUsesSH != useSH || !texNRDInput;
-	if (nrdReblurUsesSH != useSH)
+	if (nrdReblurUsesSH != useSH || nrdReblurUsesLowRes != lowRes)
 		recompileFlag = true;
 
 	uint32_t fullW = 0;
 	uint32_t fullH = 0;
 	GetNRDResourceSize(fullW, fullH);
+	const uint32_t nrdW = lowRes ? (fullW + 1) / 2 : fullW;
+	const uint32_t nrdH = lowRes ? (fullH + 1) / 2 : fullH;
 
 	D3D11_TEXTURE2D_DESC texDesc{
-		.Width = fullW,
-		.Height = fullH,
+		.Width = nrdW,
+		.Height = nrdH,
 		.MipLevels = 1,
 		.ArraySize = 1,
 		.Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -702,10 +719,51 @@ void ScreenSpaceGI::SetupNRDResources()
 		texNRDOutputSH1.reset();
 	}
 
+	if (lowRes) {
+		D3D11_TEXTURE2D_DESC fullDesc = texDesc;
+		fullDesc.Width = fullW;
+		fullDesc.Height = fullH;
+		texUpsampled = eastl::make_unique<Texture2D>(fullDesc, "SSGI::Upsampled");
+		texUpsampled->CreateSRV(srvDesc);
+		texUpsampled->CreateUAV(uavDesc);
+		if (useSH) {
+			texUpsampledSH1 = eastl::make_unique<Texture2D>(fullDesc, "SSGI::UpsampledSH1");
+			texUpsampledSH1->CreateSRV(srvDesc);
+			texUpsampledSH1->CreateUAV(uavDesc);
+		} else {
+			texUpsampledSH1.reset();
+		}
+
+		D3D11_TEXTURE2D_DESC guideDesc = texDesc;
+		D3D11_SHADER_RESOURCE_VIEW_DESC guideSrvDesc = srvDesc;
+		D3D11_UNORDERED_ACCESS_VIEW_DESC guideUavDesc = uavDesc;
+		guideDesc.Format = guideSrvDesc.Format = guideUavDesc.Format = DXGI_FORMAT_R32_FLOAT;
+		texHalfViewZ = eastl::make_unique<Texture2D>(guideDesc, "SSGI::HalfViewZ");
+		texHalfViewZ->CreateSRV(guideSrvDesc);
+		texHalfViewZ->CreateUAV(guideUavDesc);
+
+		guideDesc.Format = guideSrvDesc.Format = guideUavDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+		texHalfNormalRoughness = eastl::make_unique<Texture2D>(guideDesc, "SSGI::HalfNormalRoughness");
+		texHalfNormalRoughness->CreateSRV(guideSrvDesc);
+		texHalfNormalRoughness->CreateUAV(guideUavDesc);
+
+		guideDesc.Format = guideSrvDesc.Format = guideUavDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
+		texHalfMV = eastl::make_unique<Texture2D>(guideDesc, "SSGI::HalfMV");
+		texHalfMV->CreateSRV(guideSrvDesc);
+		texHalfMV->CreateUAV(guideUavDesc);
+	} else {
+		texUpsampled.reset();
+		texUpsampledSH1.reset();
+		texHalfViewZ.reset();
+		texHalfNormalRoughness.reset();
+		texHalfMV.reset();
+	}
+
 	reblurInitAttempted = settings.Enabled && settings.EnableREBLUR;
 	if (reblurInitAttempted)
-		nrdReblur.Init(fullW, fullH, useSH ? nrd::Denoiser::REBLUR_DIFFUSE_SH : nrd::Denoiser::REBLUR_DIFFUSE, 0);
+		nrdReblur.Init(nrdW, nrdH, useSH ? nrd::Denoiser::REBLUR_DIFFUSE_SH : nrd::Denoiser::REBLUR_DIFFUSE, 0);
 	nrdReblurUsesSH = useSH;
+	nrdReblurUsesLowRes = lowRes;
 
 	if (modeChanged)
 		globals::deferred->ClearShaderCache();
@@ -734,7 +792,7 @@ void ScreenSpaceGI::ClearShaderCache()
 	queuedResetHistory = true;
 	outputReady = false;
 	static const std::vector<winrt::com_ptr<ID3D11ComputeShader>*> shaderPtrs = {
-		&prefilterDepthsCompute, &prefilterRadianceCompute, &prefilterNormalCompute, &giCompute, &compositeCompute
+		&prefilterDepthsCompute, &prefilterRadianceCompute, &prefilterNormalCompute, &giCompute, &compositeCompute, &downsampleGuidesCompute, &upsampleCompute
 	};
 
 	for (auto shader : shaderPtrs)
@@ -752,6 +810,11 @@ void ScreenSpaceGI::CompileComputeShaders()
 		std::vector<std::pair<const char*, const char*>> defines;
 	};
 
+	const bool canDenoise = CanDenoise();
+	tracedLowRes = settings.HalfResDenoise && canDenoise && nrdReblurUsesLowRes;
+	tracedHalfRes = !tracedLowRes && settings.HalfRes && canDenoise;
+	tracedQuarterRes = !tracedLowRes && settings.QuarterRes && canDenoise;
+
 	std::vector<ShaderCompileInfo>
 		shaderInfos = {
 			{ &prefilterDepthsCompute, "prefilterDepths.cs.hlsl", { { "LINEAR_FILTER", "" } } },
@@ -761,10 +824,10 @@ void ScreenSpaceGI::CompileComputeShaders()
 		};
 	if (settings.EnableGI)
 		shaderInfos.push_back({ &compositeCompute, "composite.cs.hlsl", {} });
-
-	const bool canDenoise = CanDenoise();
-	tracedHalfRes = settings.HalfRes && canDenoise;
-	tracedQuarterRes = settings.QuarterRes && canDenoise;
+	if (tracedLowRes) {
+		shaderInfos.push_back({ &downsampleGuidesCompute, "downsampleGuides.cs.hlsl", {} });
+		shaderInfos.push_back({ &upsampleCompute, "upsampleDenoised.cs.hlsl", {} });
+	}
 	const std::string sliceDefine = std::to_string(std::clamp(settings.SliceCount, 1u, 4u));
 
 	for (auto& info : shaderInfos) {
@@ -782,7 +845,9 @@ void ScreenSpaceGI::CompileComputeShaders()
 			info.defines.push_back({ "SSGI_SLICES", sliceDefine.c_str() });
 		if (UsesSH())
 			info.defines.push_back({ "SSGI_SH", "" });
-		if (tracedQuarterRes)
+		if (tracedLowRes)
+			info.defines.push_back({ "SSGI_LOWRES", "" });
+		else if (tracedQuarterRes)
 			info.defines.push_back({ "SSGI_QUARTER", "" });
 		else if (tracedHalfRes)
 			info.defines.push_back({ "SSGI_HALF", "" });
@@ -808,12 +873,18 @@ bool ScreenSpaceGI::CanDenoise() const
 	return settings.EnableREBLUR && nrdReblur.IsValid() && globals::features::nrd.CanDenoise();
 }
 
+bool ScreenSpaceGI::UsesLowResDenoise() const
+{
+	return settings.HalfResDenoise && settings.EnableREBLUR && globals::features::nrd.CanDenoise();
+}
+
 bool ScreenSpaceGI::ShadersOK()
 {
 	const bool useSH = UsesSH();
 	return texNoise && texWorkingDepth && texRadiance && texNormal && texNRDInput &&
 	       prefilterDepthsCompute && prefilterRadianceCompute && prefilterNormalCompute && giCompute &&
-	       (!settings.EnableGI || compositeCompute) && (!useSH || texNRDInputSH1);
+	       (!settings.EnableGI || compositeCompute) && (!useSH || texNRDInputSH1) &&
+	       (!tracedLowRes || (downsampleGuidesCompute && upsampleCompute && texUpsampled && (!useSH || texUpsampledSH1)));
 }
 
 void ScreenSpaceGI::UpdateSB()
@@ -870,7 +941,12 @@ void ScreenSpaceGI::DrawSSGI()
 	uint32_t nrdWidth = 0;
 	uint32_t nrdHeight = 0;
 	GetNRDResourceSize(nrdWidth, nrdHeight);
-	if (nrdReblurUsesSH != useSH || !texNRDInput || texNRDInput->desc.Width != nrdWidth || texNRDInput->desc.Height != nrdHeight)
+	const bool lowRes = UsesLowResDenoise();
+	if (lowRes) {
+		nrdWidth = (nrdWidth + 1) / 2;
+		nrdHeight = (nrdHeight + 1) / 2;
+	}
+	if (nrdReblurUsesSH != useSH || nrdReblurUsesLowRes != lowRes || !texNRDInput || texNRDInput->desc.Width != nrdWidth || texNRDInput->desc.Height != nrdHeight)
 		SetupNRDResources();
 
 	if (!settings.Enabled || !settings.EnableREBLUR) {
@@ -883,7 +959,7 @@ void ScreenSpaceGI::DrawSSGI()
 		SetupNRDResources();
 	}
 
-	if (const bool canDenoise = CanDenoise(); (settings.HalfRes && canDenoise) != tracedHalfRes || (settings.QuarterRes && canDenoise) != tracedQuarterRes) {
+	if (const bool canDenoise = CanDenoise(); (settings.HalfResDenoise && canDenoise && nrdReblurUsesLowRes) != tracedLowRes || (!tracedLowRes && ((settings.HalfRes && canDenoise) != tracedHalfRes || (settings.QuarterRes && canDenoise) != tracedQuarterRes))) {
 		recompileFlag = true;
 		queuedResetHistory = true;
 	}
@@ -894,7 +970,8 @@ void ScreenSpaceGI::DrawSSGI()
 	if (recompileFlag)
 		ClearShaderCache();
 
-	if (!(settings.Enabled && ShadersOK())) {
+	// half res reblur buffers with full res trace shaders cannot produce a valid output
+	if (!(settings.Enabled && ShadersOK()) || nrdReblurUsesLowRes != tracedLowRes) {
 		return;
 	}
 
@@ -1003,7 +1080,7 @@ void ScreenSpaceGI::DrawSSGI()
 		resetViews();
 		srvs.at(0) = rts[deferred->forwardRenderTargets[0]].SRV;
 		if (trackMultiBounce) {
-			srvs.at(1) = (multiBounceHistoryUsesNRDOutput ? texNRDOutput : texNRDInput)->srv.get();
+			srvs.at(1) = tracedLowRes ? texUpsampled->srv.get() : (multiBounceHistoryUsesNRDOutput ? texNRDOutput : texNRDInput)->srv.get();
 			srvs.at(2) = texHistoryGeo[historyGeoWriteIndex]->srv.get();
 			srvs.at(3) = rts[RE::RENDER_TARGETS::kMOTION_VECTOR].SRV;
 			srvs.at(4) = texHistoryGeo[historyGeoWriteIndex ^ 1]->srv.get();
@@ -1061,8 +1138,8 @@ void ScreenSpaceGI::DrawSSGI()
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
 		context->CSSetShader(giCompute.get(), nullptr, 0);
 
-		uint dispatchX = (tracedHalfRes || tracedQuarterRes) ? (resolution[0] + 1) / 2 : resolution[0];
-		uint dispatchY = tracedQuarterRes ? (resolution[1] + 1) / 2 : resolution[1];
+		uint dispatchX = (tracedHalfRes || tracedQuarterRes || tracedLowRes) ? (resolution[0] + 1) / 2 : resolution[0];
+		uint dispatchY = (tracedQuarterRes || tracedLowRes) ? (resolution[1] + 1) / 2 : resolution[1];
 		globals::profiler->BeginPass("ScreenSpaceGI::GI");
 		context->Dispatch((dispatchX + 7u) >> 3, (dispatchY + 7u) >> 3, 1);
 		globals::profiler->EndPass();
@@ -1083,6 +1160,17 @@ void ScreenSpaceGI::DrawSSGI()
 		commonSettings.enableValidation = settings.Reblur.EnableValidation;
 		if (resetReblurHistory)
 			commonSettings.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART;
+		if (tracedLowRes) {
+			// same camera on a half res grid, so sizes and the pixel jitter halve
+			for (int i = 0; i < 2; ++i) {
+				commonSettings.resourceSize[i] = (uint16_t)((commonSettings.resourceSize[i] + 1) / 2);
+				commonSettings.resourceSizePrev[i] = (uint16_t)((commonSettings.resourceSizePrev[i] + 1) / 2);
+				commonSettings.rectSize[i] = (uint16_t)((commonSettings.rectSize[i] + 1) / 2);
+				commonSettings.rectSizePrev[i] = (uint16_t)((commonSettings.rectSizePrev[i] + 1) / 2);
+				commonSettings.cameraJitter[i] *= 0.5f;
+				commonSettings.cameraJitterPrev[i] *= 0.5f;
+			}
+		}
 		nrdReblur.SetCommonSettings(commonSettings);
 
 		nrdSvc.ApplyReblurSettings(reblurSettings, settings.Reblur,
@@ -1090,6 +1178,14 @@ void ScreenSpaceGI::DrawSSGI()
 		reblurSettings.hitDistanceParameters.A = 3.0f / Util::Units::GAME_UNIT_TO_M;
 		reblurSettings.hitDistanceParameters.B = 0.1f;
 		reblurSettings.diffusePrepassBlurRadius = settings.DiffusePrepassBlurRadius;
+		if (tracedLowRes) {
+			// radii are in denoiser pixels, halve them to keep the same screen footprint
+			reblurSettings.diffusePrepassBlurRadius *= 0.5f;
+			reblurSettings.minBlurRadius *= 0.5f;
+			reblurSettings.maxBlurRadius *= 0.5f;
+			reblurSettings.historyFixBasePixelStride = std::max(reblurSettings.historyFixBasePixelStride / 2u, 1u);
+			reblurSettings.historyFixAlternatePixelStride = std::max(reblurSettings.historyFixAlternatePixelStride / 2u, 1u);
+		}
 		if (tracedQuarterRes) {
 			if (reblurSettings.hitDistanceReconstructionMode == nrd::HitDistanceReconstructionMode::OFF)
 				reblurSettings.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::AREA_3X3;
@@ -1099,10 +1195,29 @@ void ScreenSpaceGI::DrawSSGI()
 		}
 		nrdReblur.SetDenoiserSettings(&reblurSettings);
 
-		nrdReblur.SetNamedSRV(nrd::ResourceType::IN_MV, nrdSvc.GetMotionVectorSRV());
-		nrdReblur.SetNamedUAV(nrd::ResourceType::IN_MV, nrdSvc.GetMotionVectorUAV());
-		nrdReblur.SetNamedSRV(nrd::ResourceType::IN_NORMAL_ROUGHNESS, nrdSvc.GetNormalRoughnessSRV());
-		nrdReblur.SetNamedSRV(nrd::ResourceType::IN_VIEWZ, nrdSvc.GetViewZSRV());
+		if (tracedLowRes) {
+			TracyD3D11Zone(globals::state->tracyCtx, "SSGI - Half Res Guides");
+
+			std::array<ID3D11ShaderResourceView*, 3> guideSRVs = { nrdSvc.GetViewZSRV(), nrdSvc.GetNormalRoughnessSRV(), nrdSvc.GetMotionVectorSRV() };
+			std::array<ID3D11UnorderedAccessView*, 3> guideUAVs = { texHalfViewZ->uav.get(), texHalfNormalRoughness->uav.get(), texHalfMV->uav.get() };
+			context->CSSetShaderResources(0, (uint)guideSRVs.size(), guideSRVs.data());
+			context->CSSetUnorderedAccessViews(0, (uint)guideUAVs.size(), guideUAVs.data(), nullptr);
+			context->CSSetShader(downsampleGuidesCompute.get(), nullptr, 0);
+			globals::profiler->BeginPass("ScreenSpaceGI::HalfResGuides");
+			context->Dispatch((commonSettings.rectSize[0] + 7u) >> 3, (commonSettings.rectSize[1] + 7u) >> 3, 1);
+			globals::profiler->EndPass();
+			resetViews();
+
+			nrdReblur.SetNamedSRV(nrd::ResourceType::IN_MV, texHalfMV->srv.get());
+			nrdReblur.SetNamedUAV(nrd::ResourceType::IN_MV, texHalfMV->uav.get());
+			nrdReblur.SetNamedSRV(nrd::ResourceType::IN_NORMAL_ROUGHNESS, texHalfNormalRoughness->srv.get());
+			nrdReblur.SetNamedSRV(nrd::ResourceType::IN_VIEWZ, texHalfViewZ->srv.get());
+		} else {
+			nrdReblur.SetNamedSRV(nrd::ResourceType::IN_MV, nrdSvc.GetMotionVectorSRV());
+			nrdReblur.SetNamedUAV(nrd::ResourceType::IN_MV, nrdSvc.GetMotionVectorUAV());
+			nrdReblur.SetNamedSRV(nrd::ResourceType::IN_NORMAL_ROUGHNESS, nrdSvc.GetNormalRoughnessSRV());
+			nrdReblur.SetNamedSRV(nrd::ResourceType::IN_VIEWZ, nrdSvc.GetViewZSRV());
+		}
 
 		if (useSH && texNRDInputSH1) {
 			nrdReblur.SetNamedSRV(nrd::ResourceType::IN_DIFF_SH0, texNRDInput->srv.get());
@@ -1124,9 +1239,35 @@ void ScreenSpaceGI::DrawSSGI()
 		globals::profiler->EndPass();
 	}
 
+	if (tracedLowRes) {
+		TracyD3D11Zone(globals::state->tracyCtx, "SSGI - Upsample");
+
+		// no guides this frame means reblur did not run, so the raw half res trace is upsampled instead
+		auto& src = producedDenoisedHistory ? texNRDOutput : texNRDInput;
+		auto& srcSH1 = producedDenoisedHistory ? texNRDOutputSH1 : texNRDInputSH1;
+
+		// reblur binds its own constant buffers
+		context->CSSetConstantBuffers(1, 1, &cb);
+		context->CSSetConstantBuffers(5, 1, &sharedDataBuf);
+		srvs.at(0) = src->srv.get();
+		srvs.at(1) = useSH ? srcSH1->srv.get() : nullptr;
+		srvs.at(2) = texWorkingDepth->srv.get();
+		srvs.at(3) = texNormal->srv.get();
+		uavs.at(0) = texUpsampled->uav.get();
+		uavs.at(1) = useSH ? texUpsampledSH1->uav.get() : nullptr;
+
+		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
+		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
+		context->CSSetShader(upsampleCompute.get(), nullptr, 0);
+		globals::profiler->BeginPass("ScreenSpaceGI::Upsample");
+		context->Dispatch((resolution[0] + 7u) >> 3, (resolution[1] + 7u) >> 3, 1);
+		globals::profiler->EndPass();
+		resetViews();
+	}
+
 	if (trackMultiBounce) {
 		hasMultiBounceHistory = true;
-		hasFullResolutionMultiBounceHistory = (!tracedHalfRes && !tracedQuarterRes) || producedDenoisedHistory;
+		hasFullResolutionMultiBounceHistory = tracedLowRes || (!tracedHalfRes && !tracedQuarterRes) || producedDenoisedHistory;
 		multiBounceHistoryUsesNRDOutput = producedDenoisedHistory;
 		lastMultiBounceHistoryFrame = globals::state->frameCount;
 		historyGeoWriteIndex ^= 1;
@@ -1197,6 +1338,8 @@ ID3D11ShaderResourceView* ScreenSpaceGI::GetDiffuseOutputTexture()
 {
 	if (!outputReady)
 		return nullptr;
+	if (tracedLowRes)
+		return loaded && settings.Enabled ? texUpsampled->srv.get() : nullptr;
 	if (loaded && settings.Enabled && settings.EnableREBLUR && nrdReblur.IsValid() &&
 		globals::features::nrd.loaded && globals::features::nrd.AreGuidesReady())
 		return texNRDOutput->srv.get();
@@ -1209,6 +1352,8 @@ ID3D11ShaderResourceView* ScreenSpaceGI::GetDiffuseSH1Texture()
 {
 	if (!outputReady || !loaded || !settings.Enabled || !UsesSH())
 		return nullptr;
+	if (tracedLowRes)
+		return texUpsampledSH1 ? texUpsampledSH1->srv.get() : nullptr;
 	if (settings.EnableREBLUR && nrdReblur.IsValid() && globals::features::nrd.loaded && globals::features::nrd.AreGuidesReady() && texNRDOutputSH1)
 		return texNRDOutputSH1->srv.get();
 	else if (texNRDInputSH1)
@@ -1227,7 +1372,7 @@ bool ScreenSpaceGI::UsesCubemapFallback() const
 ScreenSpaceGI::SharedData ScreenSpaceGI::GetCommonBufferData()
 {
 	SharedData data{};
-	const bool enabled = loaded && settings.Enabled && !recompileFlag && ShadersOK() && !globals::state->isMapMenuOpen;
+	const bool enabled = loaded && settings.Enabled && !recompileFlag && ShadersOK() && nrdReblurUsesLowRes == tracedLowRes && !globals::state->isMapMenuOpen;
 	data.Enabled = enabled ? 1u : 0u;
 	data.EnableIL = (enabled && settings.EnableGI) ? 1u : 0u;
 	data.ReplaceAmbient = (data.EnableIL && UsesCubemapFallback()) ? 1u : 0u;

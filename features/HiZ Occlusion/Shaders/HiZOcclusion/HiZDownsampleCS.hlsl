@@ -6,11 +6,7 @@ RWTexture2D<float> DstMip : register(u0);
 
 float FarthestDepth(float a, float b)
 {
-#ifdef REVERSE_Z
-	return min(a, b);
-#else
 	return max(a, b);
-#endif
 }
 
 [numthreads(16, 16, 1)] void main(uint3 dispatchThreadID : SV_DispatchThreadID) {
