@@ -429,6 +429,11 @@ void SnowCover::DrawSettings()
 		ImGui::TreePop();
 	}
 
+	if (ImGui::TreeNodeEx(T("feature.ice_cover.title", "Ice Cover"))) {
+		ice.DrawSettings();
+		ImGui::TreePop();
+	}
+
 	if (ImGui::TreeNodeEx("Debug Info")) {
 		ImGui::Text("Month: %.3f", perFrame.Month);
 		ImGui::Text("TimeSnowing: %.3f", perFrame.TimeSnowing);
@@ -524,6 +529,7 @@ SnowCover::PerFrame SnowCover::GetCommonBufferData()
 void SnowCover::SetupResources()
 {
 	Reload();
+	ice.SetupResources();
 }
 
 void SnowCover::GameReset()
@@ -832,6 +838,7 @@ void SnowCover::Prepass()
 			srvs[i] = views[i].get();
 		globals::d3d::context->PSSetShaderResources(FIRST_SRV_SLOT, (uint)views.size(), srvs);
 	}
+	ice.Prepass();
 }
 
 void SnowCover::LoadSettings(json& o_json)
@@ -848,6 +855,7 @@ void SnowCover::LoadSettings(json& o_json)
 	fireMeltSettings.RadiusScale = std::clamp(o_json.value("FireMeltRadiusScale", defaults.RadiusScale), 1.0f, 16.0f);
 	fireMeltSettings.Strength = std::clamp(o_json.value("FireMeltStrength", defaults.Strength), 0.0f, 1.0f);
 	survivalEnabled = o_json.value("SurvivalEnabled", true);
+	ice.LoadSettings(o_json.value("Ice", json::object()));
 }
 
 void SnowCover::SaveSettings(json& o_json)
@@ -857,6 +865,7 @@ void SnowCover::SaveSettings(json& o_json)
 	o_json["FireMeltRadiusScale"] = fireMeltSettings.RadiusScale;
 	o_json["FireMeltStrength"] = fireMeltSettings.Strength;
 	o_json["SurvivalEnabled"] = survivalEnabled;
+	ice.SaveSettings(o_json["Ice"]);
 }
 
 void SnowCover::RestoreDefaultSettings()
@@ -864,6 +873,7 @@ void SnowCover::RestoreDefaultSettings()
 	settings = {};
 	fireMeltSettings = {};
 	survivalEnabled = true;
+	ice.RestoreDefaultSettings();
 }
 
 bool SnowCover::IsWorldFireSource(RE::TESBoundObject* a_base)

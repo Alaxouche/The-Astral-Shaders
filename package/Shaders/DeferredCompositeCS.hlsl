@@ -320,6 +320,22 @@ Texture2D<float3> CausticTexture : register(t15);
 	linDiffuseColor += linCaustic;
 #endif
 
+	// Procedural Lightning world flash: the bolts light surfaces facing them (wrapped, since the channel is
+	// kilometres long) and the lit cloud deck lights upward-facing ones. Both come from the sky, so the
+	// skylighting diffuse visibility occludes them under roofs and canopies. Zero between strikes.
+	float3 lightningFlash = SharedData::lightningFlashSettings.Color.rgb;
+	[branch] if (!SharedData::InInterior && any(lightningFlash > 0) && abs(depth - FrameBuffer::FarPlaneDepth()) > 1e-6)
+	{
+		float4 flashDirection = SharedData::lightningFlashSettings.Direction;
+		float facing = saturate((dot(normalWS, flashDirection.xyz) + 0.25) / 1.25);
+		float overhead = normalWS.z * 0.5 + 0.5;
+		float flashVisibility = ssgiAo;
+#if defined(SKYLIGHTING)
+		flashVisibility *= Skylighting::EvaluateDiffuse(skylightingSH, normalWS, Skylighting::GetFadeOutFactor(positionMS));
+#endif
+		linDiffuseColor += ColorManagement::SceneToLinear(albedo) * lightningFlash * (lerp(facing, overhead, flashDirection.w) * flashVisibility);
+	}
+
 	float3 color = linDiffuseColor + specularColor;
 
 #if defined(DEBUG_VIEW)

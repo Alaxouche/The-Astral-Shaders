@@ -18,6 +18,7 @@
 #include "Features/LinearLighting.h"
 #include "Features/NightEye.h"
 #include "Features/PhysicalSky.h"
+#include "Features/ProceduralLightning.h"
 #include "Features/LivingWindows.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/RainRefraction.h"
@@ -65,11 +66,13 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 	// can be seen rather than guessed at.
 	static std::once_flag reportOnce;
 	std::call_once(reportOnce, [] {
-		logger::info("[FeatureBuffer] tail struct sizes: SnowCover {}, PhysicalSky {}, LivingWindows {}, Seasons {}",
+		logger::info("[FeatureBuffer] tail struct sizes: SnowCover {}, PhysicalSky {}, LivingWindows {}, Seasons {}, LightningFlash {}, IceCover {}",
 			sizeof(SnowCover::PerFrame),
 			sizeof(PhysicalSky::CbData),
 			sizeof(LivingWindows::GPUSettings),
-			sizeof(Seasons::GPUSettings));
+			sizeof(Seasons::GPUSettings),
+			sizeof(ProceduralLightning::FlashSettings),
+			sizeof(IceCover::PerFrame));
 	});
 
 	return _GetFeatureBufferData(
@@ -106,6 +109,8 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::physicalSky.cbData,
 		globals::features::viewAtmosphere.settings,
 		globals::features::waterCustomization.GetCommonBufferData(),
-		globals::features::livingWindows.GetCommonBufferData(),  // fork: Living Windows, then Seasons, last
-		globals::features::seasons.GetCommonBufferData());
+		globals::features::livingWindows.GetCommonBufferData(),  // fork: Living Windows, Seasons, the lightning flash, then Ice Cover, last
+		globals::features::seasons.GetCommonBufferData(),
+		globals::features::proceduralLightning.GetCommonBufferData(),
+		globals::features::snowCover.ice.GetCommonBufferData());
 }

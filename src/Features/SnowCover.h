@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "Feature.h"
+#include "Features/IceCover.h"
 #include "State.h"
 #include "TruePBR.h"
 #include "Utils/FormIdParser.h"
@@ -161,6 +162,19 @@ public:
 	WorldSettings wsettings;
 	FireMeltSettings fireMeltSettings;
 	PerFrame perFrame;
+	IceCover ice;
+
+	/**
+	 * @brief Seasonal snow amount at a world position, from the snow line and snow map alone (no weather).
+	 * @param a_position World position.
+	 * @return 0 to 1, or nullopt while Snow Cover is off for this worldspace.
+	 */
+	std::optional<float> SeasonalSnowAt(const RE::NiPoint3& a_position)
+	{
+		if (!loaded || !wsettings.EnableSnowCover)
+			return std::nullopt;
+		return std::clamp(GetEnvironmentSnowAmount(a_position), 0.0f, 1.0f);
+	}
 
 	struct TrackedFire
 	{
@@ -287,7 +301,12 @@ public:
 	/** @brief Drops the accumulated snowfall and restarts its clock: both belong to the session being left. */
 	virtual void GameReset() override;
 	/** @brief Restarts the snowfall clock from the loaded save's game time. */
-	virtual void GameLoaded() override { GameReset(); }
+	virtual void GameLoaded() override
+	{
+		GameReset();
+		ice.GameLoaded();
+	}
+	virtual void ClearShaderCache() override { ice.ClearShaderCache(); }
 
 	virtual void DrawSettings();
 
@@ -301,7 +320,11 @@ public:
 	void ReleaseTextures();
 	void UpdateMapTransform();
 
-	virtual inline void PostPostLoad() override { Hooks::Install(); }
+	virtual inline void PostPostLoad() override
+	{
+		Hooks::Install();
+		ice.PostPostLoad();
+	}
 
 	void BSLightingShader_Setup(RE::BSRenderPass* Pass);
 	static bool IsHarvestableFlora(RE::TESObjectREFR* a_ref);

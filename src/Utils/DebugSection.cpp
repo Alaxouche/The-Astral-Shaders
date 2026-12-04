@@ -4,6 +4,7 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Menu/Fonts.h"
+#include "Menu/Icons/helpers/IconFonts.h"
 #include "Menu/ThemeManager.h"
 #include "Utils/UI.h"
 
@@ -39,7 +40,7 @@ namespace Util
 		using C = ThemeManager::Constants;
 		ImGui::Spacing();
 
-		// Styled like a feature-category header (DrawCategoryHeader), but centred and with no icon or count.
+		// Styled like a feature-category header (DrawCategoryHeader), but centred, with a bug glyph and no count.
 		const ImGuiID id = ImGui::GetID("##DebugSectionHeader");
 		ImGuiStorage* storage = ImGui::GetStateStorage();
 		bool expanded = storage->GetBool(id, false);
@@ -65,9 +66,16 @@ namespace Util
 
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		const float spacing = ImGui::GetFontSize() * C::SECTION_ICON_SPACING_SCALE;
-		const float textX = pos.x + (availableWidth - textSize.x) * 0.5f;
-		const float contentX = textX;
+		constexpr const char* kBugGlyph = "î©";  // Tabler U+ea48 bug
+		ImFont* iconFont = Icons::GetFont(Icons::Family::Tabler);
+		const float iconSize = ImGui::GetFontSize() * 0.95f;
+		const ImVec2 glyphSize = iconFont ? iconFont->CalcTextSizeA(iconSize, FLT_MAX, 0.0f, kBugGlyph) : ImVec2(0.0f, 0.0f);
+		const float glyphAdvance = iconFont ? glyphSize.x + ImGui::GetStyle().ItemInnerSpacing.x : 0.0f;
+		const float contentX = pos.x + (availableWidth - textSize.x - glyphAdvance) * 0.5f;
+		const float textX = contentX + glyphAdvance;
 		const ImU32 textColor = ImGui::GetColorU32(color);
+		if (iconFont)
+			drawList->AddText(iconFont, iconSize, ImVec2(contentX, pos.y + (textSize.y - glyphSize.y) * 0.5f), textColor, kBugGlyph);
 		drawList->AddText(ImVec2(textX, pos.y), textColor, label);
 
 		ImVec4 line = ImGui::GetStyleColorVec4(ImGuiCol_Separator);

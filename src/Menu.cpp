@@ -43,6 +43,7 @@
 #include "Menu/MenuShortcuts.h"
 #include "Menu/OverlayRenderer.h"
 #include "Menu/PresetsPageRenderer.h"
+#include "Menu/SectionIcons.h"
 #include "Menu/SettingsTabRenderer.h"
 #include "Menu/ThemeManager.h"
 #include "SaveManager.h"
@@ -820,6 +821,7 @@ void Menu::Init()
 	// Detours must land before any feature draws, and this is the first guaranteed render-thread
 	// point; Install logs its own failure and leaves the interceptor inert.
 	SceneWidgetInterceptor::Install();
+	SectionIcons::Install();
 	Util::UIHooks::Install();
 
 	initialized = true;

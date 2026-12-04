@@ -688,6 +688,33 @@ namespace SharedData
 		float2 padSeasons;
 	};
 
+	// Procedural Lightning world flash (fork); mirrors ProceduralLightning::FlashSettings.
+	struct LightningFlashSettings
+	{
+		float4 Color;      // rgb: linear irradiance at the flash peak, 0 between strikes
+		float4 Direction;  // xyz: unit vector toward the flashing bolts; w: share lit from the cloud deck overhead
+	};
+
+	// Ice Cover (fork, from Luma Shaders' Winter Cover); mirrors IceCover::PerFrame.
+	struct IceCoverSettings
+	{
+		uint LakeCount;
+		float Hours;
+		float RefreezeHours;
+		float Opacity;
+
+		int2 Origin;
+		int2 LandOrigin;
+
+		uint LandSize;
+		float3 pad;
+
+		float4 LakeBounds[16];
+		float4 LakeHeights[4];
+		// river shelf depth, below zero a still lake that freezes over
+		float4 LakeShelves[4];
+	};
+
 	struct VolumetricLightingSettings
 	{
 		float GodRayGain;
@@ -904,8 +931,10 @@ namespace SharedData
 		PhysSkyData physSkyData;
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		WaterCustomizationSettings waterCustomizationSettings;
-		LivingWindowsSettings livingWindowsSettings;  // fork: Living Windows, then Seasons, last, as in FeatureBuffer.cpp
+		LivingWindowsSettings livingWindowsSettings;  // fork: Living Windows, Seasons, the lightning flash, then Ice Cover, last, as in FeatureBuffer.cpp
 		SeasonsSettings seasonsSettings;
+		LightningFlashSettings lightningFlashSettings;
+		IceCoverSettings iceCoverSettings;
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);

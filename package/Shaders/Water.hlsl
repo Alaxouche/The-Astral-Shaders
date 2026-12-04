@@ -535,6 +535,20 @@ float3 ApplyFarWaterMedium(float3 color, float3 worldPosition, float storedDepth
 
 #		include "Common/ShadowSampling.hlsli"
 
+#		if defined(SNOW_COVER)
+#			include "IceCover/IceCover.hlsli"
+
+// flowmap alpha scales how fast the river scrolls, so it is the current speed the ice shelf narrows with
+float GetIceFlow(PS_INPUT input)
+{
+#			if defined(FLOWMAP) && (defined(SPECULAR) || defined(UNDERWATER))
+	return FlowMapTex.SampleLevel(FlowMapSampler, input.TexCoord2.zw, 0).w;
+#			else
+	return 0.0;
+#			endif
+}
+#		endif
+
 #		if defined(SIMPLE) || defined(UNDERWATER) || defined(LOD) || defined(SPECULAR)
 float GetWaterFogFade()
 {
@@ -1450,6 +1464,9 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 finalSpecularColor = lerp(GetWaterColor(ShallowColor.xyz) * interiorWaterIrradiance, specularColor, 0.5);
 	float transmission = GetWaterTransmissionToAir(normal, viewDirection, FresnelRI.x);
 	float3 finalColor = saturate(1 - length(input.WPosition.xyz) * 0.002) * (transmission * (diffuseColor - finalSpecularColor)) + finalSpecularColor;
+#					if defined(SNOW_COVER)
+	finalColor = IceCover::ApplyUnderwater(input.WPosition.xyz, GetIceFlow(input), Normals01Sampler, finalColor);
+#					endif
 	// Add ripple and splash color effects for underwater
 #					if defined(WETNESS_EFFECTS) && defined(DEBUG_WETNESS_EFFECTS)
 	// DEBUG MODE: Override water color with debug visualization (darker for underwater)
@@ -1548,6 +1565,10 @@ PS_OUTPUT main(PS_INPUT input)
 	} else {
 		finalColorPreFog = lerp(diffuseOutput.refractionDiffuseColor, specularColor, specularFraction) + sunColor * depthControl.w;
 	}
+
+#						if defined(SNOW_COVER) && !defined(LOD)
+	IceCover::Apply(input.WPosition.xyz, viewDirection, specularColor, dirShadow, GetIceFlow(input), Normals01Sampler, finalColorPreFog, waterOpacity);
+#						endif
 
 #						if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled) {

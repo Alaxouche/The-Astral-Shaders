@@ -30,6 +30,7 @@ struct ProceduralLightning : Feature
 		float Intensity = 12.0f;
 		float Width = 1.0f;
 		float CloudGlow = 1.0f;
+		float WorldFlash = 1.0f;
 		float FogAbsorption = 0.7f;
 		float Duration = 1.0f;
 		uint MaxBoltsPerFlash = 2;
@@ -83,6 +84,17 @@ struct ProceduralLightning : Feature
 	};
 	static_assert(sizeof(FrameData) == 240);
 
+	/**
+	 * @brief Light a strike throws on the world, read by the deferred composite. Mirrors
+	 * LightningFlashSettings in SharedData.hlsli.
+	 */
+	struct alignas(16) FlashSettings
+	{
+		float4 Color;      ///< rgb: linear irradiance of the flash at its peak; a: unused
+		float4 Direction;  ///< xyz: unit vector from the camera toward the flashing bolts; w: share of the light that comes from the lit cloud deck overhead
+	};
+	static_assert(sizeof(FlashSettings) == 32);
+
 	Settings settings;
 
 	virtual void SetupResources() override;
@@ -94,6 +106,12 @@ struct ProceduralLightning : Feature
 	virtual void RestoreDefaultSettings() override;
 
 	void Render(RE::BSShaderAccumulator* a_accumulator);
+
+	/**
+	 * @brief The world flash of the strikes simulated last frame; zero when the feature is off or nothing is striking.
+	 * @return The FeatureData entry for the shared buffer.
+	 */
+	[[nodiscard]] FlashSettings GetCommonBufferData() const;
 
 private:
 	struct Stroke
@@ -112,6 +130,7 @@ private:
 		std::array<Stroke, kMaxStrokes> Strokes{};
 		float4 Color;
 		float4 Glow;
+		float3 Origin;  ///< Middle of the main channel, where the world flash comes from
 	};
 
 	struct DebugInfo
@@ -141,6 +160,7 @@ private:
 
 	std::array<Strike, kMaxStrikes> strikes{};
 	std::array<StrikeData, kMaxStrikes> frameStrikes{};
+	FlashSettings frameFlash{};
 	std::vector<Segment> segments;
 	std::vector<Lightning::BoltSegment> generated;
 	std::mt19937 rng{ std::random_device{}() };

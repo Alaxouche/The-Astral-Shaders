@@ -20,6 +20,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Intensity,
 	Width,
 	CloudGlow,
+	WorldFlash,
 	FogAbsorption,
 	Duration,
 	MaxBoltsPerFlash,
@@ -48,6 +49,9 @@ namespace
 	constexpr float kGlowRadiusScale = 0.55f;
 	constexpr float kGlowDrop = 0.12f;
 	constexpr float kCloudGlowScale = 0.05f;
+	constexpr float kWorldFlashScale = 1.5f;
+	constexpr float kFlashReferenceDistance = 40000.0f;
+	constexpr float kFlashSkyShare = 0.5f;
 	constexpr float kBoltLean = 0.08f;
 	constexpr float kViewSpread = 0.7f;
 	constexpr float kWidthToGlow = 4.0f;
@@ -293,6 +297,7 @@ bool ProceduralLightning::SpawnStrike(const RE::Sky* a_sky, bool a_preview)
 	strike.Age = a_preview ? 0.0f : -Uniform(0.0f, kBoltStagger);
 	strike.Color = GetBoltColor(a_sky);
 	strike.Glow = { start.x, start.y, start.z - height * kGlowDrop, height * kGlowRadiusScale };
+	strike.Origin = { (start.x + end.x) * 0.5f, (start.y + end.y) * 0.5f, (start.z + end.z) * 0.5f };
 
 	const uint32_t restrikes = std::uniform_int_distribution<uint32_t>(0, settings.MaxRestrikes)(rng);
 	float time = kLeaderTime * settings.Duration;
@@ -331,6 +336,10 @@ void ProceduralLightning::PollEngineFlash(const RE::Sky* a_sky)
 void ProceduralLightning::UpdateStrikes(float a_deltaTime)
 {
 	frameStrikes = {};
+	frameFlash = {};
+	const RE::NiPoint3 eye = Util::GetEyePosition();
+	float3 flashColor{};
+	float3 flashDirection{};
 	for (uint32_t i = 0; i < kMaxStrikes; ++i) {
 		Strike& strike = strikes[i];
 		if (!strike.Active)
@@ -373,12 +382,39 @@ void ProceduralLightning::UpdateStrikes(float a_deltaTime)
 			glow = std::max(glow, current.Amplitude * std::exp(-since / (kGlowDecay * settings.Duration)));
 		}
 		data.CloudGlow = glow * settings.CloudGlow * kCloudGlowScale;
+
+		// The channel lights the world like a distant point source, so its share falls off with
+		// horizontal distance; bolts nearer than the reference distance are not brightened further.
+		const float3 toBolt{ strike.Origin.x - eye.x, strike.Origin.y - eye.y, strike.Origin.z - eye.z };
+		const float horizontal = std::sqrt(toBolt.x * toBolt.x + toBolt.y * toBolt.y);
+		const float flash = data.Main * std::min(1.0f, kFlashReferenceDistance / std::max(horizontal, 1.0f));
+		flashColor += float3(strike.Color.x, strike.Color.y, strike.Color.z) * flash;
+		const float length = std::sqrt(toBolt.x * toBolt.x + toBolt.y * toBolt.y + toBolt.z * toBolt.z);
+		if (length > 0.0f)
+			flashDirection += toBolt * (flash / length);
 	}
+
+	const float directionLength = std::sqrt(flashDirection.x * flashDirection.x + flashDirection.y * flashDirection.y + flashDirection.z * flashDirection.z);
+	const float scale = settings.WorldFlash * kWorldFlashScale;
+	if (scale <= 0.0f || directionLength <= 0.0f)
+		return;
+	flashColor *= scale;
+	flashDirection /= directionLength;
+	frameFlash.Color = { flashColor.x, flashColor.y, flashColor.z, 0.0f };
+	frameFlash.Direction = { flashDirection.x, flashDirection.y, flashDirection.z, kFlashSkyShare };
+}
+
+ProceduralLightning::FlashSettings ProceduralLightning::GetCommonBufferData() const
+{
+	if (!loaded || !settings.Enabled)
+		return {};
+	return frameFlash;
 }
 
 void ProceduralLightning::ClearStrikes()
 {
 	strikes = {};
+	frameFlash = {};
 	segments.clear();
 	segmentsDirty = false;
 }
@@ -578,6 +614,9 @@ void ProceduralLightning::DrawSettings()
 		ImGui::SliderFloat(T(TKEY("cloud_glow"), "Cloud Glow"), &settings.CloudGlow, 0.0f, 3.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextWrapped("%s", T(TKEY("cloud_glow_tooltip"), "Soft light in the clouds around the top of each bolt. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("world_flash"), "World Flash"), &settings.WorldFlash, 0.0f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("world_flash_tooltip"), "How brightly each strike lights the ground, trees and buildings that face it or the open sky. 0 turns it off."));
 		ImGui::SliderFloat(T(TKEY("fog_absorption"), "Fog Absorption"), &settings.FogAbsorption, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextWrapped("%s", T(TKEY("fog_absorption_tooltip"), "How much weather fog dims distant bolts."));
@@ -661,6 +700,7 @@ void ProceduralLightning::LoadSettings(json& o_json)
 	sanitize(settings.Intensity, defaults.Intensity, 1.0f, 64.0f);
 	sanitize(settings.Width, defaults.Width, 0.25f, 4.0f);
 	sanitize(settings.CloudGlow, defaults.CloudGlow, 0.0f, 3.0f);
+	sanitize(settings.WorldFlash, defaults.WorldFlash, 0.0f, 4.0f);
 	sanitize(settings.FogAbsorption, defaults.FogAbsorption, 0.0f, 1.0f);
 	sanitize(settings.Duration, defaults.Duration, 0.5f, 3.0f);
 	sanitize(settings.MinDistance, defaults.MinDistance, 10000.0f, 300000.0f);

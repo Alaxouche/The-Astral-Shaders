@@ -268,6 +268,31 @@ namespace Util
 	 */
 	void WorldToCell(const RE::NiPoint3& worldPos, int32_t& x, int32_t& y);
 
+	inline constexpr float ExteriorCellSize = 4096.0f;
+
+	/** @brief Origin cell and width of the loaded exterior cell grid. */
+	struct ExteriorGrid
+	{
+		int32_t originX;
+		int32_t originY;
+		uint32_t width;
+	};
+
+	/**
+	 * @brief The loaded exterior grid around the current grid centre.
+	 * @return The grid, or nullopt indoors or before a worldspace is loaded.
+	 */
+	[[nodiscard]] std::optional<ExteriorGrid> GetExteriorGrid();
+
+	/**
+	 * @brief Land record of one attached cell of the loaded grid, with its height data in memory.
+	 * @param a_grid Grid from GetExteriorGrid().
+	 * @param x Cell column within the grid.
+	 * @param y Cell row within the grid.
+	 * @return The land, or nullptr when the cell is not attached or its land is not loaded.
+	 */
+	[[nodiscard]] const RE::TESObjectLAND* GetLoadedLand(const ExteriorGrid& a_grid, uint32_t x, uint32_t y);
+
 	/**
 	 * @brief Derives inward-facing world-space frustum planes from a camera frustum and transform.
 	 * @param edgePadding World units the four side planes are pushed outward.

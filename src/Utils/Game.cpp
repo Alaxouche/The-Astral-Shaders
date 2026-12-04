@@ -497,6 +497,34 @@ namespace Util
 	{
 		WorldToCell(RE::NiPoint2(worldPos.x, worldPos.y), x, y);
 	}
+
+	std::optional<ExteriorGrid> GetExteriorGrid()
+	{
+		const auto* tes = globals::game::tes;
+		if (!tes || tes->interiorCell || !tes->GetRuntimeData2().worldSpace) {
+			return std::nullopt;
+		}
+		const auto* cells = tes->gridCells;
+		if (!cells || !cells->length) {
+			return std::nullopt;
+		}
+		const auto half = static_cast<int32_t>(cells->length / 2);
+		return ExteriorGrid{ tes->currentGridX - half, tes->currentGridY - half, cells->length };
+	}
+
+	const RE::TESObjectLAND* GetLoadedLand(const ExteriorGrid& a_grid, uint32_t x, uint32_t y)
+	{
+		const RE::NiPoint3 center{ (a_grid.originX + static_cast<int32_t>(x) + 0.5f) * ExteriorCellSize, (a_grid.originY + static_cast<int32_t>(y) + 0.5f) * ExteriorCellSize, 0.0f };
+		const auto* cell = globals::game::tes->GetCell(center);
+		if (!cell || !cell->IsAttached()) {
+			return nullptr;
+		}
+		const auto* land = cell->GetRuntimeData().cellLand;
+		if (!land || !land->loadedData) {
+			return nullptr;
+		}
+		return land;
+	}
 	std::uintptr_t MainUpdateCallSite()
 	{
 		const std::uintptr_t aeOffset = REL::Module::IsAtLeast(REL::Version(1, 7, 99, 0)) ? 0xC38 : 0xC26;
