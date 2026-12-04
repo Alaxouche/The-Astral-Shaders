@@ -66,7 +66,7 @@ namespace Util
 
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		const float spacing = ImGui::GetFontSize() * C::SECTION_ICON_SPACING_SCALE;
-		constexpr const char* kBugGlyph = "î©";  // Tabler U+ea48 bug
+		constexpr const char* kBugGlyph = "\xEE\xA9\x88";  // Tabler U+ea48 bug
 		ImFont* iconFont = Icons::GetFont(Icons::Family::Tabler);
 		const float iconSize = ImGui::GetFontSize() * 0.95f;
 		const ImVec2 glyphSize = iconFont ? iconFont->CalcTextSizeA(iconSize, FLT_MAX, 0.0f, kBugGlyph) : ImVec2(0.0f, 0.0f);

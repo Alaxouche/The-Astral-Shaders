@@ -1465,6 +1465,17 @@ namespace Hooks
 				logger::info("Hooking BSAccumProcess::RegisterObject for HiZ Occlusion");
 				stl::write_thunk_call<BSAccumProcess_RegisterObject>(registerObjectCall);
 				globals::features::hiZOcclusion.cullingHookInstalled = true;
+			} else if (Util::VersionedRelocation::IsCallHookedByPlugin(registerObjectCall)) {
+				HMODULE owner = nullptr;
+				wchar_t path[MAX_PATH]{};
+				if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+						reinterpret_cast<LPCWSTR>(Util::VersionedRelocation::GetCallTarget(registerObjectCall)), &owner) &&
+					GetModuleFileNameW(owner, path, MAX_PATH)) {
+					globals::features::hiZOcclusion.cullingHookOwner = std::filesystem::path(path).filename().string();
+				} else {
+					globals::features::hiZOcclusion.cullingHookOwner = "another plugin";
+				}
+				logger::warn("HiZ Occlusion: BSAccumProcess::RegisterObject call site already hooked by {}, early culling disabled", globals::features::hiZOcclusion.cullingHookOwner);
 			} else {
 				logger::warn("HiZ Occlusion: unexpected code at BSAccumProcess::RegisterObject call site, early culling disabled");
 			}

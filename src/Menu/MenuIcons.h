@@ -33,15 +33,15 @@ namespace MenuIcons
 
 	// Not declared in IconsTabler.h (it only lists the glyphs used before); codepoints read from the bundled
 	// tabler-icons.ttf cmap. All inside the loaded U+EA06..U+FFB2 range.
-	inline constexpr const char* kPerformance = "îª±";  // U+eab1 gauge
-	inline constexpr const char* kGpu = "î¾";          // U+ef8e cpu
-	inline constexpr const char* kGame = "î­£";         // U+eb63 device-gamepad
-	inline constexpr const char* kDisplay = "îª";      // U+ea89 device-desktop
-	inline constexpr const char* kPlant = "îµ";        // U+ed50 plant
-	inline constexpr const char* kMountain = "î¾";     // U+ef97 mountain
-	inline constexpr const char* kTexture = "ï";      // U+f51b texture
-	inline constexpr const char* kShadow = "î»";       // U+eed8 shadow
-	inline constexpr const char* kCircleCheck = "î©§";  // U+ea67 circle-check
+	inline constexpr const char* kPerformance = "\xEE\xAA\xB1";  // U+eab1 gauge
+	inline constexpr const char* kGpu = "\xEE\xBE\x8E";          // U+ef8e cpu
+	inline constexpr const char* kGame = "\xEE\xAD\xA3";         // U+eb63 device-gamepad
+	inline constexpr const char* kDisplay = "\xEE\xAA\x89";      // U+ea89 device-desktop
+	inline constexpr const char* kPlant = "\xEE\xB5\x90";        // U+ed50 plant
+	inline constexpr const char* kMountain = "\xEE\xBE\x97";     // U+ef97 mountain
+	inline constexpr const char* kTexture = "\xEF\x94\x9B";      // U+f51b texture
+	inline constexpr const char* kShadow = "\xEE\xBB\x98";       // U+eed8 shadow
+	inline constexpr const char* kCircleCheck = "\xEE\xA9\xA7";  // U+ea67 circle-check
 
 	/** @brief The glyph shown beside a feature category in the feature list (FeatureCategories names). */
 	[[nodiscard]] constexpr const char* CategoryIcon(std::string_view a_category)

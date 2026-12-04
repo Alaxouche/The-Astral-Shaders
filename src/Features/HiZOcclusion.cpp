@@ -638,7 +638,9 @@ void HiZOcclusion::Prepass()
 	if (!cullingHookInstalled) {
 		if (status != HiZStatus::Unsupported) {
 			status = HiZStatus::Unsupported;
-			statusMessage = "Culling hook not installed (unsupported runtime or call site already patched)";
+			statusMessage = cullingHookOwner.empty() ?
+			                    "Culling hook not installed (unsupported runtime or call site already patched)" :
+			                    std::format("{} already hooks the culling call and culls occlusion itself; HiZ stays off while it is installed", cullingHookOwner);
 		}
 		return;
 	}
