@@ -46,10 +46,16 @@ namespace
 		ImGui::SetCursorScreenPos(ImVec2(textX, origin.y + (rowHeight - textHeight) * 0.5f));
 		ImGui::TextUnformatted(title.c_str());
 
+		// Branch and commit, not git describe: the nearest tag is an upstream release or a local backup tag, neither of
+		// which names this fork's build. The fork version is already in the title.
+		std::string_view branch = Plugin::BUILD_BRANCH;
+		if (branch.ends_with('*'))
+			branch.remove_suffix(1);
+		const auto build = std::format("{}{}{}{}", branch, branch.empty() ? "" : " ", Plugin::BUILD_HASH, Plugin::BUILD_DIRTY ? "-dirty" : "");
 		ImGui::SameLine();
 		const float describeX = ImGui::GetCursorScreenPos().x;
-		ImGui::TextDisabled("%s", Plugin::BUILD_DESCRIBE.data());
-		const float width = describeX - origin.x + ImGui::CalcTextSize(Plugin::BUILD_DESCRIBE.data()).x;
+		ImGui::TextDisabled("%s", build.c_str());
+		const float width = describeX - origin.x + ImGui::CalcTextSize(build.c_str()).x;
 
 		ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + rowHeight));
 		ImGui::Dummy(ImVec2(0.0f, 0.0f));
