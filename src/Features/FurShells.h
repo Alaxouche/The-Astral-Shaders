@@ -135,8 +135,11 @@ private:
 		float TouchA[FurInteractors::MaxCapsulesPerPass][4];
 		float TouchB[FurInteractors::MaxCapsulesPerPass][4];
 		float TouchMove[FurInteractors::MaxCapsulesPerPass][4];
+		float SingleChannel = 0.0f;
+		float ShellEncoding = 0.0f;
+		float SingleChannelPad[2] = {};
 	};
-	static_assert(sizeof(PerPass) == 704);
+	static_assert(sizeof(PerPass) == 720);
 
 	struct DeferredPass
 	{

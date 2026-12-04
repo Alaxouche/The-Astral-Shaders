@@ -62,6 +62,10 @@ float GetFurWet()
 }
 #endif
 
+#if defined(BLOOD_AND_DIRT) && defined(SKINNED) && !defined(EYE) && defined(PSHADER)
+#	include "BloodAndDirt/BloodAndDirt.hlsli"
+#endif
+
 #if defined(DETAIL_MAPS)
 #	include "DetailMaps/DetailMaps.hlsli"
 #endif
@@ -1364,7 +1368,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 furFacingNormal = cross(ddx(input.WorldPosition.xyz), ddy(input.WorldPosition.xyz));
 	float furFacing = abs(dot(furFacingNormal, viewDirection)) * rsqrt(max(dot(furFacingNormal, furFacingNormal), 1e-12));
 #		endif
-	FurShells::Coverage furCoverage = FurShells::GetCoverage(furSample.w, FurShells::GetThreshold(input.FurShell), uv);
+	FurShells::Coverage furCoverage = FurShells::GetCoverage(FurShells::GetStrandAlpha(furSample), FurShells::GetThreshold(input.FurShell), uv);
 	furCoverage.Value *= FurShells::GetLayerWeight(input.FurShell);
 	if (input.FurShell > 0.0 && (furRootCovered || furCoverage.Value < screenNoise))
 		discard;
@@ -1835,8 +1839,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float4 sampledBaseColor;
 	MESH_TV_SAMPLE_BIAS(sampledBaseColor, TexColorSampler, SampColorSampler, diffuseUv);
 #		if defined(FUR_SHELLS)
-	if (input.FurShell > 0.0)
-		sampledBaseColor.rgb = lerp(sampledBaseColor.rgb, furSample.rgb, FurShells::ShellColor);
+	if (input.FurShell > 0.0 && FurShells::ShellColor > 0.0) {
+		float3 furColor = furSample.rgb;
+		if (FurShells::ShellEncoding > 0.0)
+			furColor = TransferFunctions::LinearToSRGB(furColor);
+		else if (FurShells::ShellEncoding < 0.0)
+			furColor = TransferFunctions::SRGBToLinear(furColor);
+		sampledBaseColor.rgb = lerp(sampledBaseColor.rgb, furColor, FurShells::ShellColor);
+	}
 #		endif
 #		if defined(ENABLE_LL) && defined(FACEGEN)
 	sampledBaseColor.rgb = GetFacegenBaseColor(sampledBaseColor.rgb, uv);
@@ -2038,6 +2048,29 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		TexBackLightSampler.GetDimensions(hairFlowDimensions.x, hairFlowDimensions.y);
 		useHairFlowMap = (sampledHairFlow.x > 0.0 || sampledHairFlow.y > 0.0) && hairFlowDimensions.x > 32 && hairFlowDimensions.y > 32;
 		sampledHairFlow = useHairFlowMap ? sampledHairFlow * 2.0f - 1.0f : float3(0.5f, 0.5f, 0.5f);
+	}
+#	endif
+
+#	if defined(BLOOD_AND_DIRT) && defined(SKINNED) && !defined(EYE)
+	float grimeBloodCover = 0.0;
+	[branch] if (BloodAndDirt::IsActive())
+	{
+		float grimeDirt, grimeBlood, grimeWet;
+		BloodAndDirt::Apply(input.ModelPosition.xyz, input.WorldPosition.xyz, viewDirection, baseColor.xyz, grimeDirt, grimeBlood, grimeWet);
+		grimeBloodCover = grimeBlood;
+		float grimeWetRatio = grimeBlood > 1e-3 ? saturate(grimeWet / grimeBlood) : 0.0;
+		float bloodRoughness = lerp(0.45, 0.18, grimeWetRatio);
+#		if defined(TRUE_PBR)
+		float grimeCover = saturate(max(grimeDirt, grimeBlood));
+		rawRMAOS.x = lerp(lerp(rawRMAOS.x, max(rawRMAOS.x, 0.85), grimeDirt), bloodRoughness, grimeBlood);
+		rawRMAOS.y *= 1.0 - grimeCover;
+		rawRMAOS.w = lerp(rawRMAOS.w, 0.04, grimeCover);
+#		else
+		glossiness = lerp(glossiness * (1.0 - 0.6 * grimeDirt), lerp(0.5, 0.82, grimeWetRatio), grimeBlood);
+#		endif
+#		if defined(CS_SKIN_SHADING)
+		skinRoughness = lerp(lerp(skinRoughness, max(skinRoughness, 0.85), grimeDirt), bloodRoughness, grimeBlood);
+#		endif
 	}
 #	endif
 
@@ -3984,6 +4017,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (!enableVanillaFresnel)
 #		endif
 		indirectLobeWeights.specular *= envMask;
+#	endif
+
+#	if defined(BLOOD_AND_DIRT) && defined(SKINNED) && !defined(EYE)
+	indirectLobeWeights.specular *= 1.0 - grimeBloodCover;
 #	endif
 
 #	if !defined(TRUE_PBR)

@@ -438,7 +438,7 @@ void ProfilingRenderer::AutoExportTimings()
 	ExportTimings();
 }
 
-void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle)
+void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle, float tableHeight)
 {
 	auto& profiler = (*globals::profiler);
 	profiler.KeepActive();
@@ -522,7 +522,7 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle)
 	RenderGraph();
 
 	if (showTable) {
-		float availHeight = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing();
+		float availHeight = tableHeight > 0.0f ? tableHeight : ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing();
 
 		if (ImGui::BeginTable("##Profiler", 5,
 				ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX | ImGuiTableFlags_ScrollY |

@@ -1,5 +1,6 @@
 #include "Deferred.h"
 #include "PluginBuildInfo.h"
+#include "Features/BloodAndDirt.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
 #include "Globals.h"
@@ -93,6 +94,12 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 		Plugin::BUILD_DIRTY ? " (dirty)" : "");
 	// 14 bytes per hooked call: the features' hooks fill nearly all of 1 KiB, and running out is fatal at launch.
 	SKSE::AllocTrampoline(1 << 11);
+	if (auto serialization = SKSE::GetSerializationInterface()) {
+		serialization->SetUniqueID('BSBD');
+		serialization->SetSaveCallback(BloodAndDirt::OnGameSaved);
+		serialization->SetLoadCallback(BloodAndDirt::OnGameLoaded);
+		serialization->SetRevertCallback(BloodAndDirt::OnRevert);
+	}
 	return Load();
 }
 

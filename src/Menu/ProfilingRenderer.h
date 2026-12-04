@@ -56,8 +56,10 @@ public:
 	 *
 	 * @param showTable If true, renders the detailed timing table below the graph.
 	 * @param showModeToggle If true, renders the GPU/CPU timing mode toggle.
+	 * @param tableHeight Fixed table height in pixels; 0 fills the remaining height, which needs a parent of fixed
+	 *        height (inside an auto-resizing child the two sizes feed each other and the layout flickers).
 	 */
-	static void RenderStatistics(bool showTable = true, bool showModeToggle = true);
+	static void RenderStatistics(bool showTable = true, bool showModeToggle = true, float tableHeight = 0.0f);
 
 	/**
 	 * @brief Draws a feature's cost chip at the cursor: its total average time, which opens a popover with the

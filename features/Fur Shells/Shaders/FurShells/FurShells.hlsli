@@ -27,11 +27,19 @@ namespace FurShells
 		float4 TouchA[12];
 		float4 TouchB[12];
 		float4 TouchMove[12];
+		float SingleChannel;  // shell texture holds coverage in red (BC4)
+		float ShellEncoding;
+		float2 SingleChannelPad;
 	};
 
 #if defined(PSHADER)
 	Texture2D<float4> TexShell : register(t122);
 	Texture2D<float4> TexDepth : register(t123);  // shared with no other PS resource in fur permutations
+
+	float GetStrandAlpha(float4 shellSample)
+	{
+		return SingleChannel > 0.0 ? shellSample.r : shellSample.a;
+	}
 
 	bool IsRootCovered(float4 rootPosition, float rootSlope)
 	{
@@ -99,7 +107,7 @@ namespace FurShells
 			{
 				const int2 cell = base + int2(i & 1, i >> 1);
 				const uint2 wrapped = uint2(cell + size) % uint2(size);
-				const float strandAlpha = TexShell.Load(int3(wrapped, 0)).a;
+				const float strandAlpha = GetStrandAlpha(TexShell.Load(int3(wrapped, 0)));
 				const float2 jitter = (float2(Random::pcg2d(wrapped) & 0xFFFF) / 65535.0 - 0.5) * (2.0 * StrandJitter);
 				const float radius = strandAlpha > threshold ? StrandRadius * saturate((strandAlpha - threshold) / max(strandAlpha - RootThreshold, 1e-3)) : 0.0;
 				const float2 offset = position - (float2(cell) + jitter);

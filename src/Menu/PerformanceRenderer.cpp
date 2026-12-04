@@ -67,7 +67,8 @@ void PerformanceRenderer::Render()
 		Util::SectionCard card("##PerfCosts", MenuIcons::kProfiling, T(TKEY("costs"), "Cost by Feature"));
 		ImGui::TextColored(Util::Colors::GetSecondary(), "%s",
 			T(TKEY("costs_hint"), "Each feature's GPU or CPU time per frame. Turn the costliest off on their own page to see what they buy you."));
-		ProfilingRenderer::RenderStatistics(true, true);
+		// A fixed height: the card resizes to its content, so a table filling the remaining height would chase it.
+		ProfilingRenderer::RenderStatistics(true, true, ImGui::GetTextLineHeightWithSpacing() * 18.0f);
 	}
 	{
 		Util::SectionCard card("##PerfOverlay", ICON_TI_PICTURE_IN_PICTURE_ON, T(TKEY("overlay"), "On-Screen Overlay"));

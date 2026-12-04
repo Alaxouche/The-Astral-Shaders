@@ -1300,7 +1300,13 @@ void FeatureListRenderer::ListMenuVisitor::DrawFeatureRow(Feature* feat, bool in
 	const bool isUtility = feat->GetCategory() == FeatureCategories::kUtility;
 	// The row's text lines up with the category label above it; the highlight still spans the whole row
 	const float rowTextInset = ListRowTextInset();
-	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rowTextInset);
+	// Each row leads with its feature's glyph, as the built-in pages do.
+	const char* glyph = MenuIcons::FeatureIcon(featureName, feat->GetCategory());
+	ImFont* iconFont = glyph ? Icons::GetFont(Icons::Family::Tabler) : nullptr;
+	const float iconSize = ImGui::GetFontSize() * 0.9f;
+	const ImVec2 glyphSize = iconFont ? iconFont->CalcTextSizeA(iconSize, FLT_MAX, 0.0f, glyph) : ImVec2(0.0f, 0.0f);
+	const float glyphX = ImGui::GetCursorScreenPos().x + rowTextInset;
+	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rowTextInset + (iconFont ? glyphSize.x + ImGui::GetStyle().ItemInnerSpacing.x : 0.0f));
 	ImGui::PushStyleColor(ImGuiCol_Text, textColor);
 	// The ID comes from the short name, so it survives a language change.
 	if (Util::Selectable(std::format("{} ###Row", feat->GetDisplayName()).c_str(), key == currentKey, NavigationSelectableFlags(selectOnNav && !isUtility))) {
@@ -1310,6 +1316,11 @@ void FeatureListRenderer::ListMenuVisitor::DrawFeatureRow(Feature* feat, bool in
 		} else {
 			Select(key);
 		}
+	}
+	if (iconFont) {
+		const float rowY = ImGui::GetItemRectMin().y;
+		const float rowH = ImGui::GetItemRectSize().y;
+		ImGui::GetWindowDrawList()->AddText(iconFont, iconSize, ImVec2(glyphX, rowY + (rowH - glyphSize.y) * 0.5f), ImGui::GetColorU32(textColor), glyph);
 	}
 	ImGui::PopStyleColor();
 	if (g_scrollToSelection && key == currentKey && !ImGui::IsItemVisible())
