@@ -577,6 +577,9 @@ void HiZOcclusion::Reset()
 		LampShadows::Reset();
 	}
 	LampShadows::OnFrame();
+	// Without the registration hook nothing is ever registered or culled, so there is no per-frame state to keep.
+	if (!cullingHookInstalled)
+		return;
 
 	{
 		std::lock_guard<std::mutex> lock(threadVectorsMutex);
