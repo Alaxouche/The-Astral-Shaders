@@ -366,6 +366,6 @@ bool SpellShoutWindRouter::IsEnabled(SpellShoutWindEffect a_effect) const
 void SpellShoutWindRouter::SanitizeSettings()
 {
 	const Settings defaults{};
-	settings.strength = Util::ClampFinite(
+	settings.strength = Util::ClampFiniteRange(
 		settings.strength, kStrengthMinimum, kStrengthMaximum, defaults.strength);
 }

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstdint>
+#include <type_traits>
 
 namespace Util
 {
@@ -32,13 +33,17 @@ namespace Util
 	}
 
 	/**
-	 * @brief Clamps a finite value to [min, max]; a non-finite value returns @p fallback unclamped.
+	 * @brief Clamps a finite value to [min, max]; a non-finite float returns @p fallback unclamped, integers are always clamped.
 	 * @details Open Shaders argument order (value, min, max, fallback), kept apart from ClampFinite's
 	 *          (value, fallback, min, max) so ported calls cannot swap the bounds silently.
 	 */
-	inline float ClampFiniteRange(float value, float min, float max, float fallback) noexcept
+	template <class T>
+	[[nodiscard]] constexpr T ClampFiniteRange(T value, std::type_identity_t<T> min, std::type_identity_t<T> max, std::type_identity_t<T> fallback) noexcept
 	{
-		return std::isfinite(value) ? std::clamp(value, min, max) : fallback;
+		if constexpr (std::is_floating_point_v<T>)
+			return std::isfinite(value) ? std::clamp(value, min, max) : fallback;
+		else
+			return std::clamp(value, min, max);
 	}
 
 	/** @brief Inclusive bounds of a numeric setting, shared by its slider and its clamp. */

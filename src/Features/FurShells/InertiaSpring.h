@@ -67,11 +67,11 @@ namespace FurInertia
 	{
 		const Tuning stylized{};
 		return Tuning{
-			Util::ClampFinite(a_tuning.frequencyHz, MinFrequencyHz, MaxTuningFrequencyHz, stylized.frequencyHz),
-			Util::ClampFinite(a_tuning.gain, MinGain, MaxGain, stylized.gain),
-			Util::ClampFinite(a_tuning.lengthExponent, 0.0f, MaxLengthExponent, stylized.lengthExponent),
-			Util::ClampFinite(a_tuning.droopExponent, 0.0f, MaxDroopExponent, stylized.droopExponent),
-			Util::ClampFinite(a_tuning.maxBend, MinBendLimit, MaxBendLimit, stylized.maxBend)
+			Util::ClampFiniteRange(a_tuning.frequencyHz, MinFrequencyHz, MaxTuningFrequencyHz, stylized.frequencyHz),
+			Util::ClampFiniteRange(a_tuning.gain, MinGain, MaxGain, stylized.gain),
+			Util::ClampFiniteRange(a_tuning.lengthExponent, 0.0f, MaxLengthExponent, stylized.lengthExponent),
+			Util::ClampFiniteRange(a_tuning.droopExponent, 0.0f, MaxDroopExponent, stylized.droopExponent),
+			Util::ClampFiniteRange(a_tuning.maxBend, MinBendLimit, MaxBendLimit, stylized.maxBend)
 		};
 	}
 

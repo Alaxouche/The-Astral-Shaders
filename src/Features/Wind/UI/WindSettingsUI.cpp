@@ -458,7 +458,7 @@ void Wind::SpawnDebugWindEffects()
 void Wind::DrawTreeWindTestSettings()
 {
 	if (!runtimeState.treeWindTest.enabled) {
-		runtimeState.treeWindTest.speed = Util::ClampFinite(windFieldSelectedSpeed, 0.0f, 2.0f, 1.0f);
+		runtimeState.treeWindTest.speed = Util::ClampFiniteRange(windFieldSelectedSpeed, 0.0f, 2.0f, 1.0f);
 		runtimeState.treeWindTest.gustScale = settings.windFieldGustScale;
 		runtimeState.treeWindTest.gustAmplitude = settings.windFieldGustAmplitude;
 		runtimeState.treeWindTest.gustAdvectionMultiplier = settings.windFieldGustAdvectionMultiplier;

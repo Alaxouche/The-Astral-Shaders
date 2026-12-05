@@ -105,51 +105,51 @@ Wind::Wind()
 void Wind::SanitizeSettings(Settings& a_settings)
 {
 	const Settings defaults{};
-	a_settings.trunkWindBendSensitivity = Util::ClampFinite(a_settings.trunkWindBendSensitivity,
+	a_settings.trunkWindBendSensitivity = Util::ClampFiniteRange(a_settings.trunkWindBendSensitivity,
 		kTrunkWindSensitivityMin, kTrunkWindSensitivityMax, defaults.trunkWindBendSensitivity);
-	a_settings.treeLeafBaseWindFlutterGain = Util::ClampFinite(a_settings.treeLeafBaseWindFlutterGain,
+	a_settings.treeLeafBaseWindFlutterGain = Util::ClampFiniteRange(a_settings.treeLeafBaseWindFlutterGain,
 		kTreeLeafBaseWindFlutterGainMin, kTreeLeafBaseWindFlutterGainMax, defaults.treeLeafBaseWindFlutterGain);
-	a_settings.treeWindGustScale = Util::ClampFinite(a_settings.treeWindGustScale,
+	a_settings.treeWindGustScale = Util::ClampFiniteRange(a_settings.treeWindGustScale,
 		kTreeWindGustScaleMin, kTreeWindGustScaleMax, defaults.treeWindGustScale);
-	a_settings.treeWindGustSoftLimit = Util::ClampFinite(a_settings.treeWindGustSoftLimit,
+	a_settings.treeWindGustSoftLimit = Util::ClampFiniteRange(a_settings.treeWindGustSoftLimit,
 		kTreeWindGustSoftLimitMin, kTreeWindGustSoftLimitMax, defaults.treeWindGustSoftLimit);
-	a_settings.treeWindSpringFrequency = Util::ClampFinite(a_settings.treeWindSpringFrequency,
+	a_settings.treeWindSpringFrequency = Util::ClampFiniteRange(a_settings.treeWindSpringFrequency,
 		kTreeWindSpringFrequencyMin, kTreeWindSpringFrequencyMax, defaults.treeWindSpringFrequency);
-	a_settings.treeWindSpringDamping = Util::ClampFinite(a_settings.treeWindSpringDamping,
+	a_settings.treeWindSpringDamping = Util::ClampFiniteRange(a_settings.treeWindSpringDamping,
 		kTreeWindSpringDampingMin, kTreeWindSpringDampingMax, defaults.treeWindSpringDamping);
-	a_settings.treeTransientSpringFrequency = Util::ClampFinite(a_settings.treeTransientSpringFrequency,
+	a_settings.treeTransientSpringFrequency = Util::ClampFiniteRange(a_settings.treeTransientSpringFrequency,
 		kTreeTransientSpringFrequencyMin, kTreeTransientSpringFrequencyMax, defaults.treeTransientSpringFrequency);
-	a_settings.treeTransientSpringDamping = Util::ClampFinite(a_settings.treeTransientSpringDamping,
+	a_settings.treeTransientSpringDamping = Util::ClampFiniteRange(a_settings.treeTransientSpringDamping,
 		kTreeTransientSpringDampingMin, kTreeTransientSpringDampingMax, defaults.treeTransientSpringDamping);
-	a_settings.windFieldGustScale = Util::ClampFinite(a_settings.windFieldGustScale,
+	a_settings.windFieldGustScale = Util::ClampFiniteRange(a_settings.windFieldGustScale,
 		kWindFieldGustScaleMin, kWindFieldGustScaleMax, defaults.windFieldGustScale);
-	a_settings.windFieldGustCrosswindScale = Util::ClampFinite(a_settings.windFieldGustCrosswindScale,
+	a_settings.windFieldGustCrosswindScale = Util::ClampFiniteRange(a_settings.windFieldGustCrosswindScale,
 		kWindFieldGustCrosswindScaleMin, kWindFieldGustCrosswindScaleMax, defaults.windFieldGustCrosswindScale);
-	a_settings.windFieldGustAmplitude = Util::ClampFinite(a_settings.windFieldGustAmplitude,
+	a_settings.windFieldGustAmplitude = Util::ClampFiniteRange(a_settings.windFieldGustAmplitude,
 		kWindFieldGustAmplitudeMin, kWindFieldGustAmplitudeMax, defaults.windFieldGustAmplitude);
-	a_settings.windFieldGustAdvectionMultiplier = Util::ClampFinite(a_settings.windFieldGustAdvectionMultiplier,
+	a_settings.windFieldGustAdvectionMultiplier = Util::ClampFiniteRange(a_settings.windFieldGustAdvectionMultiplier,
 		kWindFieldGustAdvectionMultiplierMin, kWindFieldGustAdvectionMultiplierMax, defaults.windFieldGustAdvectionMultiplier);
-	a_settings.windFieldGustCoverage = Util::ClampFinite(a_settings.windFieldGustCoverage,
+	a_settings.windFieldGustCoverage = Util::ClampFiniteRange(a_settings.windFieldGustCoverage,
 		kWindFieldGustCoverageMin, kWindFieldGustCoverageMax, defaults.windFieldGustCoverage);
-	a_settings.windFieldGustEdgeSoftness = Util::ClampFinite(a_settings.windFieldGustEdgeSoftness,
+	a_settings.windFieldGustEdgeSoftness = Util::ClampFiniteRange(a_settings.windFieldGustEdgeSoftness,
 		kWindFieldGustEdgeSoftnessMin, kWindFieldGustEdgeSoftnessMax, defaults.windFieldGustEdgeSoftness);
-	a_settings.windFieldGustDistortionStrength = Util::ClampFinite(a_settings.windFieldGustDistortionStrength,
+	a_settings.windFieldGustDistortionStrength = Util::ClampFiniteRange(a_settings.windFieldGustDistortionStrength,
 		kWindFieldGustDistortionStrengthMin, kWindFieldGustDistortionStrengthMax, defaults.windFieldGustDistortionStrength);
-	a_settings.windFieldGustDistortionScale = Util::ClampFinite(a_settings.windFieldGustDistortionScale,
+	a_settings.windFieldGustDistortionScale = Util::ClampFiniteRange(a_settings.windFieldGustDistortionScale,
 		kWindFieldGustDistortionScaleMin, kWindFieldGustDistortionScaleMax, defaults.windFieldGustDistortionScale);
-	a_settings.windFieldGustDistortionSpeed = Util::ClampFinite(a_settings.windFieldGustDistortionSpeed,
+	a_settings.windFieldGustDistortionSpeed = Util::ClampFiniteRange(a_settings.windFieldGustDistortionSpeed,
 		kWindFieldGustDistortionSpeedMin, kWindFieldGustDistortionSpeedMax, defaults.windFieldGustDistortionSpeed);
 	for (uint32_t index = 0; index < a_settings.windFieldGustAdvectionResponse.size(); ++index)
-		a_settings.windFieldGustAdvectionResponse[index] = Util::ClampFinite(
+		a_settings.windFieldGustAdvectionResponse[index] = Util::ClampFiniteRange(
 			a_settings.windFieldGustAdvectionResponse[index], kWindResponseMin, kWindResponseMax,
 			defaults.windFieldGustAdvectionResponse[index]);
-	a_settings.windFieldDirectionTransitionDuration = Util::ClampFinite(a_settings.windFieldDirectionTransitionDuration,
+	a_settings.windFieldDirectionTransitionDuration = Util::ClampFiniteRange(a_settings.windFieldDirectionTransitionDuration,
 		kWindFieldDirectionTransitionDurationMin, kWindFieldDirectionTransitionDurationMax,
 		defaults.windFieldDirectionTransitionDuration);
-	a_settings.grassTransientFlutterStrength = Util::ClampFinite(a_settings.grassTransientFlutterStrength,
+	a_settings.grassTransientFlutterStrength = Util::ClampFiniteRange(a_settings.grassTransientFlutterStrength,
 		kGrassTransientFlutterStrengthMin, kGrassTransientFlutterStrengthMax,
 		defaults.grassTransientFlutterStrength);
-	a_settings.grassTransientFlutterFrequency = Util::ClampFinite(a_settings.grassTransientFlutterFrequency,
+	a_settings.grassTransientFlutterFrequency = Util::ClampFiniteRange(a_settings.grassTransientFlutterFrequency,
 		kGrassTransientFlutterFrequencyMin, kGrassTransientFlutterFrequencyMax,
 		defaults.grassTransientFlutterFrequency);
 	SanitizeGrassWindSettings(a_settings);
@@ -220,12 +220,12 @@ void Wind::SetTreeWindTestEnabled(bool a_enabled)
 		return;
 
 	if (a_enabled) {
-		runtimeState.treeWindTest.speed = Util::ClampFinite(windFieldSelectedSpeed, 0.0f, 2.0f, 1.0f);
-		runtimeState.treeWindTest.gustScale = Util::ClampFinite(windFieldTuning.gustScale,
+		runtimeState.treeWindTest.speed = Util::ClampFiniteRange(windFieldSelectedSpeed, 0.0f, 2.0f, 1.0f);
+		runtimeState.treeWindTest.gustScale = Util::ClampFiniteRange(windFieldTuning.gustScale,
 			kWindFieldGustScaleMin, kWindFieldGustScaleMax, settings.windFieldGustScale);
-		runtimeState.treeWindTest.gustAmplitude = Util::ClampFinite(windFieldTuning.gustAmplitude,
+		runtimeState.treeWindTest.gustAmplitude = Util::ClampFiniteRange(windFieldTuning.gustAmplitude,
 			kWindFieldGustAmplitudeMin, kWindFieldGustAmplitudeMax, settings.windFieldGustAmplitude);
-		runtimeState.treeWindTest.gustAdvectionMultiplier = Util::ClampFinite(
+		runtimeState.treeWindTest.gustAdvectionMultiplier = Util::ClampFiniteRange(
 			windFieldTuning.gustAdvectionMultiplier,
 			kWindFieldGustAdvectionMultiplierMin, kWindFieldGustAdvectionMultiplierMax, settings.windFieldGustAdvectionMultiplier);
 	}
@@ -237,7 +237,7 @@ void Wind::LoadSettings(json& o_json)
 	const Settings defaults{};
 	settings = o_json;
 	if (!o_json.contains("windFieldGustCrosswindScale")) {
-		const float legacyGustScale = Util::ClampFinite(settings.windFieldGustScale,
+		const float legacyGustScale = Util::ClampFiniteRange(settings.windFieldGustScale,
 			kWindFieldGustScaleMin, kWindFieldGustScaleMax, defaults.windFieldGustScale);
 		settings.windFieldGustCrosswindScale = legacyGustScale * WindField::WindTuning{}.frontAspectRatio;
 	}

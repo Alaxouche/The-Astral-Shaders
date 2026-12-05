@@ -205,10 +205,10 @@ bool StormCallWindRouter::AcceptImpactLocked(const RE::Projectile& a_projectile,
 void StormCallWindRouter::SanitizeSettings()
 {
 	const Settings defaults{};
-	settings.strength = Util::ClampFinite(
+	settings.strength = Util::ClampFiniteRange(
 		settings.strength, kMinimumStrength, kMaximumStrength, defaults.strength);
-	settings.radius = Util::ClampFinite(
+	settings.radius = Util::ClampFiniteRange(
 		settings.radius, kMinimumRadius, kMaximumRadius, defaults.radius);
-	settings.decayTime = Util::ClampFinite(settings.decayTime,
+	settings.decayTime = Util::ClampFiniteRange(settings.decayTime,
 		0.0f, WindField::kTransientImpulseMaximumDecayTime, defaults.decayTime);
 }

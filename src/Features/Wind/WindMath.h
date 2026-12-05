@@ -14,7 +14,7 @@ namespace WindMath
 	template <class Range>
 	inline float ClampToRange(float a_value, const Range& a_range, float a_default) noexcept
 	{
-		return Util::ClampFinite(a_value, a_range.minimum, a_range.maximum, a_default);
+		return Util::ClampFiniteRange(a_value, a_range.minimum, a_range.maximum, a_default);
 	}
 
 	[[nodiscard]] inline DirectX::SimpleMath::Vector3 GetHorizontalVelocityDirection(

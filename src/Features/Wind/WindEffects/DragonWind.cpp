@@ -743,37 +743,37 @@ void DragonWind::SanitizeSettings()
 {
 	const Settings defaults{};
 	auto sanitizeImpact = [&](ImpactProfile& a_profile, const ImpactProfile& a_default) {
-		a_profile.strength = Util::ClampFinite(a_profile.strength,
+		a_profile.strength = Util::ClampFiniteRange(a_profile.strength,
 			DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, a_default.strength);
-		a_profile.distance = Util::ClampFinite(a_profile.distance,
+		a_profile.distance = Util::ClampFiniteRange(a_profile.distance,
 			DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, a_default.distance);
-		a_profile.waveHalfWidth = Util::ClampFinite(a_profile.waveHalfWidth,
+		a_profile.waveHalfWidth = Util::ClampFiniteRange(a_profile.waveHalfWidth,
 			DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, a_default.waveHalfWidth);
-		a_profile.propagationSpeed = Util::ClampFinite(a_profile.propagationSpeed,
+		a_profile.propagationSpeed = Util::ClampFiniteRange(a_profile.propagationSpeed,
 			DragonWindRuntime::kSpeedMin, DragonWindRuntime::kSpeedMax, a_default.propagationSpeed);
 	};
 
-	settings.strength = Util::ClampFinite(settings.strength,
+	settings.strength = Util::ClampFiniteRange(settings.strength,
 		DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, defaults.strength);
-	settings.trackingDistance = Util::ClampFinite(settings.trackingDistance,
+	settings.trackingDistance = Util::ClampFiniteRange(settings.trackingDistance,
 		DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, defaults.trackingDistance);
-	settings.wingbeatStrength = Util::ClampFinite(settings.wingbeatStrength,
+	settings.wingbeatStrength = Util::ClampFiniteRange(settings.wingbeatStrength,
 		DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, defaults.wingbeatStrength);
-	settings.wingbeatDistance = Util::ClampFinite(settings.wingbeatDistance,
+	settings.wingbeatDistance = Util::ClampFiniteRange(settings.wingbeatDistance,
 		DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, defaults.wingbeatDistance);
-	settings.wingbeatWaveHalfWidth = Util::ClampFinite(settings.wingbeatWaveHalfWidth,
+	settings.wingbeatWaveHalfWidth = Util::ClampFiniteRange(settings.wingbeatWaveHalfWidth,
 		DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, defaults.wingbeatWaveHalfWidth);
-	settings.wingbeatPropagationSpeed = Util::ClampFinite(settings.wingbeatPropagationSpeed,
+	settings.wingbeatPropagationSpeed = Util::ClampFiniteRange(settings.wingbeatPropagationSpeed,
 		DragonWindRuntime::kSpeedMin, DragonWindRuntime::kSpeedMax, defaults.wingbeatPropagationSpeed);
-	settings.wingbeatDecayTime = Util::ClampFinite(settings.wingbeatDecayTime,
+	settings.wingbeatDecayTime = Util::ClampFiniteRange(settings.wingbeatDecayTime,
 		DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, defaults.wingbeatDecayTime);
-	settings.wingbeatFallbackCooldown = Util::ClampFinite(settings.wingbeatFallbackCooldown,
+	settings.wingbeatFallbackCooldown = Util::ClampFiniteRange(settings.wingbeatFallbackCooldown,
 		DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, defaults.wingbeatFallbackCooldown);
 	sanitizeImpact(settings.normalImpact, defaults.normalImpact);
 	sanitizeImpact(settings.forcefulImpact, defaults.forcefulImpact);
 	sanitizeImpact(settings.crashImpact, defaults.crashImpact);
-	settings.impactDecayTime = Util::ClampFinite(settings.impactDecayTime,
+	settings.impactDecayTime = Util::ClampFiniteRange(settings.impactDecayTime,
 		DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, defaults.impactDecayTime);
-	settings.impactDeduplicationTime = Util::ClampFinite(settings.impactDeduplicationTime,
+	settings.impactDeduplicationTime = Util::ClampFiniteRange(settings.impactDeduplicationTime,
 		DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, defaults.impactDeduplicationTime);
 }

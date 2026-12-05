@@ -732,30 +732,30 @@ void HeavyImpactWindRouter::QueueImpact(RE::Actor& a_actor, ImpactKind a_kind)
 
 void HeavyImpactWindRouter::SanitizeSettings()
 {
-	settings.strength = Util::ClampFinite(settings.strength, 0.0f, kMaximumStrength, 1.0f);
-	settings.trackingDistance = Util::ClampFinite(settings.trackingDistance, kMinimumDistance, kMaximumDistance, 12000.0f);
-	settings.deduplicationTime = Util::ClampFinite(settings.deduplicationTime, 0.0f, kMaximumTime, 0.35f);
+	settings.strength = Util::ClampFiniteRange(settings.strength, 0.0f, kMaximumStrength, 1.0f);
+	settings.trackingDistance = Util::ClampFiniteRange(settings.trackingDistance, kMinimumDistance, kMaximumDistance, 12000.0f);
+	settings.deduplicationTime = Util::ClampFiniteRange(settings.deduplicationTime, 0.0f, kMaximumTime, 0.35f);
 
 	const auto sanitizeRadial = [](RadialProfile& a_profile, const RadialProfile& a_defaults) {
-		a_profile.strength = Util::ClampFinite(a_profile.strength, 0.0f, kMaximumStrength, a_defaults.strength);
-		a_profile.distance = Util::ClampFinite(a_profile.distance, kMinimumDistance, kMaximumDistance, a_defaults.distance);
-		a_profile.waveHalfWidth = Util::ClampFinite(a_profile.waveHalfWidth, kMinimumDistance, kMaximumDistance, a_defaults.waveHalfWidth);
+		a_profile.strength = Util::ClampFiniteRange(a_profile.strength, 0.0f, kMaximumStrength, a_defaults.strength);
+		a_profile.distance = Util::ClampFiniteRange(a_profile.distance, kMinimumDistance, kMaximumDistance, a_defaults.distance);
+		a_profile.waveHalfWidth = Util::ClampFiniteRange(a_profile.waveHalfWidth, kMinimumDistance, kMaximumDistance, a_defaults.waveHalfWidth);
 		a_profile.propagationSpeed =
 			std::isfinite(a_profile.propagationSpeed) && a_profile.propagationSpeed > kMinimumPropagationSpeed ?
 				std::min(a_profile.propagationSpeed, kMaximumSpeed) :
 				a_defaults.propagationSpeed;
-		a_profile.decayTime = Util::ClampFinite(a_profile.decayTime, 0.0f, kMaximumTime, a_defaults.decayTime);
+		a_profile.decayTime = Util::ClampFiniteRange(a_profile.decayTime, 0.0f, kMaximumTime, a_defaults.decayTime);
 	};
 	const auto sanitizeDirectional = [&](DirectionalProfile& a_profile, const DirectionalProfile& a_defaults) {
-		a_profile.strength = Util::ClampFinite(a_profile.strength, 0.0f, kMaximumStrength, a_defaults.strength);
-		a_profile.distance = Util::ClampFinite(a_profile.distance, kMinimumDistance, kMaximumDistance, a_defaults.distance);
-		a_profile.waveHalfWidth = Util::ClampFinite(a_profile.waveHalfWidth, kMinimumDistance, kMaximumDistance, a_defaults.waveHalfWidth);
+		a_profile.strength = Util::ClampFiniteRange(a_profile.strength, 0.0f, kMaximumStrength, a_defaults.strength);
+		a_profile.distance = Util::ClampFiniteRange(a_profile.distance, kMinimumDistance, kMaximumDistance, a_defaults.distance);
+		a_profile.waveHalfWidth = Util::ClampFiniteRange(a_profile.waveHalfWidth, kMinimumDistance, kMaximumDistance, a_defaults.waveHalfWidth);
 		a_profile.propagationSpeed =
 			std::isfinite(a_profile.propagationSpeed) && a_profile.propagationSpeed > kMinimumPropagationSpeed ?
 				std::min(a_profile.propagationSpeed, kMaximumSpeed) :
 				a_defaults.propagationSpeed;
-		a_profile.coneHalfAngle = Util::ClampFinite(a_profile.coneHalfAngle, 5.0f, 90.0f, a_defaults.coneHalfAngle);
-		a_profile.decayTime = Util::ClampFinite(a_profile.decayTime, 0.0f, kMaximumTime, a_defaults.decayTime);
+		a_profile.coneHalfAngle = Util::ClampFiniteRange(a_profile.coneHalfAngle, 5.0f, 90.0f, a_defaults.coneHalfAngle);
+		a_profile.decayTime = Util::ClampFiniteRange(a_profile.decayTime, 0.0f, kMaximumTime, a_defaults.decayTime);
 	};
 	const Settings defaults;
 	sanitizeDirectional(settings.powerAttack, defaults.powerAttack);

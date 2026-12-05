@@ -1333,11 +1333,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	dirTransmissionShadow *= dirClumpVisibility;
 
 	float3 albedo = baseColor.xyz * vertexColor;
-#				if defined(SNOW_COVER)
 #				if defined(SEASONS)
 	[branch] if (Seasons::IsActive(Seasons::FlagGrass))
 		Seasons::ApplyFoliage(albedo, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, true);
 #				endif
+#				if defined(SNOW_COVER)
 	if (SnowCover::IsActive()) {
 #					if defined(SKYLIGHTING)
 		float snowSkyVisibility = skylightingDiffuse;

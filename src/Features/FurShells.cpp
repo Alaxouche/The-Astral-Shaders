@@ -424,7 +424,7 @@ void FurShells::LoadSettings(json& o_json)
 	settings.InertiaLengthExponent = tuning.lengthExponent;
 	settings.InertiaDroopExponent = tuning.droopExponent;
 	settings.InertiaMaxBend = tuning.maxBend;
-	settings.InertiaStrength = Util::ClampFinite(settings.InertiaStrength, 0.0f, FurInertia::MaxStrength, Settings{}.InertiaStrength);
+	settings.InertiaStrength = Util::ClampFiniteRange(settings.InertiaStrength, 0.0f, FurInertia::MaxStrength, Settings{}.InertiaStrength);
 	// The sliders clamp, a hand-edited settings file does not: 0 shells or a negative length would hide or invert all fur.
 	settings.ShellCount = std::clamp(settings.ShellCount, 1u, MaxShells);
 	settings.Length = std::clamp(settings.Length, 0.1f, 6.0f);

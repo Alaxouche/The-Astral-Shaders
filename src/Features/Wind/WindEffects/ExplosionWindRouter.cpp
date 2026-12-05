@@ -347,7 +347,7 @@ std::optional<ExplosionWindRouter::ExplosionProfile> ExplosionWindRouter::Classi
 		if (!profile)
 			continue;
 		profile->radius = std::max(profile->radius,
-			Util::ClampFinite(static_cast<float>(effect->effectItem.area), 0.0f, kMaximumRadius, 0.0f));
+			Util::ClampFiniteRange(static_cast<float>(effect->effectItem.area), 0.0f, kMaximumRadius, 0.0f));
 		profile->strength = std::max(profile->strength,
 			std::clamp(0.65f + profile->radius / 900.0f, 0.65f, 3.0f));
 		const bool nativePhysics = (result && result->nativePhysics) || profile->nativePhysics;
@@ -361,7 +361,7 @@ std::optional<ExplosionWindRouter::ExplosionProfile> ExplosionWindRouter::Classi
 ExplosionWindRouter::ExplosionProfile ExplosionWindRouter::CreateProfile(
 	RE::FormID a_identity, float a_radius, float a_force)
 {
-	const float radius = Util::ClampFinite(a_radius,
+	const float radius = Util::ClampFiniteRange(a_radius,
 		kMinimumRadius, kMaximumRadius, kMinimumRadius);
 	const float force = std::isfinite(a_force) ? std::max(a_force, 0.0f) : 0.0f;
 	const float radiusScale = std::clamp(radius / 900.0f, 0.0f, 2.0f);
@@ -477,10 +477,10 @@ void ExplosionWindRouter::EmitExplosion(const ExplosionObservation& a_observatio
 void ExplosionWindRouter::SanitizeSettings()
 {
 	const Settings defaults;
-	settings.intensity = Util::ClampFinite(settings.intensity,
+	settings.intensity = Util::ClampFiniteRange(settings.intensity,
 		kIntensityMinimum, kIntensityMaximum, defaults.intensity);
-	settings.radiusMultiplier = Util::ClampFinite(settings.radiusMultiplier,
+	settings.radiusMultiplier = Util::ClampFiniteRange(settings.radiusMultiplier,
 		kRadiusMultiplierMinimum, kRadiusMultiplierMaximum, defaults.radiusMultiplier);
-	settings.decayTime = Util::ClampFinite(settings.decayTime,
+	settings.decayTime = Util::ClampFiniteRange(settings.decayTime,
 		0.0f, WindField::kTransientImpulseMaximumDecayTime, defaults.decayTime);
 }

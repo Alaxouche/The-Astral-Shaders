@@ -18,19 +18,19 @@ uint32_t Wind::SanitizeGrassWindSpringTextureSize(uint32_t a_textureSize)
 void Wind::SanitizeGrassWindSettings(Settings& a_settings)
 {
 	const Settings defaults{};
-	a_settings.trunkWindIntensityOverride = Util::ClampFinite(a_settings.trunkWindIntensityOverride, kTrunkWindIntensityMin, kTrunkWindIntensityMax, defaults.trunkWindIntensityOverride);
-	a_settings.grassTransientBendStrength = Util::ClampFinite(a_settings.grassTransientBendStrength, kGrassWindResponseMin, kGrassWindResponseMax, defaults.grassTransientBendStrength);
-	a_settings.grassTransientFlutterHalfLife = Util::ClampFinite(a_settings.grassTransientFlutterHalfLife, kGrassTransientFlutterHalfLifeMin, kGrassTransientFlutterHalfLifeMax, defaults.grassTransientFlutterHalfLife);
-	a_settings.grassWindResponse = Util::ClampFinite(a_settings.grassWindResponse, kGrassWindResponseMin, kGrassWindResponseMax, defaults.grassWindResponse);
-	a_settings.grassWindSensitivity = Util::ClampFinite(a_settings.grassWindSensitivity, kGrassWindSensitivityMin, kGrassWindSensitivityMax, defaults.grassWindSensitivity);
-	a_settings.grassWindMaximumTilt = Util::ClampFinite(a_settings.grassWindMaximumTilt, kGrassWindMaximumTiltMin, kGrassWindMaximumTiltMax, defaults.grassWindMaximumTilt);
-	a_settings.grassWindCompressionToBend = Util::ClampFinite(a_settings.grassWindCompressionToBend, kGrassWindCompressionToBendMin, kGrassWindCompressionToBendMax, defaults.grassWindCompressionToBend);
-	a_settings.grassWindSpringFrequency = Util::ClampFinite(a_settings.grassWindSpringFrequency, kGrassWindSpringFrequencyMin, kGrassWindSpringFrequencyMax, defaults.grassWindSpringFrequency);
-	a_settings.grassWindSpringDamping = Util::ClampFinite(a_settings.grassWindSpringDamping, kGrassWindSpringDampingMin, kGrassWindSpringDampingMax, defaults.grassWindSpringDamping);
+	a_settings.trunkWindIntensityOverride = Util::ClampFiniteRange(a_settings.trunkWindIntensityOverride, kTrunkWindIntensityMin, kTrunkWindIntensityMax, defaults.trunkWindIntensityOverride);
+	a_settings.grassTransientBendStrength = Util::ClampFiniteRange(a_settings.grassTransientBendStrength, kGrassWindResponseMin, kGrassWindResponseMax, defaults.grassTransientBendStrength);
+	a_settings.grassTransientFlutterHalfLife = Util::ClampFiniteRange(a_settings.grassTransientFlutterHalfLife, kGrassTransientFlutterHalfLifeMin, kGrassTransientFlutterHalfLifeMax, defaults.grassTransientFlutterHalfLife);
+	a_settings.grassWindResponse = Util::ClampFiniteRange(a_settings.grassWindResponse, kGrassWindResponseMin, kGrassWindResponseMax, defaults.grassWindResponse);
+	a_settings.grassWindSensitivity = Util::ClampFiniteRange(a_settings.grassWindSensitivity, kGrassWindSensitivityMin, kGrassWindSensitivityMax, defaults.grassWindSensitivity);
+	a_settings.grassWindMaximumTilt = Util::ClampFiniteRange(a_settings.grassWindMaximumTilt, kGrassWindMaximumTiltMin, kGrassWindMaximumTiltMax, defaults.grassWindMaximumTilt);
+	a_settings.grassWindCompressionToBend = Util::ClampFiniteRange(a_settings.grassWindCompressionToBend, kGrassWindCompressionToBendMin, kGrassWindCompressionToBendMax, defaults.grassWindCompressionToBend);
+	a_settings.grassWindSpringFrequency = Util::ClampFiniteRange(a_settings.grassWindSpringFrequency, kGrassWindSpringFrequencyMin, kGrassWindSpringFrequencyMax, defaults.grassWindSpringFrequency);
+	a_settings.grassWindSpringDamping = Util::ClampFiniteRange(a_settings.grassWindSpringDamping, kGrassWindSpringDampingMin, kGrassWindSpringDampingMax, defaults.grassWindSpringDamping);
 	for (uint32_t index = 0; index < kGrassWindSpringQualityRangeCount; ++index) {
 		a_settings.grassWindSpringQuality[index].textureSize =
 			SanitizeGrassWindSpringTextureSize(a_settings.grassWindSpringQuality[index].textureSize);
-		a_settings.grassWindSpringQuality[index].maxDistance = Util::ClampFinite(
+		a_settings.grassWindSpringQuality[index].maxDistance = Util::ClampFiniteRange(
 			a_settings.grassWindSpringQuality[index].maxDistance,
 			kGrassWindSpringDistanceMin,
 			kGrassWindSpringDistanceMax,
@@ -40,12 +40,12 @@ void Wind::SanitizeGrassWindSettings(Settings& a_settings)
 				std::max(a_settings.grassWindSpringQuality[index].maxDistance,
 					a_settings.grassWindSpringQuality[index - 1].maxDistance);
 	}
-	a_settings.grassWindFlutterStrength = Util::ClampFinite(a_settings.grassWindFlutterStrength, kGrassWindFlutterStrengthMin, kGrassWindFlutterStrengthMax, defaults.grassWindFlutterStrength);
-	a_settings.grassWindFlutterFrequency = Util::ClampFinite(a_settings.grassWindFlutterFrequency, kGrassWindFlutterFrequencyMin, kGrassWindFlutterFrequencyMax, defaults.grassWindFlutterFrequency);
-	a_settings.grassWindFlutterGustInfluence = Util::ClampFinite(a_settings.grassWindFlutterGustInfluence, kGrassWindFlutterGustInfluenceMin, kGrassWindFlutterGustInfluenceMax, defaults.grassWindFlutterGustInfluence);
-	a_settings.grassWindFlutterWaveScale = Util::ClampFinite(a_settings.grassWindFlutterWaveScale, kGrassWindFlutterWaveScaleMin, kGrassWindFlutterWaveScaleMax, defaults.grassWindFlutterWaveScale);
+	a_settings.grassWindFlutterStrength = Util::ClampFiniteRange(a_settings.grassWindFlutterStrength, kGrassWindFlutterStrengthMin, kGrassWindFlutterStrengthMax, defaults.grassWindFlutterStrength);
+	a_settings.grassWindFlutterFrequency = Util::ClampFiniteRange(a_settings.grassWindFlutterFrequency, kGrassWindFlutterFrequencyMin, kGrassWindFlutterFrequencyMax, defaults.grassWindFlutterFrequency);
+	a_settings.grassWindFlutterGustInfluence = Util::ClampFiniteRange(a_settings.grassWindFlutterGustInfluence, kGrassWindFlutterGustInfluenceMin, kGrassWindFlutterGustInfluenceMax, defaults.grassWindFlutterGustInfluence);
+	a_settings.grassWindFlutterWaveScale = Util::ClampFiniteRange(a_settings.grassWindFlutterWaveScale, kGrassWindFlutterWaveScaleMin, kGrassWindFlutterWaveScaleMax, defaults.grassWindFlutterWaveScale);
 	for (uint32_t index = 0; index < a_settings.grassWindFlutterAmplitudeResponse.size(); ++index)
-		a_settings.grassWindFlutterAmplitudeResponse[index] = Util::ClampFinite(
+		a_settings.grassWindFlutterAmplitudeResponse[index] = Util::ClampFiniteRange(
 			a_settings.grassWindFlutterAmplitudeResponse[index], kGrassWindFlutterAmplitudeResponseMin, kGrassWindFlutterAmplitudeResponseMax,
 			defaults.grassWindFlutterAmplitudeResponse[index]);
 }

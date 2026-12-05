@@ -288,22 +288,22 @@ bool WeaponThrowVRWind::IsWeaponThrowProjectile(const RE::Projectile& a_projecti
 void WeaponThrowVRWind::SanitizeSettings()
 {
 	const Settings defaults{};
-	settings.strength = Util::ClampFinite(
+	settings.strength = Util::ClampFiniteRange(
 		settings.strength, kMinimumStrength, kMaximumStrength, defaults.strength);
-	settings.minimumSpeed = Util::ClampFinite(
+	settings.minimumSpeed = Util::ClampFiniteRange(
 		settings.minimumSpeed, kMinimumSpeed, kMaximumSpeed, defaults.minimumSpeed);
-	settings.fullStrengthSpeed = Util::ClampFinite(
+	settings.fullStrengthSpeed = Util::ClampFiniteRange(
 		settings.fullStrengthSpeed, settings.minimumSpeed, kMaximumSpeed, defaults.fullStrengthSpeed);
-	settings.radius = Util::ClampFinite(
+	settings.radius = Util::ClampFiniteRange(
 		settings.radius, kMinimumDistance, kMaximumDistance, defaults.radius);
-	settings.bowLength = Util::ClampFinite(
+	settings.bowLength = Util::ClampFiniteRange(
 		settings.bowLength, kMinimumDistance, kMaximumDistance, defaults.bowLength);
-	settings.wakeLength = Util::ClampFinite(
+	settings.wakeLength = Util::ClampFiniteRange(
 		settings.wakeLength, kMinimumDistance, kMaximumDistance, defaults.wakeLength);
-	settings.launchStrength = Util::ClampFinite(
+	settings.launchStrength = Util::ClampFiniteRange(
 		settings.launchStrength, kMinimumStrength, kMaximumStrength, defaults.launchStrength);
-	settings.impactStrength = Util::ClampFinite(
+	settings.impactStrength = Util::ClampFiniteRange(
 		settings.impactStrength, kMinimumStrength, kMaximumStrength, defaults.impactStrength);
-	settings.decayTime = Util::ClampFinite(settings.decayTime,
+	settings.decayTime = Util::ClampFiniteRange(settings.decayTime,
 		0.0f, WindField::kTransientImpulseMaximumDecayTime, defaults.decayTime);
 }

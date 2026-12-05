@@ -194,13 +194,13 @@ void FusRoDahWind::RestoreDefaultSettings()
 void FusRoDahWind::SanitizeSettings()
 {
 	const Settings defaults{};
-	settings.intensity = Util::ClampFinite(settings.intensity, kIntensityMin, kIntensityMax, defaults.intensity);
-	settings.decayTime = Util::ClampFinite(settings.decayTime, kDecayTimeMin, kDecayTimeMax, defaults.decayTime);
-	settings.distanceMultiplier = Util::ClampFinite(settings.distanceMultiplier,
+	settings.intensity = Util::ClampFiniteRange(settings.intensity, kIntensityMin, kIntensityMax, defaults.intensity);
+	settings.decayTime = Util::ClampFiniteRange(settings.decayTime, kDecayTimeMin, kDecayTimeMax, defaults.decayTime);
+	settings.distanceMultiplier = Util::ClampFiniteRange(settings.distanceMultiplier,
 		kDistanceMultiplierMin, kDistanceMultiplierMax, defaults.distanceMultiplier);
-	settings.widthMultiplier = Util::ClampFinite(settings.widthMultiplier,
+	settings.widthMultiplier = Util::ClampFiniteRange(settings.widthMultiplier,
 		kWidthMultiplierMin, kWidthMultiplierMax, defaults.widthMultiplier);
-	settings.speedMultiplier = Util::ClampFinite(settings.speedMultiplier,
+	settings.speedMultiplier = Util::ClampFiniteRange(settings.speedMultiplier,
 		kSpeedMultiplierMin, kSpeedMultiplierMax, defaults.speedMultiplier);
 }
 
