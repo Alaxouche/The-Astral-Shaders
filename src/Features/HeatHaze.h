@@ -58,6 +58,16 @@ private:
 		float seed = 0.0f;
 	};
 
+	/** @brief A fire reference's plume as last measured, reused while its 3D root and position are unchanged. */
+	struct CachedFire
+	{
+		const RE::NiAVObject* root = nullptr;
+		RE::NiPoint3 position;
+		Fire fire;
+		bool valid = false;
+		uint32_t scan = 0;
+	};
+
 	void ScanFires();
 	void SelectPlumes();
 	void Draw();
@@ -71,6 +81,8 @@ private:
 	std::vector<RE::NiBound> fireSamples;
 	std::vector<std::pair<float, uint32_t>> fireOrder;
 	std::unordered_map<RE::FormID, bool> fireBaseCache;
+	std::unordered_map<RE::FormID, CachedFire> fireRefCache;
+	uint32_t scanIndex = 0;
 	std::vector<D3D11_BOX> copyBoxes;
 
 	FrameData frameData{};

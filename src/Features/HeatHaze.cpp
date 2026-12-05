@@ -249,6 +249,7 @@ void HeatHaze::ScanFires()
 		return;
 
 	uint32_t classified = 0;
+	const uint32_t scan = ++scanIndex;
 	tes->ForEachReferenceInRange(player, settings.MaxDistance, [&](RE::TESObjectREFR* a_ref) {
 		if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted())
 			return RE::BSContainer::ForEachResult::kContinue;
@@ -263,6 +264,20 @@ void HeatHaze::ScanFires()
 		if (!root)
 			return RE::BSContainer::ForEachResult::kContinue;
 
+		// Walking a fire's 3D for its flame bounds is the expensive part of a scan, and placed fires do not move:
+		// reuse the last measurement while the reference keeps the same 3D root at the same place.
+		const auto refPosition = a_ref->GetPosition();
+		auto& entry = fireRefCache[a_ref->GetFormID()];
+		entry.scan = scan;
+		if (known && entry.root == root && entry.position == refPosition) {
+			if (entry.valid)
+				fires.push_back(entry.fire);
+			return RE::BSContainer::ForEachResult::kContinue;
+		}
+		entry.root = root;
+		entry.position = refPosition;
+		entry.valid = false;
+
 		bool hasFire = false;
 		fireSamples.clear();
 		SnowCover::CollectFireGeometry(root, false, hasFire, fireSamples);
@@ -271,7 +286,6 @@ void HeatHaze::ScanFires()
 			++classified;
 		}
 
-		const auto refPosition = a_ref->GetPosition();
 		constexpr float kUnbounded = std::numeric_limits<float>::max();
 		RE::NiPoint3 boundsMin{ kUnbounded, kUnbounded, kUnbounded };
 		RE::NiPoint3 boundsMax{ -kUnbounded, -kUnbounded, -kUnbounded };
@@ -293,9 +307,13 @@ void HeatHaze::ScanFires()
 		fire.radius = std::clamp(0.5f * std::max(boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y), kMinRadius, kMaxRadius);
 		const uint32_t formID = a_ref->GetFormID();
 		fire.seed = static_cast<float>((formID * 2654435761u) >> 20) / 4096.0f;
+		entry.fire = fire;
+		entry.valid = true;
 		fires.push_back(fire);
 		return RE::BSContainer::ForEachResult::kContinue;
 	});
+	// Forget references that left the scan range, so a root pointer freed with their 3D is never compared again.
+	std::erase_if(fireRefCache, [scan](const auto& a_entry) { return a_entry.second.scan != scan; });
 }
 
 void HeatHaze::SelectPlumes()
@@ -347,6 +365,7 @@ void HeatHaze::Prepass()
 	plumeCount = 0;
 	if (!settings.Enabled || settings.Strength <= 0.0f || globals::state->isLoadingMenuOpen) {
 		fires.clear();
+		fireRefCache.clear();
 		scanTimer = kScanInterval;
 		return;
 	}
