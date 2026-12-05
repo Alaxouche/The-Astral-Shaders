@@ -71,7 +71,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	distanceHazeFadeDistance,
 	interiorFogStrength,
 	interiorFogBrightness,
-	interiorFogTint)
+	interiorFogTint,
+	rainCurtainStrength,
+	rainCurtainSize)
 
 namespace
 {
@@ -145,6 +147,12 @@ namespace
 	constexpr double kMistShapeResponseSeconds = 10.0;
 	constexpr double kMistShapeEvolutionRate = 0.015;
 	constexpr double kMistMinimumTurnSpeed = 0.1;
+	constexpr float kRainCurtainStrengthMax = 3.0f;
+	constexpr float kRainCurtainSizeMin = 512.0f;
+	constexpr float kRainCurtainSizeMax = 16384.0f;
+	// Rain curtain drift in units per second: the floor keeps calm-weather showers moving, full wind adds the rest.
+	constexpr double kRainCurtainMinDriftSpeed = 120.0;
+	constexpr double kRainCurtainWindDriftSpeed = 900.0;
 
 	void ClampMistSettings(ExponentialHeightFog::Settings& a_settings)
 	{
@@ -154,6 +162,8 @@ namespace
 		a_settings.mistSize = ClampFinite(a_settings.mistSize, kMistSizeMin, kMistSizeMax, defaults.mistSize);
 		a_settings.mistDriftSpeed = ClampFinite(a_settings.mistDriftSpeed, 0.0f, ExponentialHeightFog::kMaxMistDriftSpeed, defaults.mistDriftSpeed);
 		a_settings.mistWindMultiplier = ClampFinite(a_settings.mistWindMultiplier, 0.0f, kMistWindMultiplierMax, defaults.mistWindMultiplier);
+		a_settings.rainCurtainStrength = ClampFinite(a_settings.rainCurtainStrength, 0.0f, kRainCurtainStrengthMax, defaults.rainCurtainStrength);
+		a_settings.rainCurtainSize = ClampFinite(a_settings.rainCurtainSize, kRainCurtainSizeMin, kRainCurtainSizeMax, defaults.rainCurtainSize);
 	}
 
 	bool CanReuseFogHistory(const ExponentialHeightFog::Settings& current, const ExponentialHeightFog::Settings& previous)
@@ -324,6 +334,7 @@ void ExponentialHeightFog::DrawSettings()
 	if (ImGui::BeginTabItem(T(TKEY("tab_mists"), "Mists"))) {
 		ImGui::BeginDisabled(settings.enabled == 0);
 		DrawMistSettings();
+		DrawRainCurtainSettings();
 		ImGui::EndDisabled();
 		ImGui::EndTabItem();
 	}
@@ -500,6 +511,34 @@ void ExponentialHeightFog::DrawMistSettings()
 	const auto driftUnits = static_cast<float>(mistDriftDistance);
 	ImGui::Text(T(TKEY("mist_movement_offset"), "Movement offset: %.1f units (%.1f m)"), driftUnits, Util::Units::GameUnitsToMeters(driftUnits));
 	ImGui::TextWrapped("%s", T(TKEY("mists_range_help"), "Range cannot extend the volumetric grid. Small pockets fade where the grid is too coarse to resolve them. Speed 0 freezes the pattern in the world."));
+}
+
+void ExponentialHeightFog::DrawRainCurtainSettings()
+{
+	const bool volumeAvailable = settings.enabled && settings.volumetricFogEnabled;
+	ImGui::SeparatorText(T(TKEY("rain_curtains"), "Rain Curtains"));
+	auto _disabled = Util::DisableGuard(!volumeAvailable);
+	ImGui::SliderFloat(T(TKEY("rain_curtain_strength"), "Rain Curtain Strength"), &settings.rainCurtainStrength, 0.0f, kRainCurtainStrengthMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("rain_curtain_strength_tooltip"), "Grey shafts of rain in the distance, beyond the falling drops, drifting with the wind. Follows the rain intensity from Wetness Effects, so it shows only while it rains. Zero turns them off. Needs Volumetric Fog."));
+	ImGui::SliderFloat(T(TKEY("rain_curtain_size"), "Rain Curtain Size"), &settings.rainCurtainSize, kRainCurtainSizeMin, kRainCurtainSizeMax, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		Util::DrawMultiLineTooltip({ T(TKEY("rain_curtain_size_tooltip"), "Width of the rain shafts and the gaps between them."), Util::Units::FormatDistance(settings.rainCurtainSize) });
+}
+
+void ExponentialHeightFog::UpdateRainCurtainDrift()
+{
+	const double now = Util::GetNowSecs();
+	const double elapsed = now - previousRainCurtainTime;
+	previousRainCurtainTime = now;
+	if (globals::state->IsPausedOrMenuOpen(RE::UI::GetSingleton()) || elapsed < 0.0 || elapsed > kMaximumAnimationFrameSeconds)
+		return;
+	const auto* sky = globals::game::sky;
+	if (!sky || !std::isfinite(sky->windAngle) || !std::isfinite(sky->windSpeed))
+		return;
+	const double speed = kRainCurtainMinDriftSpeed + kRainCurtainWindDriftSpeed * std::clamp(sky->windSpeed, 0.0f, 1.0f);
+	rainCurtainDrift[0] += std::sin(sky->windAngle) * speed * elapsed;
+	rainCurtainDrift[1] += std::cos(sky->windAngle) * speed * elapsed;
 }
 
 std::array<double, 2> ExponentialHeightFog::GetMistTargetVelocity(const Settings& frameSettings) const
@@ -1016,6 +1055,7 @@ void ExponentialHeightFog::Prepass()
 	}
 	const Settings frameSettings = GetCommonBufferData();
 	UpdateMistAnimation(frameSettings);
+	UpdateRainCurtainDrift();
 	const float fogDensity = frameSettings.useVanillaFogSettings ? frameSettings.vanillaFogDensity * frameSettings.vanillaFogStrength : frameSettings.fogDensity;
 	if (fogDensity <= 0.0f && frameSettings.fogDensity2 <= 0.0f) {
 		hasLightScatteringHistory = false;
@@ -1149,7 +1189,7 @@ void ExponentialHeightFog::Prepass()
 		nearFadeInDistanceInv
 	};
 	cb.farGridZParams = computeGridZParams(nearEndDepth, totalFarPlane, currentFarGridSize.z, quality.depthDistribution);
-	cb.farRange = { static_cast<float>(nearEndDepth), static_cast<float>(totalFarPlane), 0.0f, 0.0f };
+	cb.farRange = { static_cast<float>(nearEndDepth), static_cast<float>(totalFarPlane), static_cast<float>(rainCurtainDrift[0]), static_cast<float>(rainCurtainDrift[1]) };
 
 	cb.clipToWorld = globals::game::frameBufferCached.GetCameraViewProjUnjittered().Invert();
 

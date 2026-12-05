@@ -29,6 +29,7 @@ RWTexture3D<float4> VBufferA : register(u0);
 		extinction = ExponentialHeightFog::EvaluateHeightFogExtinction(positionWS, FrameBuffer::CameraPosAdjust.xyz);
 	}
 	extinction += ExponentialHeightFog::EvaluateNearbyMistExtinction(dispatchID, positionWS);
+	extinction += ExponentialHeightFog::EvaluateRainCurtainExtinction(positionWS);
 	float3 scattering = extinction * saturate(SharedData::exponentialHeightFogSettings.volumetricFogAlbedo.rgb) *
 	                    SharedData::exponentialHeightFogSettings.volumetricFogAlbedo.a;
 

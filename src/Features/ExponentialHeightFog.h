@@ -106,7 +106,10 @@ public:
 		float4 originalFogColorOverride = { 1.0f, 1.0f, 1.0f, 0.0f };  // rgb = replaces the weather fog colour, a = blend amount
 		float interiorFogStrength = 1.0f;
 		float interiorFogBrightness = 1.0f;
-		float2 pad5 = {};
+		// Rain curtains: grey shafts of rain on the volumetric grid past the precipitation particles, scaled by
+		// Wetness Effects' rain intensity. Zero strength turns them off.
+		float rainCurtainStrength = 0.6f;
+		float rainCurtainSize = 3072.0f;
 		float4 interiorFogTint = { 1.0f, 1.0f, 1.0f, 0.0f };
 	} settings;
 	STATIC_ASSERT_ALIGNAS_16(Settings);
@@ -148,6 +151,12 @@ private:
 	void AdvanceMistShape(double elapsed);
 	/** @brief Advances the mist drift once per frame while the world runs. */
 	void UpdateMistAnimation(const Settings& frameSettings);
+	/** @brief Advances the rain curtain drift with the outdoor wind once per frame while the world runs. */
+	void UpdateRainCurtainDrift();
+	/** @brief Draws the Rain Curtains settings on the Mists tab. */
+	void DrawRainCurtainSettings();
+	double previousRainCurtainTime = 0.0;
+	std::array<double, 2> rainCurtainDrift = {};
 
 	struct VolumetricFogCB
 	{
@@ -162,7 +171,7 @@ private:
 		DirectX::XMUINT4 farGridSizeAndFlags = {};
 		float4 farInvGridSizeAndNearFade = {};
 		float4 farGridZParams = {};
-		float4 farRange = {};  // x = far start depth, y = far end depth, zw = unused
+		float4 farRange = {};             // x = far start depth, y = far end depth, zw = rain curtain world-space drift
 		float4 mistShapeParameters = {};  // xy = pattern axis (cos, sin), z = slow evolution
 	};
 	STATIC_ASSERT_ALIGNAS_16(VolumetricFogCB);

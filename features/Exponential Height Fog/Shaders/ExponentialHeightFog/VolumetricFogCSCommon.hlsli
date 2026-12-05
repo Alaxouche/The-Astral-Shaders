@@ -15,7 +15,7 @@ cbuffer VolumetricFogCB : register(b0)
 	uint4 VolumetricFogFarGridSizeAndFlags;  // far volume (quarter lattice)
 	float4 VolumetricFogFarInvGridSizeAndNearFade;
 	float4 VolumetricFogFarGridZParams;
-	float4 VolumetricFogFarRange;  // x = far volume start depth, y = far volume end depth, zw = unused
+	float4 VolumetricFogFarRange;             // x = far volume start depth, y = far volume end depth, zw = rain curtain world-space drift
 	float4 VolumetricFogMistShapeParameters;  // xy = pattern axis (cos, sin), z = slow evolution
 };
 

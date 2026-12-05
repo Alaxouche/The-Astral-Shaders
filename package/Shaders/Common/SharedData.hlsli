@@ -596,7 +596,8 @@ namespace SharedData
 		float4 originalFogColorOverride;
 		float interiorFogStrength;
 		float interiorFogBrightness;
-		float2 pad5;
+		float rainCurtainStrength;
+		float rainCurtainSize;
 		float4 interiorFogTint;
 	};
 
