@@ -5,12 +5,16 @@
 
 /**
  * @brief Actor Snow: snow settles on characters and creatures out in a snowfall and melts away indoors,
- * near fires, in rain and in water.
+ * near fires, in rain and in water. Rain and swimming also soak them, and they dry off indoors, by a
+ * fire or under a clear sky.
  *
- * Each actor carries a snow amount integrated on the CPU from the weather and its surroundings. The
- * per-draw value travels in the fork's PerShader cbuffer (b4, ActorSnow), so a draw that is not an
- * actor only clears four floats. The Lighting shader lays a procedural snow layer on up-facing parts
- * of armour, clothes, hair and creature bodies; bare skin is left alone because snow melts on it.
+ * Each actor carries a snow amount and a wetness integrated on the CPU from the weather and its
+ * surroundings. The per-draw values travel in the fork's PerShader cbuffer (b4, ActorSnow and
+ * ActorWetness), so a draw that is not an actor only clears eight floats. The Lighting shader lays a
+ * procedural snow layer on up-facing parts of armour, clothes, hair and creature bodies (bare skin is
+ * left alone because snow melts on it), and feeds the wetness into Wetness Effects' surface state, so a
+ * wet actor keeps its darker, glossier look after leaving the rain, where the outdoor rain wetness and
+ * its sky occlusion no longer reach.
  */
 struct ActorSnow : Feature
 {
@@ -28,7 +32,8 @@ struct ActorSnow : Feature
 			{ T("feature.actor_snow.key_feature_1", "Settles first on shoulders, hoods, hair and backs, then spreads"),
 				T("feature.actor_snow.key_feature_2", "Melts indoors and near fires, turning to slush on the way"),
 				T("feature.actor_snow.key_feature_3", "Rain melts it and water washes it off"),
-				T("feature.actor_snow.key_feature_4", "Bare skin stays clear") }
+				T("feature.actor_snow.key_feature_4", "Bare skin stays clear"),
+				T("feature.actor_snow.key_feature_5", "Rain and swimming soak characters, who dry off indoors, by a fire or in the sun (needs Wetness Effects)") }
 		};
 	}
 
@@ -53,6 +58,18 @@ struct ActorSnow : Feature
 		float RainMeltTime = 60.0f;
 		/** @brief Seconds to melt completely outdoors once the snowfall stops. */
 		float ClearSkyMeltTime = 900.0f;
+		/** @brief Actors carry their own wetness from rain and water. Drawn through Wetness Effects. */
+		bool Wetness = true;
+		/** @brief Gloss and darkening of a fully soaked actor, 0 to 1. */
+		float WetnessStrength = 0.8f;
+		/** @brief Seconds of heavy rain to soak an actor through. */
+		float SoakTime = 45.0f;
+		/** @brief Seconds to dry completely indoors. */
+		float IndoorDryTime = 240.0f;
+		/** @brief Seconds to dry completely next to a fire. */
+		float FireDryTime = 25.0f;
+		/** @brief Seconds to dry completely outdoors once the rain stops. */
+		float ClearSkyDryTime = 420.0f;
 	};
 
 	Settings settings;
@@ -70,7 +87,8 @@ struct ActorSnow : Feature
 	virtual void GameLoaded() override { GameReset(); }
 
 	/**
-	 * @brief Writes the snow of the actor drawn by this pass into PerShader.ActorSnow, or zero.
+	 * @brief Writes the snow and wetness of the actor drawn by this pass into PerShader.ActorSnow and
+	 * PerShader.ActorWetness, or zero.
 	 * @param a_pass The Lighting pass about to be set up.
 	 */
 	void UpdatePermutation(RE::BSRenderPass* a_pass);
@@ -91,6 +109,7 @@ private:
 	struct ActorState
 	{
 		float amount = 0.0f;
+		float wetness = 0.0f;
 		float slush = 0.0f;
 		float ground = 0.0f;
 		double lastClock = 0.0;
@@ -99,6 +118,7 @@ private:
 		bool isNPC = false;
 		Condition condition = Condition::Clear;
 		float4 output{ 0.0f, 0.0f, 0.0f, 0.0f };
+		float4 wetOutput{ 0.0f, 0.0f, 0.0f, 0.0f };
 	};
 
 	ankerl::unordered_dense::map<RE::FormID, ActorState> actors;
@@ -113,12 +133,15 @@ private:
 	bool snowyGround = false;
 	// Debug only, not saved: every actor drawn fully covered, to tell a rendering fault from the weather rules.
 	bool debugForceSnow = false;
+	// Debug only, not saved: every actor drawn soaked.
+	bool debugForceWet = false;
 	std::uint32_t snowyActors = 0;
 	std::uint32_t snowyActorsFrame = UINT32_MAX;
 
 	void UpdateScene();
 	/** @brief Snow Cover's ground snow at the actor, 0 to 1; 0 where Snow Cover has no snow map. */
 	float GetGroundSnow(RE::Actor* a_actor) const;
-	float4 GetActorSnow(RE::Actor* a_actor);
+	/** @brief Integrates the actor's snow and wetness for this frame; both outputs land in its ActorState. */
+	const ActorState& UpdateActor(RE::Actor* a_actor);
 	bool IsNearFire(const RE::NiPoint3& a_position) const;
 };

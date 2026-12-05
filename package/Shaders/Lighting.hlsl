@@ -54,8 +54,12 @@
 float GetFurWet()
 {
 #	if defined(WETNESS_EFFECTS) && !defined(HAIR) && !defined(EYE) && !defined(LANDSCAPE)
-	// Bottle removed the per-character retained wetness Open Shaders reads here; the outdoor rain wetness stands in.
-	return SharedData::InInterior ? 0.0 : FurShells::GetWetFactor(SharedData::wetnessEffectsSettings.Wetness, true);
+	// Per-character wetness comes from Actor Snow's ActorWetness; the outdoor rain wetness covers the rest.
+	float wetness = SharedData::InInterior ? 0.0 : SharedData::wetnessEffectsSettings.Wetness;
+#		if defined(ACTOR_SNOW)
+	wetness = max(wetness, saturate(Permutation::ActorWetness.x));
+#		endif
+	return FurShells::GetWetFactor(wetness, true);
 #	else
 	return 0.0;
 #	endif
@@ -3170,6 +3174,21 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		wetnessBaseNormal = skinWetNormal;
 #		endif
 	WetnessEffects::SurfaceWetnessState wetnessState = WetnessEffects::GetSurfaceWetnessState(input.WorldPosition.xyz, wetnessRipplePosition, wetnessPuddlePosition, wetnessBaseNormal, vertexNormal.xyz, waterHeight, wetnessOcclusion, nearFactor, rainWetnessOverride, rainWetnessAdd, enableWetnessPuddleEffects, enableWetnessRainFlowEffects, attachWetnessToModel);
+
+#		if defined(ACTOR_SNOW)
+		// Actor Wetness: the water this actor carries from rain and swimming, set per draw by
+		// src/Features/ActorSnow.cpp. Applied after the surface state because that state scales by sky
+		// occlusion and is zero indoors, where a character who just came in from the rain is still wet.
+		[branch] if (Permutation::ActorWetness.x > 0.001 && SharedData::wetnessEffectsSettings.EnableWetnessEffects)
+		{
+			// Water runs off what faces down, so undersides stay a little drier; snow covering the surface holds none.
+			float actorWet = saturate(Permutation::ActorWetness.x) * saturate(Permutation::ActorWetness.y) * lerp(0.7, 1.0, saturate(vertexNormal.z * 0.5 + 0.5));
+			actorWet *= 1.0 - actorSnowFactor;
+			wetnessState.glossinessSpecular = max(wetnessState.glossinessSpecular, actorWet);
+			wetnessState.glossinessAlbedo = max(wetnessState.glossinessAlbedo, actorWet * actorWet);
+			wetnessState.roughness = WetnessEffects::GetSurfaceWetnessRoughness(wetnessState.glossinessSpecular);
+		}
+#		endif
 
 #		if defined(CS_SKIN_SHADING)
 	if (skinEnabled) {

@@ -20,7 +20,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	IndoorMeltTime,
 	FireMeltTime,
 	RainMeltTime,
-	ClearSkyMeltTime)
+	ClearSkyMeltTime,
+	Wetness,
+	WetnessStrength,
+	SoakTime,
+	IndoorDryTime,
+	FireDryTime,
+	ClearSkyDryTime)
 
 namespace
 {
@@ -38,6 +44,12 @@ namespace
 	constexpr float kGroundDusting = 0.35f;
 	// Snowfall an actor met for the first time is assumed to have been out in, as a share of full accumulation.
 	constexpr float kFirstSightMin = 0.5f;
+	// Seconds in water to soak through.
+	constexpr float kSwimSoakTime = 1.0f;
+	// Wetness a swimmer climbs out with; above the dripping-wet look the rain gives.
+	constexpr float kSwimWetness = 1.0f;
+	// Wetness steady rain holds an actor at; swimming soaks further.
+	constexpr float kRainWetness = 0.85f;
 
 	float WeatherShare(const RE::TESWeather* a_weather, RE::TESWeather::WeatherDataFlag a_flag)
 	{
@@ -136,7 +148,7 @@ float ActorSnow::GetGroundSnow(RE::Actor* a_actor) const
 	return std::isfinite(env) ? std::clamp(env, 0.0f, 1.0f) : 0.0f;
 }
 
-float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
+const ActorSnow::ActorState& ActorSnow::UpdateActor(RE::Actor* a_actor)
 {
 	const std::uint32_t frame = globals::state->frameCount;
 	if (sceneFrame != frame) {
@@ -147,7 +159,7 @@ float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 	auto [it, inserted] = actors.try_emplace(a_actor->GetFormID());
 	auto& state = it->second;
 	if (!inserted && state.frame == frame)
-		return state.output;
+		return state;
 	state.frame = frame;
 
 	const std::uint32_t hash = a_actor->GetFormID() * 2654435761u;
@@ -225,19 +237,55 @@ float4 ActorSnow::GetActorSnow(RE::Actor* a_actor)
 	}
 	if (state.output.x > 0.0f)
 		++snowyActors;
-	return state.output;
+
+	// Wetness: swimming soaks at once, rain soaks up to kRainWetness, and the actor dries indoors, by a
+	// fire or outdoors without rain. Snowfall neither wets nor dries: melting snow stands in for the sun.
+	const bool wetWanted = wanted && settings.Wetness;
+	const bool rainExposed = exposed && rainfall > 0.0f;
+	if (inserted && wetWanted) {
+		if (inWater)
+			state.wetness = kSwimWetness;
+		else if (rainExposed)
+			state.wetness = rainfall * kRainWetness;
+	}
+	float wetness = state.wetness;
+	if (!wetWanted)
+		wetness = 0.0f;
+	else if (inWater)
+		wetness += elapsed / kSwimSoakTime;
+	else if (nearFire)
+		wetness -= elapsed / settings.FireDryTime;
+	else if (interior)
+		wetness -= elapsed / settings.IndoorDryTime;
+	else if (rainExposed) {
+		const float target = rainfall * kRainWetness;
+		// Rain wets up to its level and does not dry a swimmer who climbs out above it.
+		if (wetness < target)
+			wetness = std::min(wetness + rainfall * elapsed / settings.SoakTime, target);
+	} else if (snowfall <= 0.0f)
+		wetness -= elapsed / settings.ClearSkyDryTime;
+	state.wetness = std::clamp(wetness, 0.0f, 1.0f);
+
+	if (debugForceWet && wetWanted)
+		state.wetOutput = float4(1.0f, settings.WetnessStrength, 0.0f, 0.0f);
+	else
+		state.wetOutput = state.wetness > 0.0f ? float4(state.wetness, settings.WetnessStrength, 0.0f, 0.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+	return state;
 }
 
 void ActorSnow::UpdatePermutation(RE::BSRenderPass* a_pass)
 {
-	auto& out = globals::state->permutationData.ActorSnow;
-	out = float4(0.0f, 0.0f, 0.0f, 0.0f);
+	auto& data = globals::state->permutationData;
+	data.ActorSnow = float4(0.0f, 0.0f, 0.0f, 0.0f);
+	data.ActorWetness = float4(0.0f, 0.0f, 0.0f, 0.0f);
 	if (!settings.Enabled || !a_pass || !a_pass->geometry)
 		return;
 	auto* userData = a_pass->geometry->GetUserData();
 	if (!userData || !userData->IsActor())
 		return;
-	out = GetActorSnow(static_cast<RE::Actor*>(userData));
+	const auto& state = UpdateActor(static_cast<RE::Actor*>(userData));
+	data.ActorSnow = state.output;
+	data.ActorWetness = state.wetOutput;
 }
 
 #define I18N_KEY_PREFIX "feature.actor_snow."
@@ -273,6 +321,21 @@ void ActorSnow::DrawSettings()
 		ImGui::Text("%s", T(TKEY("fire_melt_time_tooltip"), "Uses the fires Snow Cover tracks and its melt radius."));
 	ImGui::SliderFloat(T(TKEY("rain_melt_time"), "Rain Melt Time (s)"), &settings.RainMeltTime, 5.0f, 1800.0f, "%.0f");
 	ImGui::SliderFloat(T(TKEY("clear_sky_melt_time"), "Melt Time After Snowfall (s)"), &settings.ClearSkyMeltTime, 30.0f, 7200.0f, "%.0f");
+
+	ImGui::SeparatorText(T(TKEY("wetness"), "Wetness"));
+	ImGui::Checkbox(T(TKEY("wetness_enabled"), "Wet Characters"), &settings.Wetness);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("wetness_enabled_tooltip"), "Rain and swimming soak characters: darker hair and cloth, glossier skin and armour. They stay wet after going inside and dry off over time. Needs Wetness Effects."));
+	{
+		Util::DisableGuard disable(!settings.Wetness);
+		ImGui::SliderFloat(T(TKEY("wetness_strength"), "Wet Look Strength"), &settings.WetnessStrength, 0.0f, 1.0f, "%.2f");
+		ImGui::SliderFloat(T(TKEY("soak_time"), "Soak Time in Rain (s)"), &settings.SoakTime, 5.0f, 600.0f, "%.0f");
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("soak_time_tooltip"), "Seconds of heavy rain to soak a character through. Swimming soaks at once."));
+		ImGui::SliderFloat(T(TKEY("indoor_dry_time"), "Indoor Dry Time (s)"), &settings.IndoorDryTime, 10.0f, 3600.0f, "%.0f");
+		ImGui::SliderFloat(T(TKEY("fire_dry_time"), "Fire Dry Time (s)"), &settings.FireDryTime, 2.0f, 600.0f, "%.0f");
+		ImGui::SliderFloat(T(TKEY("clear_sky_dry_time"), "Dry Time After Rain (s)"), &settings.ClearSkyDryTime, 10.0f, 3600.0f, "%.0f");
+	}
 }
 
 void ActorSnow::DrawDebugSection()
@@ -311,12 +374,16 @@ void ActorSnow::DrawDebugSection()
 				break;
 			}
 			ImGui::Text(T(TKEY("debug_player_condition"), "Player condition: %s"), condition);
+			ImGui::Text(T(TKEY("debug_player_wetness"), "Player wetness: %.2f"), it->second.wetness);
 		}
 	}
 	ImGui::Checkbox(T(TKEY("debug_force_snow"), "Force Full Snow"), &debugForceSnow);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("debug_force_snow_tooltip"), "Draws every affected actor fully covered, whatever the weather. If nothing shows with this on, the problem is in the rendering, not in the weather rules. Not saved."));
-	if (Util::Button(T(TKEY("debug_clear"), "Clear All Snow")))
+	ImGui::Checkbox(T(TKEY("debug_force_wet"), "Force Soaked"), &debugForceWet);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("debug_force_wet_tooltip"), "Draws every affected actor soaked, whatever the weather. Needs Wetness Effects. Not saved."));
+	if (Util::Button(T(TKEY("debug_clear"), "Clear All Snow and Wetness")))
 		actors.clear();
 }
 
@@ -332,6 +399,11 @@ void ActorSnow::LoadSettings(json& o_json)
 	settings.FireMeltTime = Sanitize(settings.FireMeltTime, defaults.FireMeltTime, 1.0f, 600.0f);
 	settings.RainMeltTime = Sanitize(settings.RainMeltTime, defaults.RainMeltTime, 5.0f, 1800.0f);
 	settings.ClearSkyMeltTime = Sanitize(settings.ClearSkyMeltTime, defaults.ClearSkyMeltTime, 30.0f, 7200.0f);
+	settings.WetnessStrength = Sanitize(settings.WetnessStrength, defaults.WetnessStrength, 0.0f, 1.0f);
+	settings.SoakTime = Sanitize(settings.SoakTime, defaults.SoakTime, 5.0f, 600.0f);
+	settings.IndoorDryTime = Sanitize(settings.IndoorDryTime, defaults.IndoorDryTime, 10.0f, 3600.0f);
+	settings.FireDryTime = Sanitize(settings.FireDryTime, defaults.FireDryTime, 2.0f, 600.0f);
+	settings.ClearSkyDryTime = Sanitize(settings.ClearSkyDryTime, defaults.ClearSkyDryTime, 10.0f, 3600.0f);
 }
 
 void ActorSnow::SaveSettings(json& o_json)
