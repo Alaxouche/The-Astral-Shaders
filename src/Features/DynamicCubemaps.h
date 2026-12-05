@@ -154,7 +154,9 @@ public:
 	{
 		uint EnabledCreator = false;
 		uint EnabledSSR = true;
-		uint pad0[2];
+		/** @brief Deferred reflections look the cubemap up where the reflected ray meets the captured geometry. */
+		uint ParallaxCorrection = true;
+		uint pad0;
 		float4 CubemapColor{ 1.0f, 1.0f, 1.0f, 0.0f };
 	};
 

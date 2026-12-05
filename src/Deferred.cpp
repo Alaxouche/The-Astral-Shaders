@@ -430,32 +430,33 @@ void Deferred::DeferredPasses()
 		// The probe array can be missing while Skylighting is loaded (not yet created, or released on reset).
 		const bool skylightingReady = skylighting.loaded && skylighting.texProbeArray;
 		ID3D11ShaderResourceView* skylightingProbes = skylightingReady ? skylighting.texProbeArray->srv.get() : nullptr;
-		ID3D11ShaderResourceView* srvs[25]{
-			specular.SRV,                                                                         // t0  SpecularTexture
-			albedo.SRV,                                                                           // t1  AlbedoTexture
-			normalRoughness.SRV,                                                                  // t2  NormalRoughnessTexture
-			masks.SRV,                                                                            // t3  MasksTexture
-			Util::GetCurrentSceneDepthSRV(false),                                                 // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
-			dynamicCubemaps.loaded ? reflectance.SRV : nullptr,                                   // t5  ReflectanceTexture
-			dynamicCubemaps.loaded ? dynamicCubemaps.envTexture->srv.get() : nullptr,             // t6  EnvTexture
-			dynamicCubemaps.loaded ? dynamicCubemaps.envReflectionsTexture->srv.get() : nullptr,  // t7  EnvReflectionsTexture
-			dynamicCubemaps.loaded ? skylightingProbes : nullptr,                                 // t8  SkylightingProbeArray
-			ssgiOutput,                                                                           // t9  SsgiTexture / SH0
-			ssgiSH1Output,                                                                        // t10 SsgiSH1Texture
-			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,                                  // t11 EnvIBLTexture
-			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,                                  // t12 SkyIBLTexture
-			ssrOutput,                                                                            // t13 SsrTexture (Screen Space Reflections)
-			masks2.SRV,                                                                           // t14 Masks2Texture (vertexAO in .x)
-			causticLight.loaded ? causticLight.GetOutputSRV() : nullptr,                          // t15 CausticTexture (fork: Caustic Light)
-			capsuleShadows.loaded ? capsuleShadows.GetOcclusionSRV() : nullptr,                   // t16 CapsuleOcclusionTexture
-			nullptr,                                                                              // t17 (SharedData::DepthTexture)
-			skylightingReady ? skylighting.texProbeCoverage->srv.get() : nullptr,                 // t18 SkylightingProbeCoverage
-			skylightingReady ? skylighting.texZenithOcclusion->srv.get() : nullptr,               // t19 SkylightingZenithDepth
-			physSky.loaded ? physSky.texApLut->srv.get() : nullptr,                               // t20 PhysicalSky AP LUT
-			physSky.loaded ? physSky.texApShadow->srv.get() : nullptr,                            // t21 PhysicalSky AP shadow
-			physSky.loaded && physSky.texVolTr ? physSky.texVolTr->srv.get() : nullptr,           // t22 PhysicalSky cloud transmittance
-			physSky.loaded && physSky.texVolLum ? physSky.texVolLum->srv.get() : nullptr,         // t23 PhysicalSky cloud luminance
+		ID3D11ShaderResourceView* srvs[26]{
+			specular.SRV,                                                                              // t0  SpecularTexture
+			albedo.SRV,                                                                                // t1  AlbedoTexture
+			normalRoughness.SRV,                                                                       // t2  NormalRoughnessTexture
+			masks.SRV,                                                                                 // t3  MasksTexture
+			Util::GetCurrentSceneDepthSRV(false),                                                      // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
+			dynamicCubemaps.loaded ? reflectance.SRV : nullptr,                                        // t5  ReflectanceTexture
+			dynamicCubemaps.loaded ? dynamicCubemaps.envTexture->srv.get() : nullptr,                  // t6  EnvTexture
+			dynamicCubemaps.loaded ? dynamicCubemaps.envReflectionsTexture->srv.get() : nullptr,       // t7  EnvReflectionsTexture
+			dynamicCubemaps.loaded ? skylightingProbes : nullptr,                                      // t8  SkylightingProbeArray
+			ssgiOutput,                                                                                // t9  SsgiTexture / SH0
+			ssgiSH1Output,                                                                             // t10 SsgiSH1Texture
+			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,                                       // t11 EnvIBLTexture
+			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,                                       // t12 SkyIBLTexture
+			ssrOutput,                                                                                 // t13 SsrTexture (Screen Space Reflections)
+			masks2.SRV,                                                                                // t14 Masks2Texture (vertexAO in .x)
+			causticLight.loaded ? causticLight.GetOutputSRV() : nullptr,                               // t15 CausticTexture (fork: Caustic Light)
+			capsuleShadows.loaded ? capsuleShadows.GetOcclusionSRV() : nullptr,                        // t16 CapsuleOcclusionTexture
+			nullptr,                                                                                   // t17 (SharedData::DepthTexture)
+			skylightingReady ? skylighting.texProbeCoverage->srv.get() : nullptr,                      // t18 SkylightingProbeCoverage
+			skylightingReady ? skylighting.texZenithOcclusion->srv.get() : nullptr,                    // t19 SkylightingZenithDepth
+			physSky.loaded ? physSky.texApLut->srv.get() : nullptr,                                    // t20 PhysicalSky AP LUT
+			physSky.loaded ? physSky.texApShadow->srv.get() : nullptr,                                 // t21 PhysicalSky AP shadow
+			physSky.loaded && physSky.texVolTr ? physSky.texVolTr->srv.get() : nullptr,                // t22 PhysicalSky cloud transmittance
+			physSky.loaded && physSky.texVolLum ? physSky.texVolLum->srv.get() : nullptr,              // t23 PhysicalSky cloud luminance
 			physSky.loaded && physSky.texShadowVolume ? physSky.texShadowVolume->srv.get() : nullptr,  // t24 PhysicalSky shadow volume
+			dynamicCubemaps.loaded ? dynamicCubemaps.envCapturePositionTexture->srv.get() : nullptr,   // t25 EnvPositionTexture (parallax correction)
 		};
 
 		ID3D11SamplerState* samplers[]{
@@ -495,7 +496,7 @@ void Deferred::DeferredPasses()
 
 	// Clear
 	{
-		ID3D11ShaderResourceView* views[25]{};  // t0-t24, Physical Sky included
+		ID3D11ShaderResourceView* views[26]{};  // t0-t25, Physical Sky and the cubemap positions included
 		context->CSSetShaderResources(0, ARRAYSIZE(views), views);
 
 		ID3D11UnorderedAccessView* uavs[3]{ nullptr, nullptr, nullptr };

@@ -28,7 +28,8 @@ constexpr auto MIPLEVELS = 9;
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	DynamicCubemaps::Settings,
 	EnabledSSR,
-	EnabledCreator);
+	EnabledCreator,
+	ParallaxCorrection);
 
 std::vector<std::pair<std::string_view, std::string_view>> DynamicCubemaps::GetShaderDefineOptions()
 {
@@ -45,6 +46,11 @@ void DynamicCubemaps::DrawSettings()
 	recompileFlag |= ImGui::Checkbox(T(TKEY("enable_ssr"), "Enable Screen Space Reflections"), reinterpret_cast<bool*>(&settings.EnabledSSR));
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("enable_ssr_tooltip"), "Enable Screen Space Reflections on Water"));
+	}
+
+	ImGui::Checkbox(T(TKEY("parallax_correction"), "Parallax-Corrected Reflections"), reinterpret_cast<bool*>(&settings.ParallaxCorrection));
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("parallax_correction_tooltip"), "Reflections on metal, glass and wet surfaces show what really sits along the reflected ray, using the distance the cubemap captured in each direction. Most visible indoors, where the walls are close. Costs two extra texture reads per reflective pixel."));
 	}
 
 	ImGui::SeparatorText(T(TKEY("dynamic_cubemap_creator"), "Dynamic Cubemap Creator"));
@@ -128,6 +134,8 @@ void DynamicCubemaps::DrawSettings()
 void DynamicCubemaps::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	// The checkboxes write one byte of these words: keep them 0 or 1.
+	settings.ParallaxCorrection = settings.ParallaxCorrection ? 1u : 0u;
 	recompileFlag = true;
 }
 

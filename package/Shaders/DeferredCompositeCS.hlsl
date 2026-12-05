@@ -84,6 +84,38 @@ cbuffer DeferredDebugCB : register(b13)
 };
 #endif
 
+#if defined(DYNAMIC_CUBEMAPS)
+// Where the environment capture saw geometry in each direction, camera-relative in thousands of units
+// (DynamicCubemaps/UpdateCubemapCS.hlsl); zero where it saw only sky or nothing yet.
+TextureCube<float4> EnvPositionTexture : register(t25);
+
+/**
+ * Direction to look the camera-centred environment cubemap up with for a reflection leaving positionWS along R.
+ *
+ * The capture records how far away it saw geometry in each direction. Taking that distance as a sphere around
+ * the camera and intersecting the reflected ray with it finds where the reflection lands, so a mirror across
+ * the room shows the wall behind the viewer in its place instead of the wall seen from the camera. The second
+ * step reads the distance at the first estimate. Sky and uncaptured directions, and surfaces lying beyond the
+ * captured geometry, keep R.
+ */
+float3 GetParallaxCorrectedReflection(float3 positionWS, float3 R)
+{
+	float3 direction = R;
+	const float b = dot(positionWS, R);
+	const float positionDistanceSq = dot(positionWS, positionWS);
+	[unroll] for (uint i = 0; i < 2; i++)
+	{
+		const float distance = length(EnvPositionTexture.SampleLevel(LinearSampler, direction, 0).xyz) * 1000.0;
+		const float c = positionDistanceSq - distance * distance;
+		if (distance <= 0.0 || c >= 0.0)
+			break;
+		// c < 0 puts positionWS inside the sphere, so the ray always leaves it at the positive root.
+		direction = normalize(positionWS + R * (-b + sqrt(b * b - c)));
+	}
+	return direction;
+}
+#endif
+
 float GetSpecularOcclusionFromAmbientOcclusion(float NdotV, float ao, float roughness)
 {
 	return saturate(pow(abs(NdotV + ao), exp2(-16.0 * roughness - 1.0)) - 1.0 + ao);
@@ -349,6 +381,7 @@ Texture2D<float3> CausticTexture : register(t15);
 	if (any(reflectance > 0.0)) {
 		float3 V = -normalize(positionWS.xyz);
 		float3 R = reflect(-V, normalWS);
+		float3 envR = SharedData::cubemapCreatorSettings.ParallaxCorrection ? GetParallaxCorrectedReflection(positionWS.xyz, R) : R;
 
 		float roughness = 1.0 - glossiness;
 		float level = roughness * 8.0;
@@ -368,12 +401,12 @@ Texture2D<float3> CausticTexture : register(t15);
 
 #	if defined(IBL)
 			if (SharedData::iblSettings.EnableIBL) {
-				float3 envSample = EnvTexture.SampleLevel(LinearSampler, R, level);
-				float3 fullSample = EnvReflectionsTexture.SampleLevel(LinearSampler, R, level);
+				float3 envSample = EnvTexture.SampleLevel(LinearSampler, envR, level);
+				float3 fullSample = EnvReflectionsTexture.SampleLevel(LinearSampler, envR, level);
 				float3 envSpecular, skySpecular;
 
 				if (SharedData::iblSettings.DALCMode >= 2) {
-					float envLum = Color::RGBToLuminance(EnvTexture.SampleLevel(LinearSampler, R, 15));
+					float envLum = Color::RGBToLuminance(EnvTexture.SampleLevel(LinearSampler, envR, 15));
 					envSpecular = ColorManagement::SceneToLinear((envSample / max(envLum, 0.001)) * directionalAmbientColorSpecular) * SharedData::iblSettings.DALCAmount;
 					skySpecular = ColorManagement::SceneToLinear(max(0, fullSample - envSample)) * SharedData::iblSettings.SkySpecularIBLScale;
 				} else {
@@ -401,30 +434,30 @@ Texture2D<float3> CausticTexture : register(t15);
 #	endif
 			{
 #	if defined(INTERIOR)
-				float3 specularIrradiance = EnvTexture.SampleLevel(LinearSampler, R, level);
-				float specularIrradianceLuminance = Color::RGBToLuminance(EnvTexture.SampleLevel(LinearSampler, R, 15));
+				float3 specularIrradiance = EnvTexture.SampleLevel(LinearSampler, envR, level);
+				float specularIrradianceLuminance = Color::RGBToLuminance(EnvTexture.SampleLevel(LinearSampler, envR, 15));
 				specularIrradiance = (specularIrradiance / max(specularIrradianceLuminance, 0.001)) * directionalAmbientColorSpecular;
 				finalIrradiance = ColorManagement::SceneToLinear(specularIrradiance);
 #	elif defined(SKYLIGHTING)
 				float3 specularIrradianceReflections = 0.0;
 				if (skylightingSpecular > 0.0) {
-					specularIrradianceReflections = EnvReflectionsTexture.SampleLevel(LinearSampler, R, level);
-					float lum = Color::RGBToLuminance(EnvReflectionsTexture.SampleLevel(LinearSampler, R, 15));
+					specularIrradianceReflections = EnvReflectionsTexture.SampleLevel(LinearSampler, envR, level);
+					float lum = Color::RGBToLuminance(EnvReflectionsTexture.SampleLevel(LinearSampler, envR, 15));
 					specularIrradianceReflections = (specularIrradianceReflections / max(lum, 0.001)) * directionalAmbientColorSpecular;
 					specularIrradianceReflections = ColorManagement::SceneToLinear(specularIrradianceReflections);
 				}
 				float3 specularIrradiance = 0.0;
 				if (skylightingSpecular < 1.0) {
-					specularIrradiance = EnvTexture.SampleLevel(LinearSampler, R, level);
-					float lum = Color::RGBToLuminance(EnvTexture.SampleLevel(LinearSampler, R, 15));
+					specularIrradiance = EnvTexture.SampleLevel(LinearSampler, envR, level);
+					float lum = Color::RGBToLuminance(EnvTexture.SampleLevel(LinearSampler, envR, 15));
 					float dalcScaled = ColorManagement::SceneColor::ScaleByLinear(directionalAmbientColorSpecular, skylightingSpecular);
 					specularIrradiance = (specularIrradiance / max(lum, 0.001)) * dalcScaled;
 					specularIrradiance = ColorManagement::SceneToLinear(specularIrradiance);
 				}
 				finalIrradiance = lerp(specularIrradiance, specularIrradianceReflections, skylightingSpecular);
 #	else
-				float3 specularIrradiance = EnvReflectionsTexture.SampleLevel(LinearSampler, R, level);
-				float specularIrradianceLuminance = Color::RGBToLuminance(EnvReflectionsTexture.SampleLevel(LinearSampler, R, 15));
+				float3 specularIrradiance = EnvReflectionsTexture.SampleLevel(LinearSampler, envR, level);
+				float specularIrradianceLuminance = Color::RGBToLuminance(EnvReflectionsTexture.SampleLevel(LinearSampler, envR, 15));
 				specularIrradiance = (specularIrradiance / max(specularIrradianceLuminance, 0.001)) * directionalAmbientColorSpecular;
 				finalIrradiance = ColorManagement::SceneToLinear(specularIrradiance);
 #	endif
