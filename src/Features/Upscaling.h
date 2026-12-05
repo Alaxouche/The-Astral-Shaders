@@ -166,8 +166,9 @@ public:
 	// Feature interface overrides
 	/** @copydoc Feature::OnBeforeInputPoll */
 	void OnBeforeInputPoll() override;
+	/** @brief Draws the page as tabs: Upscaling, Frame Generation, NVIDIA Reflex, Neural Rendering, Backend Diagnostics. */
 	virtual void DrawSettings() override;
-	/** @brief Neural Rendering settings, drawn on their own page (NeuralRenderingMenu). */
+	/** @brief Neural Rendering settings, drawn in the Neural Rendering tab of this page. */
 	void DrawNeuralRenderingSettings();
 	/** @brief Restores only the Neural Rendering settings to their defaults. */
 	void RestoreNeuralRenderingDefaults();
@@ -328,6 +329,15 @@ public:
 	BlurResources GetBlurResources() const;
 
 private:
+	/** @brief Upscaling tab: method, preset, sharpness and DLSS model. */
+	void DrawUpscalingSettings();
+	/** @brief Frame Generation tab, with its statistics. */
+	void DrawFrameGenerationSettings();
+	/** @brief NVIDIA Reflex tab; only drawn when the adapter supports Reflex. */
+	void DrawReflexSettings();
+	/** @brief Backend Diagnostics tab: Streamline logging, DLL versions and the seam probe. */
+	void DrawBackendDiagnostics();
+
 	struct Main_UpdateJitter
 	{
 		static void thunk(RE::BSGraphics::State* a_state);

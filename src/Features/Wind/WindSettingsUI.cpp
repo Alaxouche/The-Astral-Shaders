@@ -1,3 +1,4 @@
+#include "Features/TreeWind.h"
 #include "Features/Wind.h"
 
 #include "Globals.h"
@@ -51,6 +52,11 @@ void Wind::DrawSettings()
 	}
 	DrawWindEffectsSettings();
 	DrawTreeSettings();
+	// Tree Wind sways the distant tree LOD; it has no feature list entry and lives in this tab.
+	if (auto& treeWind = globals::features::treeWind; treeWind.loaded && Util::BeginPillTabItem(std::format("{}###DistantTrees", T(TKEY("tab_distant_trees"), "Distant Trees")).c_str())) {
+		treeWind.DrawSettings();
+		Util::EndPillTabItem();
+	}
 	DrawGrassWindSettings();
 	Util::EndPillTabBar();
 }

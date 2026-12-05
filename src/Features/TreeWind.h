@@ -73,6 +73,8 @@ public:
 		return t == RE::BSShader::Type::Lighting || t == RE::BSShader::Type::Utility || t == RE::BSShader::Type::DistantTree;
 	}
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
+	/** @brief Drawn as the Distant Trees tab of the Wind page instead of its own entry. */
+	virtual bool IsInFeatureList() const override { return false; }
 	virtual inline std::string GetFeatureModLink() override { return MakeNexusModURL(MOD_ID); }
 
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override

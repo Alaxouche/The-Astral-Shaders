@@ -279,6 +279,41 @@ void Upscaling::OnBeforeInputPoll()
 
 void Upscaling::DrawSettings()
 {
+	if (!Util::BeginPillTabBar("##UpscalingTabs"))
+		return;
+
+	if (Util::BeginPillTabItem(GetDisplayName().c_str())) {
+		DrawUpscalingSettings();
+		Util::EndPillTabItem();
+	}
+
+	if (Util::BeginPillTabItem(T(TKEY("frame_generation"), "Frame Generation"))) {
+		DrawFrameGenerationSettings();
+		Util::EndPillTabItem();
+	}
+
+	const bool reflexSupported = streamline.reflexSupportedOnCurrentAdapter || streamlineDX12.reflexSupportedOnCurrentAdapter;
+	if (reflexSupported && Util::BeginPillTabItem(T(TKEY("nvidia_reflex"), "NVIDIA Reflex"))) {
+		DrawReflexSettings();
+		Util::EndPillTabItem();
+	}
+
+	// "###" keeps the tab's ID fixed while the translated label changes.
+	if (Util::BeginPillTabItem(std::format("{}###NeuralRendering", T(TKEY("tab_neural_rendering"), "Neural Rendering")).c_str())) {
+		DrawNeuralRenderingSettings();
+		Util::EndPillTabItem();
+	}
+
+	if (Util::BeginPillTabItem(T(TKEY("backend_diagnostics"), "Backend Diagnostics"))) {
+		DrawBackendDiagnostics();
+		Util::EndPillTabItem();
+	}
+
+	Util::EndPillTabBar();
+}
+
+void Upscaling::DrawUpscalingSettings()
+{
 	// Display upscaling options in the UI
 	std::vector<std::string> upscaleModes = {
 		T(TKEY("method_none"), "None"),
@@ -411,8 +446,11 @@ void Upscaling::DrawSettings()
 			}
 		}
 	}
+}
 
-	if (ImGui::TreeNodeEx(T(TKEY("frame_generation"), "Frame Generation"), ImGuiTreeNodeFlags_DefaultOpen)) {
+void Upscaling::DrawFrameGenerationSettings()
+{
+	{
 		ImGui::PushTextWrapPos(0.0f);
 
 		bool fgEnabled = settings.frameGenerationMode != 0;
@@ -545,11 +583,12 @@ void Upscaling::DrawSettings()
 		}
 
 		ImGui::PopTextWrapPos();
-		ImGui::TreePop();
 	}
+}
 
-	const bool reflexSupported = streamline.reflexSupportedOnCurrentAdapter || streamlineDX12.reflexSupportedOnCurrentAdapter;
-	if (reflexSupported && ImGui::TreeNodeEx(T(TKEY("nvidia_reflex"), "NVIDIA Reflex"), ImGuiTreeNodeFlags_DefaultOpen)) {
+void Upscaling::DrawReflexSettings()
+{
+	{
 		const bool usingDX12Reflex = UsesDLSSGFrameGen();
 		const auto& activeReflex = usingDX12Reflex ? streamlineDX12 : streamline;
 		const bool reflexAvailable = activeReflex.initialized && activeReflex.featureReflex;
@@ -623,11 +662,12 @@ void Upscaling::DrawSettings()
 
 		if (!reflexControlsAvailable)
 			ImGui::EndDisabled();
-
-		ImGui::TreePop();
 	}
+}
 
-	if (ImGui::TreeNodeEx(T(TKEY("backend_diagnostics"), "Backend Diagnostics"))) {
+void Upscaling::DrawBackendDiagnostics()
+{
+	{
 		// Streamline log level selection
 		const char* logLevels[] = {
 			T(TKEY("streamline_log_off"), "Off"),
@@ -646,11 +686,9 @@ void Upscaling::DrawSettings()
 		ImGui::Separator();
 		Util::DrawDllVersionTable(T(TKEY("ffx_dll_versions"), "AMD FidelityFX DLLs (click to open folder)"), FidelityFX::PluginDir, FidelityFX::dllVersions, "ffx_dll_versions");
 		Util::DrawDllVersionTable(T(TKEY("sl_dll_versions"), "NVIDIA Streamline DLLs (click to open folder)"), streamline.pluginDir.c_str(), Streamline::dllVersions, "sl_dll_versions");
-		ImGui::TreePop();
 	}
 
-	ImGui::TextDisabled("%s", T(TKEY("neural_rendering.moved"), "DLSS Neural Rendering has its own page in the feature list."));
-
+	ImGui::Separator();
 	if (ImGui::Button(T(TKEY("seam_probe_run"), "Run Seam Probe")))
 		SeamProbe::Rearm();
 	if (auto _tt = Util::HoverTooltipWrapper()) {

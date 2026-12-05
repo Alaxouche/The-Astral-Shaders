@@ -47,7 +47,6 @@ struct WaterCustomization;
 struct ExtendedTranslucency;
 struct ReverseZ;
 struct Upscaling;
-struct NeuralRenderingMenu;
 class Profiler;
 struct CSEditor;
 struct Effects11;
@@ -171,7 +170,6 @@ namespace globals
 		extern ExtendedTranslucency extendedTranslucency;
 		extern ReverseZ reverseZ;
 		extern Upscaling upscaling;
-		extern NeuralRenderingMenu neuralRenderingMenu;
 		extern HDRDisplay hdrDisplay;
 		extern Effects11 effects11;
 		extern DeveloperTools developerTools;

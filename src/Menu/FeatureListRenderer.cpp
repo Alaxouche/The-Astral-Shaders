@@ -740,7 +740,7 @@ std::vector<FeatureListRenderer::MenuFuncInfo> FeatureListRenderer::BuildMenuLis
 		std::vector<Feature*> pinnedFeatures;
 		for (const auto& shortName : globals::menu->GetPinnedFeatures()) {
 			const auto it = std::ranges::find_if(featureList, [&shortName](Feature* feat) { return feat->GetShortName() == shortName; });
-			if (it != featureList.end() && (*it)->IsInMenu() && (*it)->loaded && (*it)->GetCategory() != FeatureCategories::kUtility)
+			if (it != featureList.end() && (*it)->IsInFeatureList() && (*it)->loaded && (*it)->GetCategory() != FeatureCategories::kUtility)
 				pinnedFeatures.push_back(*it);
 		}
 		if (!pinnedFeatures.empty()) {
@@ -760,7 +760,7 @@ std::vector<FeatureListRenderer::MenuFuncInfo> FeatureListRenderer::BuildMenuLis
 	std::vector<Feature*> settingsFreeFeatures;
 	const bool alphabetical = globals::menu->GetSettings().FeatureListSort == Menu::FeatureSortMode::Alphabetical;
 	for (Feature* feat : sortedFeatureList) {
-		if (!feat->IsInMenu() || !feat->loaded || feat->GetCategory() == FeatureCategories::kUtility)
+		if (!feat->IsInFeatureList() || !feat->loaded || feat->GetCategory() == FeatureCategories::kUtility)
 			continue;
 		if (!feat->HasSettings())
 			settingsFreeFeatures.push_back(feat);
