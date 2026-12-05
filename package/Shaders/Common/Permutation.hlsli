@@ -143,7 +143,8 @@ namespace Permutation
 		// Actor Snow: x amount, y pattern seed, z slush, w strength; zero off actors.
 		float4 ActorSnow;
 
-		// Actor Wetness: x wetness 0 to 1, y strength, zw unused; zero off actors and on dry ones.
+		// Actor Wetness: x whole-body wetness 0 to 1, y strength, z absolute world height of the waded
+		// waterline, w wetness below it; zero off actors and on dry ones.
 		float4 ActorWetness;
 
 		// Wind (Open Shaders layout), mirrors State::PermutationCB.

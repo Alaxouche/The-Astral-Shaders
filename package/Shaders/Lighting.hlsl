@@ -3179,11 +3179,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// Actor Wetness: the water this actor carries from rain and swimming, set per draw by
 		// src/Features/ActorSnow.cpp. Applied after the surface state because that state scales by sky
 		// occlusion and is zero indoors, where a character who just came in from the rain is still wet.
-		[branch] if (Permutation::ActorWetness.x > 0.001 && SharedData::wetnessEffectsSettings.EnableWetnessEffects)
+		[branch] if ((Permutation::ActorWetness.x > 0.001 || Permutation::ActorWetness.w > 0.001) && SharedData::wetnessEffectsSettings.EnableWetnessEffects)
 		{
 			// Water runs off what faces down, so undersides stay a little drier; snow covering the surface holds none.
-			float actorWet = saturate(Permutation::ActorWetness.x) * saturate(Permutation::ActorWetness.y) * lerp(0.7, 1.0, saturate(vertexNormal.z * 0.5 + 0.5));
-			actorWet *= 1.0 - actorSnowFactor;
+			float actorWet = saturate(Permutation::ActorWetness.x) * lerp(0.7, 1.0, saturate(vertexNormal.z * 0.5 + 0.5));
+			// Water the actor waded through soaks everything below the deepest line it reached (z, absolute world
+			// height), with a few units of wicking above it.
+			float actorPixelZ = input.WorldPosition.z + FrameBuffer::CameraPosAdjust.z;
+			actorWet = max(actorWet, saturate(Permutation::ActorWetness.w) * smoothstep(-4.0, 4.0, Permutation::ActorWetness.z - actorPixelZ));
+			actorWet *= saturate(Permutation::ActorWetness.y) * (1.0 - actorSnowFactor);
 			wetnessState.glossinessSpecular = max(wetnessState.glossinessSpecular, actorWet);
 			wetnessState.glossinessAlbedo = max(wetnessState.glossinessAlbedo, actorWet * actorWet);
 			wetnessState.roughness = WetnessEffects::GetSurfaceWetnessRoughness(wetnessState.glossinessSpecular);

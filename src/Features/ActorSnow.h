@@ -110,6 +110,10 @@ private:
 	{
 		float amount = 0.0f;
 		float wetness = 0.0f;
+		/** Height above the feet of the deepest water waded through since the legs were last dry. */
+		float waterline = 0.0f;
+		/** Wetness below the waterline, 0..1; soaks while wading and dries like the whole-body wetness. */
+		float wadeWetness = 0.0f;
 		float slush = 0.0f;
 		float ground = 0.0f;
 		double lastClock = 0.0;
@@ -141,6 +145,8 @@ private:
 	void UpdateScene();
 	/** @brief Snow Cover's ground snow at the actor, 0 to 1; 0 where Snow Cover has no snow map. */
 	float GetGroundSnow(RE::Actor* a_actor) const;
+	/** @brief Depth of the water the actor stands in, clamped to a_maxDepth; 0 out of any water volume. */
+	static float GetWadeDepth(RE::Actor* a_actor, float a_maxDepth);
 	/** @brief Integrates the actor's snow and wetness for this frame; both outputs land in its ActorState. */
 	const ActorState& UpdateActor(RE::Actor* a_actor);
 	bool IsNearFire(const RE::NiPoint3& a_position) const;

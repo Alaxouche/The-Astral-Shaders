@@ -590,8 +590,9 @@ public:
 		// zero when the draw is not an actor or it carries no snow.
 		float4 ActorSnow;
 
-		// Actor Wetness: water the actor being drawn carries (x wetness 0 to 1, y strength, zw unused);
-		// zero when the draw is not an actor or it is dry.
+		// Actor Wetness: water the actor being drawn carries (x whole-body wetness 0 to 1, y strength,
+		// z absolute world height of the waded waterline, w wetness below it); zero when the draw is not
+		// an actor or it is dry.
 		float4 ActorWetness;
 
 		// Wind (Open Shaders layout), mirrored in PerShader in Permutation.hlsli. The global wind

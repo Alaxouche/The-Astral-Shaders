@@ -50,6 +50,8 @@ namespace
 	constexpr float kSwimWetness = 1.0f;
 	// Wetness steady rain holds an actor at; swimming soaks further.
 	constexpr float kRainWetness = 0.85f;
+	// Waterline of a swimmer above the feet, in game units: above any actor's head, so the whole body is soaked.
+	constexpr float kSwimWaterline = 1024.0f;
 
 	float WeatherShare(const RE::TESWeather* a_weather, RE::TESWeather::WeatherDataFlag a_flag)
 	{
@@ -146,6 +148,18 @@ float ActorSnow::GetGroundSnow(RE::Actor* a_actor) const
 		return 0.0f;
 	const float env = globals::features::snowCover.GetEnvironmentSnowAmount(a_actor->GetPosition());
 	return std::isfinite(env) ? std::clamp(env, 0.0f, 1.0f) : 0.0f;
+}
+
+float ActorSnow::GetWadeDepth(RE::Actor* a_actor, float a_maxDepth)
+{
+	// The water system sets currentWaterType and relevantWaterHeight while the reference overlaps a water volume.
+	// Not TESObjectREFR::GetWaterHeight: with no volume it falls back to the cell's water plane, which lies above
+	// dry ground in many cells.
+	const auto* loaded = a_actor->loadedData;
+	if (!loaded || !loaded->currentWaterType)
+		return 0.0f;
+	const float depth = loaded->relevantWaterHeight - a_actor->GetPositionZ();
+	return std::isfinite(depth) && depth > 0.0f ? std::min(depth, a_maxDepth) : 0.0f;
 }
 
 const ActorSnow::ActorState& ActorSnow::UpdateActor(RE::Actor* a_actor)
@@ -266,10 +280,34 @@ const ActorSnow::ActorState& ActorSnow::UpdateActor(RE::Actor* a_actor)
 		wetness -= elapsed / settings.ClearSkyDryTime;
 	state.wetness = std::clamp(wetness, 0.0f, 1.0f);
 
+	// Wading soaks the body up to the water: the line stays at the deepest water reached until those parts dry,
+	// so a character who crossed a river walks on with wet legs. A swimmer is soaked to the top.
+	const float wade = !wetWanted ? 0.0f : (inWater ? kSwimWaterline : GetWadeDepth(a_actor, kSwimWaterline));
+	if (!wetWanted) {
+		state.wadeWetness = 0.0f;
+	} else if (wade > 0.0f) {
+		state.waterline = state.wadeWetness > 0.0f ? std::max(state.waterline, wade) : wade;
+		state.wadeWetness = std::min(state.wadeWetness + elapsed / kSwimSoakTime, 1.0f);
+	} else if (state.wadeWetness > 0.0f) {
+		float dryTime = 0.0f;
+		if (nearFire)
+			dryTime = settings.FireDryTime;
+		else if (interior)
+			dryTime = settings.IndoorDryTime;
+		else if (!rainExposed && snowfall <= 0.0f)
+			dryTime = settings.ClearSkyDryTime;
+		if (dryTime > 0.0f)
+			state.wadeWetness = std::max(state.wadeWetness - elapsed / dryTime, 0.0f);
+	}
+	if (state.wadeWetness <= 0.0f)
+		state.waterline = 0.0f;
+
 	if (debugForceWet && wetWanted)
 		state.wetOutput = float4(1.0f, settings.WetnessStrength, 0.0f, 0.0f);
+	else if (state.wetness > 0.0f || state.wadeWetness > 0.0f)
+		state.wetOutput = float4(state.wetness, settings.WetnessStrength, a_actor->GetPositionZ() + state.waterline, state.wadeWetness);
 	else
-		state.wetOutput = state.wetness > 0.0f ? float4(state.wetness, settings.WetnessStrength, 0.0f, 0.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+		state.wetOutput = float4(0.0f, 0.0f, 0.0f, 0.0f);
 	return state;
 }
 
@@ -325,7 +363,7 @@ void ActorSnow::DrawSettings()
 	ImGui::SeparatorText(T(TKEY("wetness"), "Wetness"));
 	ImGui::Checkbox(T(TKEY("wetness_enabled"), "Wet Characters"), &settings.Wetness);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", T(TKEY("wetness_enabled_tooltip"), "Rain and swimming soak characters: darker hair and cloth, glossier skin and armour. They stay wet after going inside and dry off over time. Needs Wetness Effects."));
+		ImGui::Text("%s", T(TKEY("wetness_enabled_tooltip"), "Rain and swimming soak characters, and wading soaks them up to the water line: darker hair and cloth, glossier skin and armour. They stay wet after going inside and dry off over time. Needs Wetness Effects."));
 	{
 		Util::DisableGuard disable(!settings.Wetness);
 		ImGui::SliderFloat(T(TKEY("wetness_strength"), "Wet Look Strength"), &settings.WetnessStrength, 0.0f, 1.0f, "%.2f");
@@ -375,6 +413,7 @@ void ActorSnow::DrawDebugSection()
 			}
 			ImGui::Text(T(TKEY("debug_player_condition"), "Player condition: %s"), condition);
 			ImGui::Text(T(TKEY("debug_player_wetness"), "Player wetness: %.2f"), it->second.wetness);
+			ImGui::Text(T(TKEY("debug_player_wade"), "Waded wetness: %.2f up to %.0f units"), it->second.wadeWetness, it->second.waterline);
 		}
 	}
 	ImGui::Checkbox(T(TKEY("debug_force_snow"), "Force Full Snow"), &debugForceSnow);
