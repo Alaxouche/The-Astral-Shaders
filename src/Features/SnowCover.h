@@ -332,6 +332,21 @@ public:
 
 	ankerl::unordered_dense::map<RE::FormID, bool> buildingBaseCache;
 
+	/**
+	 * @brief Per-geometry result of BSLightingShader_Setup's classification (NoSnow, NoFoliageTint, SnowRooftop,
+	 * SnowLODTree bits). The inputs (reference, name, base object, BSX flags) do not change while a geometry is
+	 * alive, so the hook classifies each geometry once instead of on every draw. An entry is trusted only while
+	 * its reference and name pointers still match and its key matches the settings it was computed under.
+	 */
+	struct GeometryClass
+	{
+		const void* reference = nullptr;
+		const char* name = nullptr;
+		uint32_t key = 0;
+		uint32_t bits = 0;
+	};
+	ankerl::unordered_dense::map<const RE::BSGeometry*, GeometryClass> geometryClassCache;
+
 	struct Hooks
 	{
 		struct BSLightingShader_SetupGeometry

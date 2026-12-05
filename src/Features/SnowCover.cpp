@@ -702,6 +702,7 @@ void SnowCover::Reload()
 
 	whitelist = FormIdParser::parseTriNameFile(whitelist_path);
 	blacklist = FormIdParser::parseTriNameFile(blacklist_path);
+	geometryClassCache.clear();
 
 	json config;
 	try {
@@ -1234,13 +1235,41 @@ bool SnowCover::IsSnowFree(RE::BSRenderPass* a_pass, uint32_t a_descriptor, uint
 
 void SnowCover::BSLightingShader_Setup(RE::BSRenderPass* a_pass)
 {
-	auto state = globals::state;
-	auto userData = a_pass->geometry->GetUserData();
-	auto name = a_pass->geometry->name.c_str();
-	// Hash once per pass; fnv_hash dereferences unguarded and BSFixedString::c_str() can be null.
-	const uint64_t nameHash = name ? FormIdParser::fnv_hash(name) : 0;
+	using Extra = State::ExtraShaderDescriptors;
+	constexpr uint kClassBits = (uint)Extra::NoSnow | (uint)Extra::NoFoliageTint | (uint)Extra::SnowRooftop | (uint)Extra::SnowLODTree;
+	// A cached class is recomputed after this many frames, which bounds how long a reference that starts or stops
+	// moving (picked up, knocked over) keeps its old snow state.
+	constexpr uint32_t kClassMaxAgeFrames = 64;
+	constexpr size_t kClassCacheLimit = 32768;
+
+	auto& extra = globals::state->permutationData.ExtraShaderDescriptor;
+	auto* geometry = a_pass->geometry;
+	auto userData = geometry->GetUserData();
+	auto name = geometry->name.c_str();
+	const uint32_t frame = globals::state->frameCount & 0x1FFFFFFFu;  // stored above the 3 settings bits
+	const uint32_t settingsKey = (settings.AffectHavok ? 1u : 0u) | (settings.AffectFloraTint ? 2u : 0u) | (settings.RooftopSnow > 0.0f ? 4u : 0u);
+
+	if (const auto cached = geometryClassCache.find(geometry); cached != geometryClassCache.end()) {
+		const auto& entry = cached->second;
+		if (entry.reference == userData && entry.name == name && (entry.key & 7u) == settingsKey && ((frame - (entry.key >> 3)) & 0x1FFFFFFFu) < kClassMaxAgeFrames) {
+			extra = (extra & ~kClassBits) | entry.bits;
+			return;
+		}
+	}
+
+	// Hashed at most once per pass, and only when a name list is consulted.
+	// fnv_hash dereferences unguarded and BSFixedString::c_str() can be null.
+	std::optional<uint64_t> nameHashCache;
+	const auto nameHash = [&]() {
+		if (!nameHashCache)
+			nameHashCache = FormIdParser::fnv_hash(name);
+		return *nameHashCache;
+	};
+	const auto inList = [&](const std::unordered_set<std::uint64_t>& a_list) {
+		return name && !a_list.empty() && a_list.contains(nameHash());
+	};
 	static const RE::BSFixedString bsxKey{ "BSX" };
-	const auto* bsxFlags = a_pass->geometry->GetExtraData<RE::BSXFlags>(bsxKey);
+	const auto* bsxFlags = geometry->GetExtraData<RE::BSXFlags>(bsxKey);
 	const bool hasAnimation = bsxFlags && (bsxFlags->value & 2) != 0;
 	auto* baseObject = userData ? userData->GetObjectReference() : nullptr;
 	int canBeMoved = -1;
@@ -1249,31 +1278,26 @@ void SnowCover::BSLightingShader_Setup(RE::BSRenderPass* a_pass)
 			canBeMoved = userData->CanBeMoved() ? 1 : 0;
 		return canBeMoved == 1;
 	};
-	if ((hasAnimation || (userData && ((baseObject && baseObject->IsBoundAnimObject()) || movable()))) && !(name && whitelist.contains(nameHash))) {
-		if (settings.AffectHavok && userData && userData->formType != RE::FormType::ActorCharacter && movable())
-			state->permutationData.ExtraShaderDescriptor &= ~(uint)State::ExtraShaderDescriptors::NoSnow;
-		else
-			state->permutationData.ExtraShaderDescriptor |= (uint)State::ExtraShaderDescriptors::NoSnow;
-	} else if (name && blacklist.contains(nameHash)) {
-		state->permutationData.ExtraShaderDescriptor |= (uint)State::ExtraShaderDescriptors::NoSnow;
-	} else {
-		state->permutationData.ExtraShaderDescriptor &= ~(uint)State::ExtraShaderDescriptors::NoSnow;
+
+	uint bits = 0;
+	if ((hasAnimation || (userData && ((baseObject && baseObject->IsBoundAnimObject()) || movable()))) && !inList(whitelist)) {
+		if (!(settings.AffectHavok && userData && userData->formType != RE::FormType::ActorCharacter && movable()))
+			bits |= (uint)Extra::NoSnow;
+	} else if (inList(blacklist)) {
+		bits |= (uint)Extra::NoSnow;
 	}
-
 	if (!settings.AffectFloraTint && IsHarvestableFlora(userData))
-		state->permutationData.ExtraShaderDescriptor |= (uint)State::ExtraShaderDescriptors::NoFoliageTint;
-	else
-		state->permutationData.ExtraShaderDescriptor &= ~(uint)State::ExtraShaderDescriptors::NoFoliageTint;
-
+		bits |= (uint)Extra::NoFoliageTint;
 	if (settings.RooftopSnow > 0.0f && IsBuilding(userData))
-		state->permutationData.ExtraShaderDescriptor |= (uint)State::ExtraShaderDescriptors::SnowRooftop;
-	else
-		state->permutationData.ExtraShaderDescriptor &= ~(uint)State::ExtraShaderDescriptors::SnowRooftop;
-
+		bits |= (uint)Extra::SnowRooftop;
 	if (!userData && IsObjectLODTree(name, a_pass->shaderProperty))
-		state->permutationData.ExtraShaderDescriptor |= (uint)State::ExtraShaderDescriptors::SnowLODTree;
-	else
-		state->permutationData.ExtraShaderDescriptor &= ~(uint)State::ExtraShaderDescriptors::SnowLODTree;
+		bits |= (uint)Extra::SnowLODTree;
+
+	extra = (extra & ~kClassBits) | bits;
+
+	if (geometryClassCache.size() >= kClassCacheLimit)
+		geometryClassCache.clear();
+	geometryClassCache.insert_or_assign(geometry, GeometryClass{ userData, name, settingsKey | (frame << 3), bits });
 }
 
 bool SnowCover::IsBuilding(RE::TESObjectREFR* a_ref)
