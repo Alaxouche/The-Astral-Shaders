@@ -317,7 +317,9 @@ void State::Draw()
 		if (currentShader && globals::features::interiorSun.loaded)
 			globals::features::interiorSun.OnDraw();
 
-		if (globals::features::performanceOverlay.loaded && globals::features::performanceOverlay.IsOverlayVisible())
+		// The Profiling page keeps the profiler active and exports these counters to CSV, so count draws for it
+		// too, not only while the overlay is up.
+		if ((globals::features::performanceOverlay.loaded && globals::features::performanceOverlay.IsOverlayVisible()) || globals::profiler->IsActive())
 			Debug();
 
 		// Active Shaders counts draws per frame whether or not the performance overlay is up
