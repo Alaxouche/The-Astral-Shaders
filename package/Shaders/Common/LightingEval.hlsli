@@ -180,6 +180,12 @@ void EvaluateLighting(DirectContext context, MaterialProperties material,
 	const float NdotL = dot(context.worldNormal, context.lightDir);
 	float3 diffuseLightColor = context.lightColor * context.detailedShadow;
 	lightingOutput.diffuse = (LightDisk::DiffuseCosine(NdotL, context.lightDisk) * diffuseLightColor + EvaluateSoftLighting(context, material, NdotL)) * Color::BRDFScale;
+#	if defined(TREE_ANIM)
+	[branch] if (SharedData::foliageLightingSettings.EnableFoliageScattering != 0)
+	{
+		lightingOutput.transmission += material.BaseColor * GetFoliageTransmission(NdotL, dot(context.viewDir, context.lightDir), context.lightDisk) * diffuseLightColor * Color::BRDFScale;
+	}
+#	endif
 #	if defined(HAIR) && defined(HAIR_BACKLIGHTING)
 	HairBacklighting::AddDirectLight(lightingOutput, context, tbnTr[2], material.BaseColor);
 #	endif

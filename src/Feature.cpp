@@ -17,6 +17,7 @@
 #include "Features/ExtendedTranslucency.h"
 #include "Features/FurShells.h"
 #include "Features/GrassCollision.h"
+#include "Features/FoliageLighting.h"
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/HDRDisplay.h"
@@ -230,6 +231,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 	static std::vector<Feature*> features = {
 		&globals::features::truePBR,
 		&globals::features::volumetricShadows,
+		&globals::features::foliageLighting,
 		&globals::features::grassLighting,
 		&globals::features::grassCollision,
 		&globals::features::grassOptimizations,

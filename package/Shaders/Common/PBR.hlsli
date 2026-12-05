@@ -266,6 +266,35 @@ namespace PBR
 #endif
 	}
 
+	void ApplyFoliageScattering(inout DirectLightingOutput lightingOutput, DirectContext context, MaterialProperties material, float3 scatteringThroughput)
+	{
+#if defined(TREE_ANIM)
+		float NdotL = dot(context.worldNormal, context.lightDir);
+		float VdotL = dot(context.viewDir, context.lightDir);
+		float3 detailedLightColor = context.lightColor * context.detailedShadow;
+		[branch] if (SharedData::foliageLightingSettings.EnableFoliageScattering != 0)
+		{
+			// Deliberately do not use material thickness here. Foliage geometry is
+			// commonly flagged as subsurface with a baked thickness of 1, and wind
+			// deformation invalidates any thickness assumption. Use only the current
+			// normal/light/view angles and base color.
+			float foliageTransmission = LightDisk::DiffuseCosine(-NdotL, context.lightDisk) * BRDF::Diffuse_Lambert();
+			foliageTransmission += GetFoliageTransmission(NdotL, VdotL, context.lightDisk);
+			lightingOutput.transmission += material.BaseColor * foliageTransmission * detailedLightColor * scatteringThroughput;
+		}
+#endif
+	}
+
+	void ApplyFoliageAmbientBoost(inout IndirectLobeWeights lobeWeights, MaterialProperties material)
+	{
+#if defined(TREE_ANIM)
+		// This is intentionally additive and AO-independent: it restores a small
+		// amount of indirect ambient response for foliage after the AO adjustment.
+		[branch] if (SharedData::foliageLightingSettings.EnableFoliageAmbientBoost != 0)
+			lobeWeights.diffuse += material.BaseColor * SharedData::foliageLightingSettings.FoliageAmbientAmount;
+#endif
+	}
+
 	void GetDirectLightInput(out DirectLightingOutput lightingOutput, DirectContext context, MaterialProperties material, float3x3 tbnTr, float2 uv)
 	{
 		lightingOutput = (DirectLightingOutput)0;
@@ -275,6 +304,7 @@ namespace PBR
 			// Direct diffuse receives BaseColor at the call site.
 			ThinSurface surface = CreateThinSurface(material, saturate(abs(dot(context.worldNormal, context.viewDir))), true, false);
 			GetDirectLightInputThinSurface(lightingOutput, context, material, surface, true, 0.0f, mul(tbnTr, context.halfVector));
+			ApplyFoliageScattering(lightingOutput, context, material, (1.0f - surface.specularAlbedo) * Color::LinearToPBRMaterial((1.0f - material.Fuzz.weightedAlbedo).xxx));
 			[branch] if (SharedData::truePBRSettings.EnableMicroShadows != 0)
 			{
 				float microShadow = lerp(1.0f, ApproximateDirectOcculusion(material.AO, dot(context.worldNormal, context.lightDir)), SharedData::truePBRSettings.MicroShadowStrength);
@@ -347,6 +377,9 @@ namespace PBR
 
 			lightingOutput.diffuse += detailedLightColor * max(LightDisk::DiffuseCosine(NdotL, context.lightDisk), EPSILON_DOT_CLAMP) * BRDF::Diffuse_Lambert() * kD;
 			lightingOutput.specular += Fr * material.DirectSpecularEnergyCompensation * detailedLightColor * specularNdotL;
+#if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
+			ApplyFoliageScattering(lightingOutput, context, material, kD);
+#endif
 
 #if defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
 #	if !defined(TREE_ANIM)
@@ -435,7 +468,7 @@ namespace PBR
 			ThinSurface surface = CreateThinSurface(material, NdotV, true);
 
 			GetIndirectLobeWeightsThinSurface(lobeWeights, context, material, surface);
-
+			ApplyFoliageAmbientBoost(lobeWeights, material);
 			return;
 		}
 #endif
@@ -506,6 +539,7 @@ namespace PBR
 
 		// Apply ambient occlusion with multi-bounce approximation
 		lobeWeights.diffuse *= MultiBounceAO(material.BaseColor, material.AO);
+		ApplyFoliageAmbientBoost(lobeWeights, material);
 		float alpha = material.Roughness * material.Roughness;
 		lobeWeights.specular *= SpecularOcclusion(NdotV, alpha, material.AO);
 		[branch] if (SharedData::truePBRSettings.EnableHorizonOcclusion != 0)

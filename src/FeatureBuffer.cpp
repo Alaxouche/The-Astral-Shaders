@@ -20,6 +20,7 @@
 #include "Features/NightEye.h"
 #include "Features/PhysicalSky.h"
 #include "Features/ProceduralLightning.h"
+#include "Features/FoliageLighting.h"
 #include "Features/LivingWindows.h"
 #include "Features/Wind/Wind.h"
 #include "Features/ProceduralNightSky.h"
@@ -116,5 +117,6 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::proceduralLightning.GetCommonBufferData(),
 		globals::features::snowCover.ice.GetCommonBufferData(),
 		globals::features::wind.GetCommonBufferData(),  // Open Shaders foliage group after the fork tail
-		globals::features::grassCollision.GetCommonBufferData());
+		globals::features::grassCollision.GetCommonBufferData(),
+		globals::features::foliageLighting.GetCommonBufferData());  // after Grass Collision, as in SharedData.hlsli
 }

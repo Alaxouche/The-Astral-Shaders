@@ -80,6 +80,8 @@ public:
 		// Astral, keep on syncs: grass has no puddles, so the whole rain wetness darkens it and left it near black
 		// in a downpour. Scales that darkening; 1 is upstream's.
 		float GrassWetnessDarkening = 0.3f;
+		// Roughness rain pulls grass towards (Open Shaders grass wet roughness).
+		float GrassWetnessRoughness = 0.12f;
 	};
 
 	struct alignas(16) PerFrame
@@ -90,12 +92,12 @@ public:
 		float Wetness;
 		float PuddleWetness;
 		Settings settings;
-		uint pad0[2];
+		uint pad0;
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 	bool rainFlowLatched = false;
 	bool rainFlowAtBoot = false;
-	static_assert(sizeof(Settings) == 152);
+	static_assert(sizeof(Settings) == 156);
 	static_assert(offsetof(PerFrame, settings) == 80);
 	static_assert(sizeof(PerFrame) == 240);
 

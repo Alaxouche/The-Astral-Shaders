@@ -48,7 +48,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WallRainDarkening,
 	EnableWallRain,
 	WallRainTrailLength,
-	GrassWetnessDarkening)
+	GrassWetnessDarkening,
+	GrassWetnessRoughness)
 
 bool WetnessEffects::IsRainFlowCompiled()
 {
@@ -86,6 +87,7 @@ static void SanitizeWallRainSettings(WetnessEffects::Settings& settings)
 static void SanitizeGrassSettings(WetnessEffects::Settings& settings)
 {
 	settings.GrassWetnessDarkening = std::isfinite(settings.GrassWetnessDarkening) ? std::clamp(settings.GrassWetnessDarkening, 0.0f, 1.0f) : WetnessEffects::Settings{}.GrassWetnessDarkening;
+	settings.GrassWetnessRoughness = std::isfinite(settings.GrassWetnessRoughness) ? std::clamp(settings.GrassWetnessRoughness, 0.05f, 0.5f) : WetnessEffects::Settings{}.GrassWetnessRoughness;
 }
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -522,6 +524,7 @@ void WetnessEffects::DrawSettings()
 		ImGui::SliderFloat(T(TKEY("grass_wet_darkening"), "Grass Wet Darkening"), &settings.GrassWetnessDarkening, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("%s", T(TKEY("grass_wet_darkening_tooltip"), "How much rain darkens grass. 1 is the full darkening, 0 keeps its dry colour."));
+		ImGui::SliderFloat(T(TKEY("grass_wet_roughness"), "Grass Wet Roughness"), &settings.GrassWetnessRoughness, 0.05f, 0.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
 		ImGui::SliderFloat(T(TKEY("puddle_wetness"), "Puddle Wetness"), &settings.MaxPuddleWetness, 0.0f, 6.0f);
 		if (ImGui::IsItemDeactivatedAfterEdit())

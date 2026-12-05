@@ -11,7 +11,7 @@ public:
 	virtual inline std::string_view GetShaderDefineName() override { return "GRASS_LIGHTING"; }
 	/** @brief Returns true only for Grass shader type. */
 	virtual bool HasShaderDefine(RE::BSShader::Type shaderType) override { return shaderType == RE::BSShader::Type::Grass; };
-	virtual std::string_view GetCategory() const override { return FeatureCategories::kGrass; }
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kFoliage; }
 
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
@@ -30,6 +30,7 @@ public:
 		float SubsurfaceScatteringAmount = 1.0f;
 		uint OverrideComplexGrassSettings = false;
 		float BasicGrassBrightness = 1.0f;
+		uint EnableWrappedLighting = false;
 		float ComplexGrassThreshold = 0.03f;
 		// Only consumed by the GRASS_OPTIMIZATIONS permutation, for grass drawn with an LOD mesh.
 		float MidLODBrightness = 1.0f;
@@ -38,22 +39,18 @@ public:
 		float SubsurfaceBalance = 1.0f;
 		float CanopyOcclusion = 0.5f;
 		float ClumpShading = 0.5f;
+		uint EnableNewLightingModel = false;
+		float2 pad1;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Settings);
-	static_assert(sizeof(Settings) == 48);
-	static_assert(offsetof(Settings, PBRWrappedLightingAmount) == 32);
-	static_assert(offsetof(Settings, SubsurfaceBalance) == 36);
-	static_assert(offsetof(Settings, CanopyOcclusion) == 40);
-	static_assert(offsetof(Settings, ClumpShading) == 44);
+	static_assert(sizeof(Settings) == 64);
+	static_assert(offsetof(Settings, PBRWrappedLightingAmount) == 36);
+	static_assert(offsetof(Settings, SubsurfaceBalance) == 40);
+	static_assert(offsetof(Settings, CanopyOcclusion) == 44);
+	static_assert(offsetof(Settings, ClumpShading) == 48);
+	static_assert(offsetof(Settings, EnableNewLightingModel) == 52);
 
 	Settings settings;
-
-	/** @brief Returns the canopy height with a negative sign to skip root occlusion. */
-	static float GetCanopyHeight(float centerZ, float radius)
-	{
-		// Near the ground, a wide sphere gives no reliable indication of canopy height.
-		return centerZ > 1.0f ? 2.0f * centerZ : -std::max(centerZ + radius, 1.0f);
-	}
 
 	/** @brief Draws the ImGui settings UI for grass specular, SSS, and lighting options. */
 	virtual void DrawSettings() override;
@@ -61,4 +58,6 @@ public:
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
+
+	virtual bool SupportsVR() override { return true; };
 };

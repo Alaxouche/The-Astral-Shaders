@@ -7,6 +7,7 @@ struct DynamicCubemaps;
 struct VolumetricShadows;
 struct ExtendedMaterials;
 struct GrassCollision;
+struct FoliageLighting;
 struct GrassLighting;
 struct GrassOptimizations;
 struct HairSpecular;
@@ -130,6 +131,7 @@ namespace globals
 		extern VolumetricShadows volumetricShadows;
 		extern ExtendedMaterials extendedMaterials;
 		extern GrassCollision grassCollision;
+		extern FoliageLighting foliageLighting;
 		extern GrassLighting grassLighting;
 		extern GrassOptimizations grassOptimizations;
 		extern HairSpecular hairSpecular;

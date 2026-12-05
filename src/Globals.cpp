@@ -18,6 +18,7 @@
 #include "Features/ExtendedTranslucency.h"
 #include "Features/FurShells.h"
 #include "Features/GrassCollision.h"
+#include "Features/FoliageLighting.h"
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/HDRDisplay.h"
@@ -97,6 +98,7 @@ namespace globals
 		VolumetricShadows volumetricShadows{};
 		ExtendedMaterials extendedMaterials{};
 		GrassCollision grassCollision{};
+		FoliageLighting foliageLighting{};
 		GrassLighting grassLighting{};
 		GrassOptimizations grassOptimizations{};
 		IBL ibl{};

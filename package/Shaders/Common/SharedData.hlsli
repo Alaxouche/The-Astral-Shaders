@@ -75,6 +75,7 @@ namespace SharedData
 		bool OverrideComplexGrassSettings;
 
 		float BasicGrassBrightness;
+		bool EnableWrappedLighting;
 		float ComplexGrassThreshold;
 		// Only read by the GRASS_OPTIMIZATIONS permutation, for grass drawn with an LOD mesh.
 		float MidLODBrightness;
@@ -83,6 +84,8 @@ namespace SharedData
 		float SubsurfaceBalance;
 		float CanopyOcclusion;
 		float ClumpShading;
+		bool EnableNewLightingModel;
+		float2 pad0;
 	};
 
 	// Open Shaders Wind, Foliage Lighting and Grass Collision; appended to FeatureData after Ice Cover.
@@ -93,6 +96,16 @@ namespace SharedData
 		float2 padding;
 	};
 
+
+	struct FoliageLightingSettings
+	{
+		uint EnableFoliageScattering;
+		uint EnableFoliageAmbientBoost;
+		uint EnableFoliageAmbientFlip;
+		float FoliageAmbientAmount;
+		uint EnableGrassScattering;
+		uint3 pad;
+	};
 
 	struct GrassCollisionData
 	{
@@ -216,7 +229,8 @@ namespace SharedData
 
 		float WallRainTrailLength;
 		float GrassWetnessDarkening;
-		float2 WallRainPad;
+		float GrassWetnessRoughness;
+		float WallRainPad;
 	};
 
 	struct SkylightingSettings
@@ -611,6 +625,7 @@ namespace SharedData
 	{
 		uint Enable;
 		uint EnableGGX;
+		uint EnableGGXOnGrass;
 		uint EnableDynamicCubemapsConversion;
 		uint EnableEyeSpecialHandling;
 		float RoughnessMultiplier;
@@ -619,7 +634,7 @@ namespace SharedData
 		float MinF0;
 		float CubemapToF0Multiplier;
 		float ComplexMaterialF0Multiplier;
-		float2 pad;
+		float pad;
 	};
 
 	struct SnowCoverSettings
@@ -972,6 +987,7 @@ namespace SharedData
 		IceCoverSettings iceCoverSettings;
 		WindSettings windSettings;  // Open Shaders foliage group, after the fork tail, as in FeatureBuffer.cpp
 		GrassCollisionData grassCollisionData;
+		FoliageLightingSettings foliageLightingSettings;
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);

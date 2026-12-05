@@ -2,6 +2,7 @@
 
 #include "GrassOptimizations.h"
 #include "I18n/I18n.h"
+#include "Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.grass_lighting."
 
@@ -12,13 +13,15 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SubsurfaceScatteringAmount,
 	OverrideComplexGrassSettings,
 	BasicGrassBrightness,
+	EnableWrappedLighting,
 	ComplexGrassThreshold,
 	MidLODBrightness,
 	FarLODBrightness,
 	PBRWrappedLightingAmount,
 	SubsurfaceBalance,
 	CanopyOcclusion,
-	ClumpShading)
+	ClumpShading,
+	EnableNewLightingModel)
 
 void GrassLighting::DrawSettings()
 {
@@ -40,39 +43,55 @@ void GrassLighting::DrawSettings()
 							  "Threshold for detecting complex grass textures. Lower values are more strict."));
 	}
 
-	ImGui::SeparatorText(T(TKEY("effects"), "Effects"));
+	ImGui::SeparatorText(T(TKEY("effects"), "Scattering and Shading"));
+	Util::CheckboxFlag(T(TKEY("new_lighting_model"), "Thin-Surface Grass Lighting"), settings.EnableNewLightingModel);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::TextWrapped("%s", T(TKEY("new_lighting_model_tooltip"), "Opt in to thin-surface scattering, canopy occlusion and clump shading for grass. Disabled preserves the previous {brand} grass lighting. Rendering optimizations remain available with either model."));
+	}
+
 	ImGui::SliderFloat(T(TKEY("sss_amount"), "SSS Amount"), &settings.SubsurfaceScatteringAmount, 0.0f, 1.0f);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::TextWrapped("%s", T(TKEY("sss_tooltip"), "Subsurface scattering strength for non-PBR grass. Zero disables it. SSS Balance distributes the subsurface light between the two sides without changing its total. PBR subsurface scattering is controlled by the material and its texture."));
 	}
-	ImGui::SliderFloat(T(TKEY("sss_balance"), "SSS Balance"), &settings.SubsurfaceBalance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextWrapped("%s", T(TKEY("sss_balance_tooltip"), "Share of non-PBR subsurface light sent to the side of a blade facing away from the light, shining through; the lit side receives the rest. 0 keeps it on the lit side, 0.5 splits it equally and 1 (default) sends all of it through. Does not change reflected light or the total subsurface strength. PBR balance is controlled by the material."));
-	}
+	{
+		auto modelControls = Util::DisableGuard(!settings.EnableNewLightingModel);
+		ImGui::SliderFloat(T(TKEY("sss_balance"), "SSS Balance"), &settings.SubsurfaceBalance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextWrapped("%s", T(TKEY("sss_balance_tooltip"), "Share of non-PBR subsurface light sent to the side of a blade facing away from the light, shining through; the lit side receives the rest. 0 keeps it on the lit side, 0.5 splits it equally and 1 (default) sends all of it through. Does not change reflected light or the total subsurface strength. PBR balance is controlled by the material."));
+		}
 
-	ImGui::SliderFloat(T(TKEY("canopy_occlusion"), "Canopy Occlusion"), &settings.CanopyOcclusion, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextWrapped("%s", T(TKEY("canopy_occlusion_tooltip"), "Darkens grass toward the root of each plant, where the blades above block sunlight and sky. Zero disables it; 1 leaves roots almost unlit. Applies to PBR and non-PBR grass."));
-	}
-	ImGui::SliderFloat(T(TKEY("clump_shading"), "Clump Shading"), &settings.ClumpShading, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextWrapped("%s", T(TKEY("clump_shading_tooltip"), "Rounds grass lighting toward the plant's dome shape. Basic and PBR grass also receive extra shadowing on the side facing away from a light. Complex grass keeps its normal-map detail without that extra shadowing. Does not affect meshes with authored sphere normals. Zero disables it."));
-	}
+		ImGui::SliderFloat(T(TKEY("canopy_occlusion"), "Canopy Occlusion"), &settings.CanopyOcclusion, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextWrapped("%s", T(TKEY("canopy_occlusion_tooltip"), "Darkens grass toward the root of each plant, where the blades above block sunlight and sky. Zero disables it; 1 leaves roots almost unlit. Applies to PBR and non-PBR grass."));
+		}
+		ImGui::SliderFloat(T(TKEY("clump_shading"), "Clump Shading"), &settings.ClumpShading, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextWrapped("%s", T(TKEY("clump_shading_tooltip"), "Rounds grass lighting toward the plant's dome shape. Basic and PBR grass also receive extra shadowing on the side facing away from a light. Complex grass keeps its normal-map detail without that extra shadowing. Does not affect meshes with authored sphere normals. Zero disables it."));
+		}
 
-	ImGui::SliderFloat(T(TKEY("pbr_wrapped_lighting_amount"), "PBR Wrapped Lighting Amount"), &settings.PBRWrappedLightingAmount, 0.0f, 1.0f);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextWrapped("%s", T(TKEY("pbr_wrapped_lighting_tooltip"), "Softens lighting on PBR grass by overlapping the lit-side and shine-through lighting where a blade turns edge-on to the light. Zero uses plain Lambert lighting, which can leave normal-mapped streaks nearly black under a high sun. Default 0.5. Each side keeps its total energy."));
+		ImGui::SliderFloat(T(TKEY("pbr_wrapped_lighting_amount"), "PBR Wrapped Lighting Amount"), &settings.PBRWrappedLightingAmount, 0.0f, 1.0f);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextWrapped("%s", T(TKEY("pbr_wrapped_lighting_tooltip"), "Softens lighting on PBR grass by overlapping the lit-side and shine-through lighting where a blade turns edge-on to the light. Zero uses plain Lambert lighting, which can leave normal-mapped streaks nearly black under a high sun. Default 0.5. Each side keeps its total energy."));
+		}
 	}
 
 	ImGui::SeparatorText(T(TKEY("lighting"), "Lighting"));
-	ImGui::Checkbox(T(TKEY("override_complex"), "Override Complex Grass Lighting Settings"), (bool*)&settings.OverrideComplexGrassSettings);
+	Util::CheckboxFlag(T(TKEY("enable_wrapped_lighting"), "Enable Wrapped Lighting"), settings.EnableWrappedLighting);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("enable_wrapped_lighting_tooltip"),
+							  "Enables a softer-looking wrapped lighting model from CS 1.3. "
+							  "Useful for certain non-complex grass textures that look too dark during midday, when the sun is directly overhead."));
+	}
+	ImGui::Spacing();
+	ImGui::Spacing();
+	Util::CheckboxFlag(T(TKEY("override_complex"), "Override Complex Grass Lighting Settings"), settings.OverrideComplexGrassSettings);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("override_complex_tooltip"),
 							  "Override the settings set by the grass mesh author. "
 							  "Complex grass authors can define the brightness for their grass meshes. "
-							  "However, some authors may not account for the extra lights available from Astral Shaders. "
+							  "However, some authors may not account for the extra lights available from {brand}. "
 							  "This option will treat their grass settings like non-complex grass. "
-							  "This was the default in Astral Shaders < 0.7.0"));
+							  "This was the default in Community Shaders < 0.7.0"));
 	}
 	ImGui::Spacing();
 	ImGui::SliderFloat(T(TKEY("brightness"), "Brightness"), &settings.BasicGrassBrightness, 0.0f, 1.0f);
@@ -80,17 +99,15 @@ void GrassLighting::DrawSettings()
 		ImGui::Text("%s", T(TKEY("brightness_tooltip"), "Darkens the grass textures to look better with the new lighting"));
 	}
 
-	if (globals::features::grassOptimizations.loaded) {
-		ImGui::SliderFloat(T(TKEY("mid_lod_brightness"), "Middle LOD Brightness"), &settings.MidLODBrightness, 0.0f, 2.0f, "%.2f");
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("mid_lod_brightness_tooltip"),
-								  "Raise or lower until middle-distance LOD grass matches the full-detail grass around it. Requires Grass Optimizations with Middle LOD enabled."));
-		}
-		ImGui::SliderFloat(T(TKEY("far_lod_brightness"), "Far LOD Brightness"), &settings.FarLODBrightness, 0.0f, 2.0f, "%.2f");
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("far_lod_brightness_tooltip"),
-								  "Raise or lower until the most distant LOD grass matches the middle LOD grass in front of it. Requires Grass Optimizations with Far LOD enabled."));
-		}
+	ImGui::SliderFloat(T(TKEY("mid_lod_brightness"), "Middle LOD Brightness"), &settings.MidLODBrightness, 0.0f, 2.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("mid_lod_brightness_tooltip"),
+							  "Raise or lower until middle-distance LOD grass matches the full-detail grass around it. Requires Grass Optimizations with Middle LOD enabled."));
+	}
+	ImGui::SliderFloat(T(TKEY("far_lod_brightness"), "Far LOD Brightness"), &settings.FarLODBrightness, 0.0f, 2.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("far_lod_brightness_tooltip"),
+							  "Raise or lower until the most distant LOD grass matches the middle LOD grass in front of it. Requires Grass Optimizations with Far LOD enabled."));
 	}
 }
 

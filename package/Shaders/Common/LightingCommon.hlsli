@@ -1,6 +1,8 @@
 #ifndef LIGHTING_COMMON_HLSLI
 #define LIGHTING_COMMON_HLSLI
 
+#include "Common/LightDisk.hlsli"
+
 #if defined(SKIN) && defined(CS_SKIN) && !defined(TRUE_PBR)
 #	define CS_SKIN_SHADING
 #endif
@@ -122,6 +124,36 @@ struct MaterialProperties
 	PBR::FuzzLayer Fuzz;
 #endif
 };
+
+namespace Foliage
+{
+	namespace Constants
+	{
+		static const float Wrap = 0.5f;
+		static const float ScatterRoughness = 0.6f;
+		static const float Pi = 3.14159265f;
+	}
+
+	float GetDirectionalShadowScale(float detailedShadow, float directionalCoverage)
+	{
+		// The lit cascade fallback must not contribute to foliage transmission.
+		return max(detailedShadow - (1.0 - directionalCoverage), 0.0) / max(detailedShadow, EPSILON_DIVISION);
+	}
+}
+
+// Cheap view-dependent foliage transmission shared by PBR and vanilla foliage paths (Foliage Lighting).
+float GetFoliageTransmission(float NdotL, float VdotL, float2 disk = float2(0.0, 1.0))
+{
+	const float wrapDenominator = (1.0f + Foliage::Constants::Wrap) * (1.0f + Foliage::Constants::Wrap);
+	float wrappedBacklight = LightDisk::WrappedCosine(-NdotL, Foliage::Constants::Wrap, 1.0f / wrapDenominator, disk);
+
+	float forwardScatter = saturate(-VdotL);
+	const float scatterAlpha2 = Foliage::Constants::ScatterRoughness * Foliage::Constants::ScatterRoughness;
+	float scatterDenominator = forwardScatter * forwardScatter * (scatterAlpha2 - 1.0f) + 1.0f;
+	float scatter = scatterAlpha2 / (Foliage::Constants::Pi * scatterDenominator * scatterDenominator);
+
+	return wrappedBacklight * scatter;
+}
 
 float ShininessToRoughness(float shininess)
 {
