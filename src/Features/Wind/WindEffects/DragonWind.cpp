@@ -1,12 +1,13 @@
 #include "DragonWind.h"
 
-#include "Features/Wind.h"
 #include "Features/Wind/TransientWindImpulse.h"
+#include "Features/Wind/Wind.h"
 #include "Features/Wind/WindMath.h"
 #include "FusRoDahWind.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "ShoutWindProfiles.h"
+#include "Utils/ActorUtils.h"
 #include "Utils/MathUtils.h"
 #include "Utils/UI.h"
 
@@ -46,8 +47,8 @@ namespace DragonWindRuntime
 		constexpr float kWingbeatConeHalfAngle = 50.0f;
 		constexpr float kWingbeatHorizontalDrift = 0.35f;
 
-		using WindMath::IsFinite;
-		using WindMath::SafeNormalize;
+		using Util::IsFinite;
+		using Util::SafeNormalize;
 
 		bool IsHovering(RE::Actor& a_actor)
 		{
@@ -58,8 +59,7 @@ namespace DragonWindRuntime
 				return animationState == hoveringState;
 			}
 
-			const auto* actorState = a_actor.AsActorState();
-			return actorState && actorState->GetFlyState() == RE::FLY_STATE::kHovering;
+			return a_actor.GetFlyState() == RE::FLY_STATE::kHovering;
 		}
 
 		enum class EventType
@@ -105,9 +105,9 @@ namespace DragonWindRuntime
 		};
 
 		class Manager :
-			public RE::BSTEventSink<RE::TESObjectLoadedEvent>,
-			public RE::BSTEventSink<RE::BSAnimationGraphEvent>,
-			public RE::BSTEventSink<RE::TESSpellCastEvent>
+		    public RE::BSTEventSink<RE::TESObjectLoadedEvent>,
+		    public RE::BSTEventSink<RE::BSAnimationGraphEvent>,
+		    public RE::BSTEventSink<RE::TESSpellCastEvent>
 		{
 		public:
 			static Manager& GetSingleton()
@@ -283,7 +283,7 @@ namespace DragonWindRuntime
 		private:
 			bool IsDragon(RE::Actor* a_actor) const
 			{
-				return a_actor && WindMath::IsDragon(*a_actor, dragonKeyword);
+				return a_actor && Util::IsDragon(*a_actor, dragonKeyword);
 			}
 
 			bool DrainTrackingEvents()
@@ -471,7 +471,7 @@ namespace DragonWindRuntime
 
 			void UpdateVelocity(RE::Actor& a_actor, DragonState& a_state, float a_frameTime)
 			{
-				const float3 position = WindMath::GetVisualOrigin(a_actor);
+				const float3 position = Util::GetVisualOrigin(a_actor);
 				float3 sampledVelocity{};
 				RE::NiPoint3 linearVelocity{};
 				a_actor.GetLinearVelocity(linearVelocity);
@@ -491,7 +491,7 @@ namespace DragonWindRuntime
 					}
 				}
 				if (a_frameTime > 0.0f) {
-					const float blend = WindMath::ExpBlend(a_frameTime, kVelocitySmoothingTime);
+					const float blend = Util::ExpBlend(a_frameTime, kVelocitySmoothingTime);
 					a_state.filteredVelocity += (sampledVelocity - a_state.filteredVelocity) * blend;
 				}
 				a_state.previousPosition = position;
@@ -504,7 +504,7 @@ namespace DragonWindRuntime
 				float3 horizontalDirection = SafeNormalize(
 					{ a_state.filteredVelocity.x, a_state.filteredVelocity.y, 0.0f });
 				if (horizontalDirection.LengthSquared() <= 1e-6f) {
-					const auto aimDirection = WindMath::GetAimDirection(a_actor);
+					const auto aimDirection = Util::GetAimDirection(a_actor);
 					horizontalDirection = SafeNormalize({ aimDirection.x, aimDirection.y, 0.0f });
 				}
 				const float3 downwashDirection = SafeNormalize({ horizontalDirection.x * kWingbeatHorizontalDrift,
@@ -512,7 +512,7 @@ namespace DragonWindRuntime
 					-1.0f });
 				const float coneHalfAngleRadians = DirectX::XMConvertToRadians(kWingbeatConeHalfAngle);
 				const auto source = WindField::MakeDirectionalWave(
-					WindMath::GetVisualOrigin(a_actor), downwashDirection,
+					Util::GetVisualOrigin(a_actor), downwashDirection,
 					a_settings.strength * a_settings.wingbeatStrength,
 					a_settings.wingbeatDistance, a_settings.wingbeatWaveHalfWidth,
 					a_settings.wingbeatPropagationSpeed, std::cos(coneHalfAngleRadians),
@@ -553,7 +553,7 @@ namespace DragonWindRuntime
 				const auto& profile = ShoutWindProfiles::kGenericDragonShoutProfiles[rank];
 				const float coneRadians = DirectX::XMConvertToRadians(profile.coneHalfAngle);
 				const auto source = WindField::MakeDirectionalWave(
-					WindMath::GetMagicOrigin(a_actor), WindMath::GetAimDirection(a_actor),
+					Util::GetMagicOrigin(a_actor), Util::GetAimDirection(a_actor),
 					a_settings.strength * profile.strength, profile.distance, profile.waveHalfWidth,
 					profile.propagationSpeed, std::cos(coneRadians), profile.decayTime);
 				globals::features::wind.QueueTransientWindSource(source,
@@ -635,76 +635,73 @@ void DragonWind::DrawSettings()
 		ImGui::TextUnformatted(T("feature.wind.wind_effect.dragon.enabled_tooltip",
 			"Makes nearby dragon wingbeats, landings, crashes, and shouts disturb shared visual wind consumers."));
 
-	{
-		auto disabled1 = Util::DisableGuard(!settings.enabled);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.strength", "Master Strength"), &settings.strength,
+	ImGui::BeginDisabled(!settings.enabled);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.strength", "Master Strength"), &settings.strength,
+		DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.tracking_distance", "Tracking Distance"),
+		&settings.trackingDistance, DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax,
+		"%.0f units", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+
+	if (ImGui::CollapsingHeader(T("feature.wind.wind_effect.dragon.wingbeats", "Wingbeat Pulses"),
+			ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::Checkbox(T("feature.wind.wind_effect.dragon.wingbeats_enabled", "Enable Wingbeat Pulses"),
+			&settings.wingbeatsEnabled);
+		ImGui::BeginDisabled(!settings.wingbeatsEnabled);
+		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_strength", "Strength##DragonWingbeat"), &settings.wingbeatStrength,
 			DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.tracking_distance", "Tracking Distance"),
-			&settings.trackingDistance, DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax,
-			"%.0f units", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-
-		if (ImGui::CollapsingHeader(T("feature.wind.wind_effect.dragon.wingbeats", "Wingbeat Pulses"),
-				ImGuiTreeNodeFlags_DefaultOpen)) {
-			ImGui::Checkbox(T("feature.wind.wind_effect.dragon.wingbeats_enabled", "Enable Wingbeat Pulses"),
-				&settings.wingbeatsEnabled);
-			{
-				auto disabled2 = Util::DisableGuard(!settings.wingbeatsEnabled);
-				ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_strength", "Strength##DragonWingbeat"), &settings.wingbeatStrength,
-					DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-				ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_distance", "Travel Distance##DragonWingbeat"), &settings.wingbeatDistance,
-					DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, "%.0f units",
-					ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-				ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_width", "Wave Half-Width##DragonWingbeat"), &settings.wingbeatWaveHalfWidth,
-					DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, "%.0f units",
-					ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-				ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_speed", "Propagation Speed##DragonWingbeat"), &settings.wingbeatPropagationSpeed,
-					DragonWindRuntime::kSpeedMin, DragonWindRuntime::kSpeedMax, "%.0f units/s", ImGuiSliderFlags_AlwaysClamp);
-				ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_decay", "Trailing Falloff##DragonWingbeat"), &settings.wingbeatDecayTime,
-					DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-				ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_fallback_cooldown", "Sound Fallback Cooldown##DragonWingbeat"), &settings.wingbeatFallbackCooldown,
-					DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-			}
-		}
-
-		if (ImGui::CollapsingHeader(T("feature.wind.wind_effect.dragon.impacts", "Landing and Crash Shockwaves"),
-				ImGuiTreeNodeFlags_DefaultOpen)) {
-			ImGui::Checkbox(T("feature.wind.wind_effect.dragon.landings_enabled", "Enable Landing Shockwaves"),
-				&settings.landingsEnabled);
-			ImGui::Checkbox(T("feature.wind.wind_effect.dragon.crashes_enabled", "Enable Crash Shockwaves"),
-				&settings.crashesEnabled);
-			const auto drawImpactProfile = [&](const char* a_label, ImpactProfile& a_profile, bool a_enabled) {
-				if (!ImGui::TreeNode(a_label))
-					return;
-				{
-					auto disabled3 = Util::DisableGuard(!a_enabled);
-					ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_strength", "Strength"), &a_profile.strength, DragonWindRuntime::kStrengthMin,
-						DragonWindRuntime::kStrengthMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-					ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_distance", "Travel Distance"), &a_profile.distance, DragonWindRuntime::kDistanceMin,
-						DragonWindRuntime::kDistanceMax, "%.0f units",
-						ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-					ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_width", "Wave Half-Width"), &a_profile.waveHalfWidth, DragonWindRuntime::kDistanceMin,
-						DragonWindRuntime::kDistanceMax, "%.0f units",
-						ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-					ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_speed", "Propagation Speed"), &a_profile.propagationSpeed, DragonWindRuntime::kSpeedMin,
-						DragonWindRuntime::kSpeedMax, "%.0f units/s", ImGuiSliderFlags_AlwaysClamp);
-				}
-				ImGui::TreePop();
-			};
-			drawImpactProfile(T("feature.wind.wind_effect.dragon.normal_landing", "Normal Landing"), settings.normalImpact, settings.landingsEnabled);
-			drawImpactProfile(T("feature.wind.wind_effect.dragon.forceful_landing", "Forceful Landing"), settings.forcefulImpact, settings.landingsEnabled);
-			drawImpactProfile(T("feature.wind.wind_effect.dragon.crash_landing", "Crash Landing"), settings.crashImpact, settings.crashesEnabled);
-			{
-				auto disabled4 = Util::DisableGuard(!settings.landingsEnabled && !settings.crashesEnabled);
-				ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_decay", "Trailing Falloff##DragonImpact"), &settings.impactDecayTime,
-					DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-				ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_deduplication", "Event Deduplication Window##DragonImpact"), &settings.impactDeduplicationTime,
-					DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-			}
-		}
-
-		ImGui::Checkbox(T("feature.wind.wind_effect.dragon.shouts_enabled", "Enable Shout and Breath Forces"),
-			&settings.shoutsEnabled);
+		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_distance", "Travel Distance##DragonWingbeat"), &settings.wingbeatDistance,
+			DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, "%.0f units",
+			ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_width", "Wave Half-Width##DragonWingbeat"), &settings.wingbeatWaveHalfWidth,
+			DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, "%.0f units",
+			ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_speed", "Propagation Speed##DragonWingbeat"), &settings.wingbeatPropagationSpeed,
+			DragonWindRuntime::kSpeedMin, DragonWindRuntime::kSpeedMax, "%.0f units/s", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_decay", "Trailing Falloff##DragonWingbeat"), &settings.wingbeatDecayTime,
+			DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.wingbeat_fallback_cooldown", "Sound Fallback Cooldown##DragonWingbeat"), &settings.wingbeatFallbackCooldown,
+			DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::EndDisabled();
 	}
+
+	if (ImGui::CollapsingHeader(T("feature.wind.wind_effect.dragon.impacts", "Landing and Crash Shockwaves"),
+			ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::Checkbox(T("feature.wind.wind_effect.dragon.landings_enabled", "Enable Landing Shockwaves"),
+			&settings.landingsEnabled);
+		ImGui::Checkbox(T("feature.wind.wind_effect.dragon.crashes_enabled", "Enable Crash Shockwaves"),
+			&settings.crashesEnabled);
+		const auto drawImpactProfile = [&](const char* a_label, ImpactProfile& a_profile, bool a_enabled) {
+			if (!ImGui::TreeNode(a_label))
+				return;
+			ImGui::BeginDisabled(!a_enabled);
+			ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_strength", "Strength"), &a_profile.strength, DragonWindRuntime::kStrengthMin,
+				DragonWindRuntime::kStrengthMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_distance", "Travel Distance"), &a_profile.distance, DragonWindRuntime::kDistanceMin,
+				DragonWindRuntime::kDistanceMax, "%.0f units",
+				ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+			ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_width", "Wave Half-Width"), &a_profile.waveHalfWidth, DragonWindRuntime::kDistanceMin,
+				DragonWindRuntime::kDistanceMax, "%.0f units",
+				ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+			ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_speed", "Propagation Speed"), &a_profile.propagationSpeed, DragonWindRuntime::kSpeedMin,
+				DragonWindRuntime::kSpeedMax, "%.0f units/s", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::EndDisabled();
+			ImGui::TreePop();
+		};
+		drawImpactProfile(T("feature.wind.wind_effect.dragon.normal_landing", "Normal Landing"), settings.normalImpact, settings.landingsEnabled);
+		drawImpactProfile(T("feature.wind.wind_effect.dragon.forceful_landing", "Forceful Landing"), settings.forcefulImpact, settings.landingsEnabled);
+		drawImpactProfile(T("feature.wind.wind_effect.dragon.crash_landing", "Crash Landing"), settings.crashImpact, settings.crashesEnabled);
+		ImGui::BeginDisabled(!settings.landingsEnabled && !settings.crashesEnabled);
+		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_decay", "Trailing Falloff##DragonImpact"), &settings.impactDecayTime,
+			DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::SliderFloat(T("feature.wind.wind_effect.dragon.impact_deduplication", "Event Deduplication Window##DragonImpact"), &settings.impactDeduplicationTime,
+			DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+		ImGui::EndDisabled();
+	}
+
+	ImGui::Checkbox(T("feature.wind.wind_effect.dragon.shouts_enabled", "Enable Shout and Breath Forces"),
+		&settings.shoutsEnabled);
+
+	ImGui::EndDisabled();
 }
 
 void DragonWind::LoadSettings(const nlohmann::json& a_json)
@@ -746,37 +743,37 @@ void DragonWind::SanitizeSettings()
 {
 	const Settings defaults{};
 	auto sanitizeImpact = [&](ImpactProfile& a_profile, const ImpactProfile& a_default) {
-		a_profile.strength = Util::ClampFiniteRange(a_profile.strength,
+		a_profile.strength = Util::ClampFinite(a_profile.strength,
 			DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, a_default.strength);
-		a_profile.distance = Util::ClampFiniteRange(a_profile.distance,
+		a_profile.distance = Util::ClampFinite(a_profile.distance,
 			DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, a_default.distance);
-		a_profile.waveHalfWidth = Util::ClampFiniteRange(a_profile.waveHalfWidth,
+		a_profile.waveHalfWidth = Util::ClampFinite(a_profile.waveHalfWidth,
 			DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, a_default.waveHalfWidth);
-		a_profile.propagationSpeed = Util::ClampFiniteRange(a_profile.propagationSpeed,
+		a_profile.propagationSpeed = Util::ClampFinite(a_profile.propagationSpeed,
 			DragonWindRuntime::kSpeedMin, DragonWindRuntime::kSpeedMax, a_default.propagationSpeed);
 	};
 
-	settings.strength = Util::ClampFiniteRange(settings.strength,
+	settings.strength = Util::ClampFinite(settings.strength,
 		DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, defaults.strength);
-	settings.trackingDistance = Util::ClampFiniteRange(settings.trackingDistance,
+	settings.trackingDistance = Util::ClampFinite(settings.trackingDistance,
 		DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, defaults.trackingDistance);
-	settings.wingbeatStrength = Util::ClampFiniteRange(settings.wingbeatStrength,
+	settings.wingbeatStrength = Util::ClampFinite(settings.wingbeatStrength,
 		DragonWindRuntime::kStrengthMin, DragonWindRuntime::kStrengthMax, defaults.wingbeatStrength);
-	settings.wingbeatDistance = Util::ClampFiniteRange(settings.wingbeatDistance,
+	settings.wingbeatDistance = Util::ClampFinite(settings.wingbeatDistance,
 		DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, defaults.wingbeatDistance);
-	settings.wingbeatWaveHalfWidth = Util::ClampFiniteRange(settings.wingbeatWaveHalfWidth,
+	settings.wingbeatWaveHalfWidth = Util::ClampFinite(settings.wingbeatWaveHalfWidth,
 		DragonWindRuntime::kDistanceMin, DragonWindRuntime::kDistanceMax, defaults.wingbeatWaveHalfWidth);
-	settings.wingbeatPropagationSpeed = Util::ClampFiniteRange(settings.wingbeatPropagationSpeed,
+	settings.wingbeatPropagationSpeed = Util::ClampFinite(settings.wingbeatPropagationSpeed,
 		DragonWindRuntime::kSpeedMin, DragonWindRuntime::kSpeedMax, defaults.wingbeatPropagationSpeed);
-	settings.wingbeatDecayTime = Util::ClampFiniteRange(settings.wingbeatDecayTime,
+	settings.wingbeatDecayTime = Util::ClampFinite(settings.wingbeatDecayTime,
 		DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, defaults.wingbeatDecayTime);
-	settings.wingbeatFallbackCooldown = Util::ClampFiniteRange(settings.wingbeatFallbackCooldown,
+	settings.wingbeatFallbackCooldown = Util::ClampFinite(settings.wingbeatFallbackCooldown,
 		DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, defaults.wingbeatFallbackCooldown);
 	sanitizeImpact(settings.normalImpact, defaults.normalImpact);
 	sanitizeImpact(settings.forcefulImpact, defaults.forcefulImpact);
 	sanitizeImpact(settings.crashImpact, defaults.crashImpact);
-	settings.impactDecayTime = Util::ClampFiniteRange(settings.impactDecayTime,
+	settings.impactDecayTime = Util::ClampFinite(settings.impactDecayTime,
 		DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, defaults.impactDecayTime);
-	settings.impactDeduplicationTime = Util::ClampFiniteRange(settings.impactDeduplicationTime,
+	settings.impactDeduplicationTime = Util::ClampFinite(settings.impactDeduplicationTime,
 		DragonWindRuntime::kTimeMin, DragonWindRuntime::kTimeMax, defaults.impactDeduplicationTime);
 }

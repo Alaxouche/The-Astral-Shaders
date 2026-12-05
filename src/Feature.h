@@ -249,6 +249,18 @@ public:
 	/** @brief Called after all game data files have been loaded. */
 	virtual void DataLoaded() {}
 
+	/** @brief Whether the feature runs in Skyrim VR. Informational here; the flat build never checks it. */
+	virtual bool SupportsVR() { return false; }
+
+	/** @brief Opts into the shared grass lifecycle and geometry setup hooks (Hooks.cpp GrassExtensions). */
+	virtual bool WantsGrassMeshHooks() const { return false; }
+	/** @brief Called after a grass type loads with its source NIF path. */
+	virtual void OnGrassMeshLoaded(RE::BSMultiStreamInstanceTriShape*, const char*) {}
+	/** @brief Called before a grass shape is destroyed, including after runtime disablement. */
+	virtual void OnGrassMeshDestroyed(RE::BSMultiStreamInstanceTriShape*) {}
+	/** @brief Called after the engine sets up a grass geometry draw. */
+	virtual void OnGrassGeometrySetup(RE::BSGeometry*) {}
+
 	/** @brief Invalidates session state before loading a save or on starting a new game. */
 	virtual void GameReset() {}
 
@@ -324,6 +336,9 @@ public:
 	virtual void ClearShaderCache() {}
 
 	static const std::vector<Feature*>& GetFeatureList();
+
+	/** @brief The loaded features that opted into the grass mesh hooks; built once, after features load. */
+	static const std::vector<Feature*>& GetGrassMeshHookFeatures();
 
 	/**
 	 * @brief Finds a loaded feature by its short name.

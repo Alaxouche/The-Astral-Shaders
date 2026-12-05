@@ -110,9 +110,10 @@ float2 SmoothSaturate(float2 value)
 #		include "TreeWind/TreeWind.hlsli"
 #	endif
 
-#	if defined(WIND) && !defined(LOD_OBJECT) && !defined(LOD_LANDSCAPE) && !defined(SKINNED)
+// Wind bends loaded trees per draw (Permutation::ExtraFlags::TreeBend).
+#	if !defined(LOD_OBJECT) && !defined(LOD_LANDSCAPE) && !defined(SKINNED)
 #		define TREE_BEND_VS
-#		include "Wind/TreeWind.hlsli"
+#		include "Common/TreeWind.hlsli"
 #	endif
 
 #	if defined(TREE_WIND_VS)
@@ -141,17 +142,18 @@ VS_OUTPUT main(VS_INPUT input)
 
 #		if defined(TREE_BEND_VS)
 	// Same bend as Lighting.hlsl, so depth and shadows follow the bending trees.
-	const bool treeBendEnabled = TreeBendWind::IsEnabled();
-	TreeBendWind::Sample treeWindSample = (TreeBendWind::Sample)0;
+	const bool treeBendEnabled = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::TreeBend) != 0;
+	TreeWind::Sample treeWindSample = (TreeWind::Sample)0;
 	float3x3 treeBendNormalTransform = (float3x3)Math::IdentityMatrix;
 	[branch] if (treeBendEnabled)
 	{
-		TreeBendWind::SamplePositions treePositions = TreeBendWind::BuildSamplePositions((float3x4)World, FrameBuffer::CameraPosAdjust.xyz);
+		TreeWind::SamplePositions treePositions = TreeWind::BuildSamplePositions((float3x4)World, FrameBuffer::CameraPosAdjust.xyz);
+		const float2 treeTransientInfluence = float2(Permutation::TreeTransientWindInfluence, Permutation::TreeLeafTransientWindInfluence);
 #			if defined(VC) && defined(NORMALS) && defined(TREE_ANIM)
 		float3 leafWorldPosition = mul(World, positionMS).xyz + FrameBuffer::CameraPosAdjust.xyz;
-		treeWindSample = TreeBendWind::SampleTree(treePositions, leafWorldPosition, false);
+		treeWindSample = TreeWind::SampleCurrent(treePositions, leafWorldPosition, treeTransientInfluence);
 #			else
-		treeWindSample = TreeBendWind::SampleTree(treePositions, false);
+		treeWindSample = TreeWind::SampleCurrent(treePositions, treeTransientInfluence);
 #			endif
 	}
 #		endif
@@ -174,9 +176,9 @@ VS_OUTPUT main(VS_INPUT input)
 
 #		if defined(TREE_WIND_VS)
 	// Same offset as Lighting.hlsl, so depth and shadow passes match the swaying trees
-	if (TreeWind::IsEnabled()) {
-		float nearScale = TreeWind::GetNearScale(float3x4(World[0], World[1], World[2]), input.PositionMS.xyz);
-		positionMS.xy += TreeWind::GetOffset(input.PositionMS.xyz, TreeWind::Wind.x, vertexID, nearScale);
+	if (TreeLodWind::IsEnabled()) {
+		float nearScale = TreeLodWind::GetNearScale(float3x4(World[0], World[1], World[2]), input.PositionMS.xyz);
+		positionMS.xy += TreeLodWind::GetOffset(input.PositionMS.xyz, TreeLodWind::Wind.x, vertexID, nearScale);
 	}
 #		endif
 
@@ -199,7 +201,7 @@ VS_OUTPUT main(VS_INPUT input)
 	{
 		precise float4 treePositionWS = mul(World, positionMS);
 		float3 restWorldPosition = mul(World, float4(input.PositionMS.xyz, 1.0)).xyz;
-		treePositionWS.xyz += TreeBendWind::GetWorldDisplacement(restWorldPosition, treePositionWS.xyz, (float3x4)World, treeWindSample.trunkVelocity.xy, treeBendNormalTransform);
+		treePositionWS.xyz += TreeWind::GetWorldDisplacement(restWorldPosition, treePositionWS.xyz, (float3x4)World, treeWindSample.trunkVelocity.xy, treeBendNormalTransform);
 		positionCS = mul(FrameBuffer::CameraViewProj, treePositionWS);
 	}
 #			endif

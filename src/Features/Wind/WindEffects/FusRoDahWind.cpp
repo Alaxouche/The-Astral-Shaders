@@ -1,10 +1,11 @@
 #include "FusRoDahWind.h"
 
-#include "Features/Wind.h"
 #include "Features/Wind/TransientWindImpulse.h"
+#include "Features/Wind/Wind.h"
 #include "Features/Wind/WindMath.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
+#include "Utils/ActorUtils.h"
 #include "Utils/UI.h"
 
 #include <algorithm>
@@ -139,34 +140,33 @@ void FusRoDahWind::DrawSettings()
 		ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.enabled_tooltip",
 			"Adds Unrelenting Force as a directional wave traveling through the shared wind field."));
 
-	{
-		auto disabled = Util::DisableGuard(!settings.enabled);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.intensity", "Intensity"), &settings.intensity,
-			kIntensityMin, kIntensityMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.intensity_tooltip",
-				"Scales the rank-specific wind velocity added at the moving pressure wave."));
-		ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.decay_time", "Trailing Falloff"), &settings.decayTime,
-			kDecayTimeMin, kDecayTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.decay_time_tooltip",
-				"Controls how quickly pressure fades behind the moving front. Zero removes the extra trailing falloff."));
-		ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.distance_multiplier", "Propagation Distance"),
-			&settings.distanceMultiplier, kDistanceMultiplierMin, kDistanceMultiplierMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.distance_multiplier_tooltip",
-				"Scales the rank-specific distance the pressure wave can travel."));
-		ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.width_multiplier", "Wave Width"),
-			&settings.widthMultiplier, kWidthMultiplierMin, kWidthMultiplierMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.width_multiplier_tooltip",
-				"Scales the moving pressure-front thickness and the soft falloff surrounding its oval core."));
-		ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.speed_multiplier", "Propagation Speed"),
-			&settings.speedMultiplier, kSpeedMultiplierMin, kSpeedMultiplierMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.speed_multiplier_tooltip",
-				"Scales how quickly the wavefront travels through the shared wind field."));
-	}
+	ImGui::BeginDisabled(!settings.enabled);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.intensity", "Intensity"), &settings.intensity,
+		kIntensityMin, kIntensityMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.intensity_tooltip",
+			"Scales the rank-specific wind velocity added at the moving pressure wave."));
+	ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.decay_time", "Trailing Falloff"), &settings.decayTime,
+		kDecayTimeMin, kDecayTimeMax, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.decay_time_tooltip",
+			"Controls how quickly pressure fades behind the moving front. Zero removes the extra trailing falloff."));
+	ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.distance_multiplier", "Propagation Distance"),
+		&settings.distanceMultiplier, kDistanceMultiplierMin, kDistanceMultiplierMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.distance_multiplier_tooltip",
+			"Scales the rank-specific distance the pressure wave can travel."));
+	ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.width_multiplier", "Wave Width"),
+		&settings.widthMultiplier, kWidthMultiplierMin, kWidthMultiplierMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.width_multiplier_tooltip",
+			"Scales the moving pressure-front thickness and the soft falloff surrounding its oval core."));
+	ImGui::SliderFloat(T("feature.wind.wind_effect.fus_ro_dah.speed_multiplier", "Propagation Speed"),
+		&settings.speedMultiplier, kSpeedMultiplierMin, kSpeedMultiplierMax, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("feature.wind.wind_effect.fus_ro_dah.speed_multiplier_tooltip",
+			"Scales how quickly the wavefront travels through the shared wind field."));
+	ImGui::EndDisabled();
 }
 
 void FusRoDahWind::LoadSettings(const nlohmann::json& a_json)
@@ -194,13 +194,13 @@ void FusRoDahWind::RestoreDefaultSettings()
 void FusRoDahWind::SanitizeSettings()
 {
 	const Settings defaults{};
-	settings.intensity = Util::ClampFiniteRange(settings.intensity, kIntensityMin, kIntensityMax, defaults.intensity);
-	settings.decayTime = Util::ClampFiniteRange(settings.decayTime, kDecayTimeMin, kDecayTimeMax, defaults.decayTime);
-	settings.distanceMultiplier = Util::ClampFiniteRange(settings.distanceMultiplier,
+	settings.intensity = Util::ClampFinite(settings.intensity, kIntensityMin, kIntensityMax, defaults.intensity);
+	settings.decayTime = Util::ClampFinite(settings.decayTime, kDecayTimeMin, kDecayTimeMax, defaults.decayTime);
+	settings.distanceMultiplier = Util::ClampFinite(settings.distanceMultiplier,
 		kDistanceMultiplierMin, kDistanceMultiplierMax, defaults.distanceMultiplier);
-	settings.widthMultiplier = Util::ClampFiniteRange(settings.widthMultiplier,
+	settings.widthMultiplier = Util::ClampFinite(settings.widthMultiplier,
 		kWidthMultiplierMin, kWidthMultiplierMax, defaults.widthMultiplier);
-	settings.speedMultiplier = Util::ClampFiniteRange(settings.speedMultiplier,
+	settings.speedMultiplier = Util::ClampFinite(settings.speedMultiplier,
 		kSpeedMultiplierMin, kSpeedMultiplierMax, defaults.speedMultiplier);
 }
 
@@ -286,8 +286,8 @@ void FusRoDahWind::Update(float)
 
 void FusRoDahWind::QueueEffect(RE::Actor& a_actor, const Route& a_route) const
 {
-	const auto origin = WindMath::GetMagicOrigin(a_actor);
-	const auto forward = WindMath::GetAimDirection(a_actor);
+	const auto origin = Util::GetMagicOrigin(a_actor);
+	const auto forward = Util::GetAimDirection(a_actor);
 	const std::size_t rank = std::min<std::size_t>(a_route.rank, kRankProfiles.size() - 1);
 	const auto& profile = kRankProfiles[rank];
 	const auto [coneHalfAngle, collisionRadius] =

@@ -43,6 +43,7 @@
 #include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricShadows.h"
 #include "Features/WetnessEffects.h"
+#include "Features/Wind/Wind.h"
 #include "HiZPyramid.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -187,6 +188,54 @@ void State::UpdateSkyShaderPermutation(RE::BSRenderPass* a_pass)
 	}
 }
 
+void State::UpdatePermutationBuffer()
+{
+	const auto windContribution = globals::features::wind.GetPermutationContribution();
+	permutationData.WindIntensityOverride = windContribution.windIntensityOverride;
+	permutationData.OverrideWindIntensity = windContribution.overrideWindIntensity;
+	permutationData.EnableGrassWindSpringBend = windContribution.enableGrassWindSpringBend;
+	const auto treeBendDescriptor = static_cast<uint32_t>(ExtraShaderDescriptors::TreeBend);
+	if ((permutationData.ExtraShaderDescriptor & treeBendDescriptor) == 0) {
+		permutationData.TreeTransientWindInfluence = windContribution.treeTransientWindInfluenceDefault;
+		permutationData.TreeLeafTransientWindInfluence = windContribution.treeLeafTransientWindInfluenceDefault;
+		permutationData.TreeLeafTransientFlutterMaximum = windContribution.treeLeafTransientFlutterMaximumDefault;
+		permutationData.TreeTransientMaximumBendMultiplier = windContribution.treeTransientMaximumBendMultiplierDefault;
+	}
+	permutationData.TrunkWindBendSensitivity = windContribution.trunkWindBendSensitivity;
+	permutationData.TreeLeafBaseWindFlutterGain = windContribution.treeLeafBaseWindFlutterGain;
+	permutationData.EnableAmbientGrassWind = windContribution.enableAmbientGrassWind;
+	permutationData.GrassWindSensitivity = windContribution.grassWindSensitivity;
+	permutationData.GrassWindCompressionToBend = windContribution.grassWindCompressionToBend;
+	permutationData.GrassWindFlutterStrength = windContribution.grassWindFlutterStrength;
+	permutationData.GrassWindFlutterFrequency = windContribution.grassWindFlutterFrequency;
+	if (permutationData != permutationDataPrevious) {
+		permutationCB->Update(permutationData);
+		permutationDataPrevious = permutationData;
+	}
+}
+
+void State::BindVertexPermutationData(const RE::BSShader* a_shader)
+{
+	constexpr UINT kPermutationVertexRegister = 4;
+
+	if (!a_shader)
+		a_shader = currentShader;
+	if (!a_shader || !globals::shaderCache || !globals::shaderCache->IsEnabled() || !globals::d3d::context)
+		return;
+
+	const auto shaderType = a_shader->shaderType.get();
+	if (shaderType != RE::BSShader::Type::Lighting && shaderType != RE::BSShader::Type::Utility &&
+		shaderType != RE::BSShader::Type::Grass && shaderType != RE::BSShader::Type::Sky)
+		return;
+
+	ID3D11Buffer* buffers[] = {
+		permutationCB->CB(),
+		sharedDataCB->CB(),
+		featureDataCB->CB(),
+	};
+	globals::d3d::context->VSSetConstantBuffers(kPermutationVertexRegister, ARRAYSIZE(buffers), buffers);
+}
+
 void State::Draw()
 {
 	ZoneScoped;
@@ -239,16 +288,13 @@ void State::Draw()
 			truePBR.SetShaderResources(context);
 		}
 
-		if (globals::features::treeWind.loaded && globals::features::treeWind.IsSwayActive()) {
+		if (globals::features::treeWind.loaded) {
 			ZoneScopedN("TreeWind::SetShaderResources");
 			CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
 			globals::features::treeWind.SetShaderResources(context);
 		}
 
-		if (permutationData != permutationDataPrevious) {
-			permutationCB->Update(permutationData);
-			permutationDataPrevious = permutationData;
-		}
+		UpdatePermutationBuffer();
 
 		if (currentShader && updateShader) {
 			if (currentShader->shaderType.get() == RE::BSShader::Type::Utility) {
@@ -1692,6 +1738,13 @@ void State::SetAdapterDescription(const std::wstring& description)
 	adapterDescription = converter.to_bytes(description);
 }
 
+void State::BindSharedDataCS(ID3D11DeviceContext* a_context, bool a_withFeatureData) const
+{
+	constexpr UINT kSharedDataRegister = 5;
+	ID3D11Buffer* buffers[]{ sharedDataCB->CB(), featureDataCB->CB() };
+	a_context->CSSetConstantBuffers(kSharedDataRegister, a_withFeatureData ? ARRAYSIZE(buffers) : 1, buffers);
+}
+
 void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] bool a_prepass)
 {
 	if (preExposureFrame != frameCount) {
@@ -1738,6 +1791,21 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		data.CameraData = Util::GetCameraData();
 		data.BufferDim = { (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight, 1.0f / (float)globals::game::graphicsState->screenWidth, 1.0f / (float)globals::game::graphicsState->screenHeight };
 		data.Timer = timer;
+		{
+			const auto windData = globals::features::wind.GetSharedWindData();
+			data.WindFieldTuning = windData.tuning;
+			data.WindFieldAmbient = windData.ambient;
+			data.WindFieldPreviousAmbient = windData.previousAmbient;
+			data.WindFieldCurrent = windData.current;
+			data.WindFieldPrevious = windData.previous;
+			data.WindFieldTransition = windData.transition;
+			data.WindFieldPreviousTransition = windData.previousTransition;
+			data.WindFieldTransitionData = windData.transitionData;
+			data.WindFieldSpringDebug = windData.springDebug;
+			data.WindFieldActiveCounts = windData.activeCounts;
+			data.WindFieldTransientImpulses = windData.transientImpulses;
+			data.WindFieldPreviousTransientImpulses = windData.previousTransientImpulses;
+		}
 
 		auto temporal = Util::GetTemporal();
 

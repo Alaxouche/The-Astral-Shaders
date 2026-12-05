@@ -8,6 +8,8 @@ namespace FeatureCategories
 	inline constexpr std::string_view kCharacters = "Characters";
 	inline constexpr std::string_view kDisplay = "Display";
 	inline constexpr std::string_view kGrassAndFoliage = "Grass & Foliage";
+	/** @brief Open Shaders name of the grass and foliage category. */
+	inline constexpr std::string_view kFoliage = kGrassAndFoliage;
 	inline constexpr std::string_view kLandscapeAndTextures = "Landscape & Textures";
 	inline constexpr std::string_view kLighting = "Lighting";
 	inline constexpr std::string_view kMaterials = "Materials";

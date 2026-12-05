@@ -144,6 +144,12 @@ namespace Util
 		std::filesystem::path GetUnifiedWaterCachePath();
 
 		/**
+		 * Gets the directory of the Wind feature's per-model tree rules
+		 * @return CommunityShaderPath / "WindSettings"
+		 */
+		std::filesystem::path GetWindSettingsPath();
+
+		/**
 		 * Gets the main Shaders directory path
 		 * @return Data / "Shaders"
 		 */

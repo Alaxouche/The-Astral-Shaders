@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Features/Wind/TransientWindImpulse.h"
+#include "Features/Wind/WindField.h"
 #include "Utils/ColorSpace.h"
 
 struct alignas(16) SharedDataCB
@@ -35,6 +37,19 @@ struct alignas(16) SharedDataCB
 	float RcpPreExposure = 1.0f;
 	float PreviousPreExposure = 1.0f;
 	float PreExposureHistoryRatio = 1.0f;
+	// Wind field (Open Shaders layout), filled from Wind::GetSharedWindData; mirrored in SharedData.hlsli.
+	WindField::WindTuning WindFieldTuning;
+	float4 WindFieldAmbient;  // xyz: selected mean weather velocity, w: accumulated gust travel
+	float4 WindFieldPreviousAmbient;
+	WindField::Field WindFieldCurrent;
+	WindField::Field WindFieldPrevious;
+	WindField::Field WindFieldTransition;
+	WindField::Field WindFieldPreviousTransition;
+	float4 WindFieldTransitionData;  // x/y: current/previous blend, z: gust advection speed in units/s, w: reserved
+	float4 WindFieldSpringDebug;     // xy: field minimum, z: field size, w: maximum tilt radians
+	std::array<uint32_t, 4> WindFieldActiveCounts;
+	std::array<WindField::TransientWindSource, WindField::kTransientImpulseCapacity> WindFieldTransientImpulses;
+	std::array<WindField::TransientWindSource, WindField::kTransientImpulseCapacity> WindFieldPreviousTransientImpulses;
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);
 

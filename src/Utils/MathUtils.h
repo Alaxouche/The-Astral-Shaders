@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 
 namespace Util
@@ -38,6 +39,37 @@ namespace Util
 	inline float ClampFiniteRange(float value, float min, float max, float fallback) noexcept
 	{
 		return std::isfinite(value) ? std::clamp(value, min, max) : fallback;
+	}
+
+	/** @brief Inclusive bounds of a numeric setting, shared by its slider and its clamp. */
+	struct Range
+	{
+		float minimum;
+		float maximum;
+	};
+
+	/**
+	 * @brief Fraction of the way a value moves toward its target in one step of an exponential approach with time constant @p a_tau.
+	 * @param a_deltaTime Step length in seconds.
+	 * @param a_tau Time constant in seconds; zero or less jumps to the target (1).
+	 */
+	template <std::floating_point T>
+	[[nodiscard]] inline T ExpBlend(T a_deltaTime, T a_tau) noexcept
+	{
+		return a_tau > T(0) ? T(1) - std::exp(-a_deltaTime / a_tau) : T(1);
+	}
+
+	/** @brief True when every component of the vector is finite. */
+	[[nodiscard]] inline bool IsFinite(const DirectX::SimpleMath::Vector3& a_value) noexcept
+	{
+		return std::isfinite(a_value.x) && std::isfinite(a_value.y) && std::isfinite(a_value.z);
+	}
+
+	/** @brief Unit vector along a_value, or zero when it is too short or not finite. */
+	[[nodiscard]] inline DirectX::SimpleMath::Vector3 SafeNormalize(const DirectX::SimpleMath::Vector3& a_value, float a_minimumLength = 1e-4f) noexcept
+	{
+		const float length = a_value.Length();
+		return std::isfinite(length) && length > a_minimumLength ? a_value / length : DirectX::SimpleMath::Vector3{};
 	}
 
 	/** @brief Hermite step from edge0 to edge1, matching HLSL smoothstep. */

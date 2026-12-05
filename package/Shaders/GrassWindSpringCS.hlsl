@@ -1,11 +1,10 @@
-// Advances one ring of the grass wind spring: each texel is a patch of ground around the player that
-// springs toward the local ambient wind plus any transient gusts, and keeps a flutter amount for RunGrass.
 #define GRASS_WIND_SPRING_COMPUTE
+#include "Common/GrassWind.hlsli"
+#include "Common/GrassWindSpring.hlsli"
 #include "Common/Math.hlsli"
-#include "Wind/GrassWind.hlsli"
-#include "Wind/GrassWindSpring.hlsli"
-#include "Wind/TransientWindCulling.hlsli"
-#include "Wind/WindField.hlsli"
+#include "Common/SharedData.hlsli"
+#include "Common/TransientWindCulling.hlsli"
+#include "Common/WindField.hlsli"
 
 RWTexture2D<float4> Response : register(u0);
 RWTexture2D<float4> Velocity : register(u1);
@@ -23,7 +22,7 @@ float3 SampleRelevantTransientVelocity(float3 worldPosition, uint sourceCount)
 	{
 		uint sourceIndex = RelevantSourceIndices[relevantIndex];
 		WindField::TransientImpulseSample sourceSample = WindField::SampleTransientImpulse(
-			worldPosition, WindField::TransientImpulses[sourceIndex]);
+			worldPosition, SharedData::WindFieldTransientImpulses[sourceIndex]);
 		velocity += sourceSample.velocity;
 	}
 	return velocity;
@@ -47,7 +46,7 @@ float CalculateAmbientFlutterWave(float2 worldPosition, WindField::Field windFie
 	bool processTransients = (GrassWindSpring::TransientFieldMask &
 								 (1u << GrassWindSpring::ActiveField)) != 0u;
 	uint activeSourceCount = processTransients ?
-	                             min(WindField::ActiveCounts.x, WindField::TransientImpulseCapacity) :
+	                             min(SharedData::WindFieldActiveCounts.x, WindField::TransientImpulseCapacity) :
 	                             0u;
 	uint relevantSourceCount = 0u;
 	if (activeSourceCount > 0u) {
@@ -60,7 +59,7 @@ float CalculateAmbientFlutterWave(float2 worldPosition, WindField::Field windFie
 		                    (float2(groupId.xy * 8u) + 4.0f) * cellSize;
 		float tileRadius = cellSize * TransientWindCulling::kEightCellTileRadiusFactor;
 		for (uint sourceIndex = groupThreadIndex; sourceIndex < activeSourceCount; sourceIndex += 64u) {
-			WindField::TransientWindSource source = WindField::TransientImpulses[sourceIndex];
+			WindField::TransientWindSource source = SharedData::WindFieldTransientImpulses[sourceIndex];
 			if (TransientWindCulling::SourceMayAffectTile(source, tileCenter, tileRadius)) {
 				uint relevantIndex;
 				InterlockedAdd(RelevantSourceCount, 1u, relevantIndex);
@@ -83,7 +82,7 @@ float CalculateAmbientFlutterWave(float2 worldPosition, WindField::Field windFie
 		float2 ambientDirection = ambientVelocity.xy / horizontalSpeed;
 		float2 crosswindDirection = float2(-ambientDirection.y, ambientDirection.x);
 		float directionalTurbulence = components.ambientTurbulence *
-		                              max(WindField::Tuning.turbulenceStrength, 0.0f);
+		                              max(SharedData::WindFieldTuning.turbulenceStrength, 0.0f);
 		ambientVelocity.xy = normalize(
 								 ambientDirection + crosswindDirection * directionalTurbulence) *
 		                     horizontalSpeed;
@@ -135,23 +134,23 @@ float CalculateAmbientFlutterWave(float2 worldPosition, WindField::Field windFie
 	transientFlutter = max(transientFlutter, transientDrive);
 	float flutterEnvelope = max(
 		1.0f + (components.ambientGust * 2.0f - 1.0f) *
-				   max(WindField::Tuning.gustAmplitude, 0.0f) *
+				   max(SharedData::WindFieldTuning.gustAmplitude, 0.0f) *
 				   max(GrassWindSpring::FlutterGustInfluence, 0.0f),
 		0.0f);
 	float flutterFrequency = max(GrassWindSpring::FlutterFrequency, 0.0f);
 	float flutter = 0.0f;
 	if (flutterFrequency > 0.0f) {
 		float currentWave = CalculateAmbientFlutterWave(
-			worldPosition, WindField::Current, flutterFrequency);
+			worldPosition, SharedData::WindFieldCurrent, flutterFrequency);
 		float transitionWave = CalculateAmbientFlutterWave(
-			worldPosition, WindField::Transition, flutterFrequency);
-		flutter = lerp(transitionWave, currentWave, saturate(WindField::TransitionData.x)) *
+			worldPosition, SharedData::WindFieldTransition, flutterFrequency);
+		flutter = lerp(transitionWave, currentWave, saturate(SharedData::WindFieldTransitionData.x)) *
 		          flutterEnvelope;
 	}
 	flutter *= GrassWindSpring::EvaluateFlutterAmplitudeMultiplier(
 		horizontalSpeed * max(field.Sensitivity, 0.0f));
 	if (transientFlutter > EPSILON_WIND_RESPONSE && GrassWindSpring::TransientFlutterStrength > 0.0f) {
-		float transientPhase = WindField::TransitionData.w * (Math::TAU * max(GrassWindSpring::TransientFlutterFrequency, 0.0f)) +
+		float transientPhase = SharedData::Timer * (Math::TAU * max(GrassWindSpring::TransientFlutterFrequency, 0.0f)) +
 		                       dot(worldPosition, float2(0.031f, 0.047f));
 		flutter += sin(transientPhase) * transientFlutter * GrassWindSpring::TransientFlutterStrength;
 	}

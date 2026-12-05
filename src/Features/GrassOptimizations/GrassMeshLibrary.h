@@ -3,6 +3,7 @@
 #include <BS_thread_pool.hpp>
 
 #include "Buffer.h"
+#include "Globals.h"
 #include "TruePBR.h"
 
 struct GrassDrawResources;

@@ -40,7 +40,7 @@
 #include "Features/PostProcessing.h"
 #include "Features/LivingWindows.h"
 #include "Features/Seasons.h"
-#include "Features/Wind.h"
+#include "Features/Wind/Wind.h"
 #include "Features/ActorSnow.h"
 #include "Features/MotionBlur.h"
 #include "Features/ProceduralLightning.h"

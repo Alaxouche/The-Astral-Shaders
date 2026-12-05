@@ -1,11 +1,12 @@
 #include "HeavyImpactWindRouter.h"
 
-#include "Features/Wind.h"
 #include "Features/Wind/TransientWindImpulse.h"
-#include "Features/Wind/WindMath.h"
+#include "Features/Wind/Wind.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
+#include "Utils/ActorUtils.h"
 #include "Utils/MathUtils.h"
+#include "Utils/OpenShadersCompat.h"
 #include "Utils/UI.h"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ namespace
 
 	[[nodiscard]] bool ContainsInsensitive(std::string_view a_value, std::string_view a_needle)
 	{
-		return WindMath::IContains(a_value, a_needle);
+		return Util::IContains(a_value, a_needle);
 	}
 
 	[[nodiscard]] ActorClass ClassifyActor(const RE::Actor& a_actor)
@@ -172,25 +173,12 @@ namespace
 
 	[[nodiscard]] float3 HorizontalAimDirection(RE::Actor& a_actor)
 	{
-		const auto aim = WindMath::GetAimDirection(a_actor);
+		const auto aim = Util::GetAimDirection(a_actor);
 		const float squaredLength = aim.x * aim.x + aim.y * aim.y;
 		if (!std::isfinite(squaredLength) || squaredLength <= 1e-6f)
 			return { 0.0f, 1.0f, 0.0f };
 		const float inverseLength = 1.0f / std::sqrt(squaredLength);
 		return { aim.x * inverseLength, aim.y * inverseLength, 0.0f };
-	}
-
-	// ActorState sits at a different offset on AE: go through the runtime accessor.
-	[[nodiscard]] bool IsSprinting(const RE::Actor& a_actor)
-	{
-		const auto* actorState = a_actor.AsActorState();
-		return actorState && actorState->IsSprinting();
-	}
-
-	[[nodiscard]] bool IsFlying(const RE::Actor& a_actor)
-	{
-		const auto* actorState = a_actor.AsActorState();
-		return actorState && actorState->IsFlying();
 	}
 
 	[[nodiscard]] bool IsFinitePositive(float a_value)
@@ -258,9 +246,9 @@ namespace
 		const HeavyImpactWindRouter::DirectionalProfile& a_profile, float a_masterStrength,
 		bool a_horizontal)
 	{
-		const float3 direction = a_horizontal ? HorizontalAimDirection(a_actor) : WindMath::GetAimDirection(a_actor);
+		const float3 direction = a_horizontal ? HorizontalAimDirection(a_actor) : Util::GetAimDirection(a_actor);
 		const float halfAngle = DirectX::XMConvertToRadians(std::clamp(a_profile.coneHalfAngle, 5.0f, 90.0f));
-		const float3 origin = a_horizontal ? WindMath::GetVisualOrigin(a_actor) : WindMath::GetMagicOrigin(a_actor);
+		const float3 origin = a_horizontal ? Util::GetVisualOrigin(a_actor) : Util::GetMagicOrigin(a_actor);
 		return WindField::MakeDirectionalWave(origin, direction,
 			std::clamp(a_profile.strength * a_masterStrength, 0.0f, kMaximumStrength),
 			std::clamp(a_profile.distance, kMinimumDistance, kMaximumDistance),
@@ -271,10 +259,10 @@ namespace
 }
 
 class HeavyImpactWindRouter::Impl :
-	public RE::BSTEventSink<RE::TESObjectLoadedEvent>,
-	public RE::BSTEventSink<RE::TESHitEvent>,
-	public RE::BSTEventSink<RE::TESSwitchRaceCompleteEvent>,
-	public RE::BSTEventSink<RE::BSAnimationGraphEvent>
+    public RE::BSTEventSink<RE::TESObjectLoadedEvent>,
+    public RE::BSTEventSink<RE::TESHitEvent>,
+    public RE::BSTEventSink<RE::TESSwitchRaceCompleteEvent>,
+    public RE::BSTEventSink<RE::BSAnimationGraphEvent>
 {
 public:
 	void Register()
@@ -401,7 +389,7 @@ private:
 		if (!actor)
 			return RE::BSEventNotifyControl::kContinue;
 
-		if (a_event->flags.any(RE::TESHitEvent::Flag::kBashAttack) && IsSprinting(*actor)) {
+		if (a_event->flags.any(RE::TESHitEvent::Flag::kBashAttack) && actor->IsSprinting()) {
 			if (shieldChargePerk && actor->HasPerk(shieldChargePerk) && HasEquippedShield(*actor))
 				Queue(*actor, ImpactKind::ShieldCharge, a_event->target.get());
 			return RE::BSEventNotifyControl::kContinue;
@@ -418,7 +406,7 @@ private:
 				Queue(*actor, ImpactKind::GiantClubSmash, a_event->target.get());
 			break;
 		case ActorClass::Dragon:
-			if (!IsFlying(*actor) && IsDragonWingOrTailAttack(attackData, weapon))
+			if (!actor->IsFlying() && IsDragonWingOrTailAttack(attackData, weapon))
 				Queue(*actor, ImpactKind::DragonGroundAttack, a_event->target.get());
 			break;
 		case ActorClass::Troll:
@@ -474,7 +462,7 @@ private:
 				Queue(*actor, ImpactKind::GiantClubSmash);
 			break;
 		case ActorClass::Dragon:
-			if (!IsFlying(*actor) && IsDragonWingOrTailAttack(attackData, nullptr))
+			if (!actor->IsFlying() && IsDragonWingOrTailAttack(attackData, nullptr))
 				Queue(*actor, ImpactKind::DragonGroundAttack);
 			break;
 		case ActorClass::Troll:
@@ -688,22 +676,20 @@ void HeavyImpactWindRouter::DrawSettings()
 		ImGui::TextUnformatted(T("feature.wind.wind_effect.heavy_impacts.enabled_tooltip",
 			"Adds pressure waves for power attacks, giant, dragon, troll, mammoth, Centurion, transformation, and Shield Charge events."));
 
-	{
-		auto disabled1 = Util::DisableGuard(!settings.enabled);
-		ImGui::Checkbox(T("feature.wind.wind_effect.heavy_impacts.power_attacks", "Power Attack Impacts"),
-			&settings.powerAttacks);
-		{
-			auto disabled2 = Util::DisableGuard(!settings.powerAttacks);
-			ImGui::SliderFloat(T("feature.wind.wind_effect.heavy_impacts.power_attack_strength", "Power Attack Strength"),
-				&settings.powerAttack.strength, 0.0f, kMaximumStrength, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		}
-		ImGui::SliderFloat(T("feature.wind.wind_effect.heavy_impacts.strength", "Master Strength##HeavyImpacts"), &settings.strength, 0.0f, kMaximumStrength, "%.2fx",
-			ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.heavy_impacts.tracking_distance", "Tracking Distance##HeavyImpacts"), &settings.trackingDistance, kMinimumDistance,
-			kMaximumDistance, "%.0f units", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.heavy_impacts.deduplication", "Deduplication Window##HeavyImpacts"), &settings.deduplicationTime, 0.0f, kMaximumTime,
-			"%.2f s", ImGuiSliderFlags_AlwaysClamp);
-	}
+	ImGui::BeginDisabled(!settings.enabled);
+	ImGui::Checkbox(T("feature.wind.wind_effect.heavy_impacts.power_attacks", "Power Attack Impacts"),
+		&settings.powerAttacks);
+	ImGui::BeginDisabled(!settings.powerAttacks);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.heavy_impacts.power_attack_strength", "Power Attack Strength"),
+		&settings.powerAttack.strength, 0.0f, kMaximumStrength, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::EndDisabled();
+	ImGui::SliderFloat(T("feature.wind.wind_effect.heavy_impacts.strength", "Master Strength##HeavyImpacts"), &settings.strength, 0.0f, kMaximumStrength, "%.2fx",
+		ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.heavy_impacts.tracking_distance", "Tracking Distance##HeavyImpacts"), &settings.trackingDistance, kMinimumDistance,
+		kMaximumDistance, "%.0f units", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.heavy_impacts.deduplication", "Deduplication Window##HeavyImpacts"), &settings.deduplicationTime, 0.0f, kMaximumTime,
+		"%.2f s", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::EndDisabled();
 }
 
 void HeavyImpactWindRouter::LoadSettings(const nlohmann::json& a_json)
@@ -746,30 +732,30 @@ void HeavyImpactWindRouter::QueueImpact(RE::Actor& a_actor, ImpactKind a_kind)
 
 void HeavyImpactWindRouter::SanitizeSettings()
 {
-	settings.strength = Util::ClampFiniteRange(settings.strength, 0.0f, kMaximumStrength, 1.0f);
-	settings.trackingDistance = Util::ClampFiniteRange(settings.trackingDistance, kMinimumDistance, kMaximumDistance, 12000.0f);
-	settings.deduplicationTime = Util::ClampFiniteRange(settings.deduplicationTime, 0.0f, kMaximumTime, 0.35f);
+	settings.strength = Util::ClampFinite(settings.strength, 0.0f, kMaximumStrength, 1.0f);
+	settings.trackingDistance = Util::ClampFinite(settings.trackingDistance, kMinimumDistance, kMaximumDistance, 12000.0f);
+	settings.deduplicationTime = Util::ClampFinite(settings.deduplicationTime, 0.0f, kMaximumTime, 0.35f);
 
 	const auto sanitizeRadial = [](RadialProfile& a_profile, const RadialProfile& a_defaults) {
-		a_profile.strength = Util::ClampFiniteRange(a_profile.strength, 0.0f, kMaximumStrength, a_defaults.strength);
-		a_profile.distance = Util::ClampFiniteRange(a_profile.distance, kMinimumDistance, kMaximumDistance, a_defaults.distance);
-		a_profile.waveHalfWidth = Util::ClampFiniteRange(a_profile.waveHalfWidth, kMinimumDistance, kMaximumDistance, a_defaults.waveHalfWidth);
+		a_profile.strength = Util::ClampFinite(a_profile.strength, 0.0f, kMaximumStrength, a_defaults.strength);
+		a_profile.distance = Util::ClampFinite(a_profile.distance, kMinimumDistance, kMaximumDistance, a_defaults.distance);
+		a_profile.waveHalfWidth = Util::ClampFinite(a_profile.waveHalfWidth, kMinimumDistance, kMaximumDistance, a_defaults.waveHalfWidth);
 		a_profile.propagationSpeed =
 			std::isfinite(a_profile.propagationSpeed) && a_profile.propagationSpeed > kMinimumPropagationSpeed ?
 				std::min(a_profile.propagationSpeed, kMaximumSpeed) :
 				a_defaults.propagationSpeed;
-		a_profile.decayTime = Util::ClampFiniteRange(a_profile.decayTime, 0.0f, kMaximumTime, a_defaults.decayTime);
+		a_profile.decayTime = Util::ClampFinite(a_profile.decayTime, 0.0f, kMaximumTime, a_defaults.decayTime);
 	};
 	const auto sanitizeDirectional = [&](DirectionalProfile& a_profile, const DirectionalProfile& a_defaults) {
-		a_profile.strength = Util::ClampFiniteRange(a_profile.strength, 0.0f, kMaximumStrength, a_defaults.strength);
-		a_profile.distance = Util::ClampFiniteRange(a_profile.distance, kMinimumDistance, kMaximumDistance, a_defaults.distance);
-		a_profile.waveHalfWidth = Util::ClampFiniteRange(a_profile.waveHalfWidth, kMinimumDistance, kMaximumDistance, a_defaults.waveHalfWidth);
+		a_profile.strength = Util::ClampFinite(a_profile.strength, 0.0f, kMaximumStrength, a_defaults.strength);
+		a_profile.distance = Util::ClampFinite(a_profile.distance, kMinimumDistance, kMaximumDistance, a_defaults.distance);
+		a_profile.waveHalfWidth = Util::ClampFinite(a_profile.waveHalfWidth, kMinimumDistance, kMaximumDistance, a_defaults.waveHalfWidth);
 		a_profile.propagationSpeed =
 			std::isfinite(a_profile.propagationSpeed) && a_profile.propagationSpeed > kMinimumPropagationSpeed ?
 				std::min(a_profile.propagationSpeed, kMaximumSpeed) :
 				a_defaults.propagationSpeed;
-		a_profile.coneHalfAngle = Util::ClampFiniteRange(a_profile.coneHalfAngle, 5.0f, 90.0f, a_defaults.coneHalfAngle);
-		a_profile.decayTime = Util::ClampFiniteRange(a_profile.decayTime, 0.0f, kMaximumTime, a_defaults.decayTime);
+		a_profile.coneHalfAngle = Util::ClampFinite(a_profile.coneHalfAngle, 5.0f, 90.0f, a_defaults.coneHalfAngle);
+		a_profile.decayTime = Util::ClampFinite(a_profile.decayTime, 0.0f, kMaximumTime, a_defaults.decayTime);
 	};
 	const Settings defaults;
 	sanitizeDirectional(settings.powerAttack, defaults.powerAttack);

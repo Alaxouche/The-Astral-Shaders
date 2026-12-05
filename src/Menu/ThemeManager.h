@@ -207,6 +207,11 @@ public:
 		// UI Layout constants
 		static constexpr float BUTTON_PADDING = 16.0f;
 		static constexpr float BUTTON_SPACING = 8.0f;
+		static constexpr float WIND_MESH_MIN_NAME_WIDTH_EM = 6.0f;     // Wind mesh table: narrowest name column, in font sizes
+		static constexpr float WIND_MESH_MIN_CONTROL_WIDTH_EM = 5.0f;  // Wind mesh table: narrowest slider column, in font sizes
+
+		/** @brief A width in font sizes, converted to pixels at the current font size. */
+		static float Em(float multiplier) { return multiplier * ImGui::GetFontSize(); }
 		static constexpr float OVERLAY_WINDOW_POSITION = 10.0f;
 		static constexpr float FONT_CACHE_EPSILON = 0.01f;
 		static constexpr float CURSOR_POSITION_PADDING = 14.0f;

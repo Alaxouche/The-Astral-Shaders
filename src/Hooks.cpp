@@ -43,7 +43,7 @@
 #include "Features/Skylighting.h"
 #include "Features/Upscaling.h"
 #include "Features/VolumetricLighting.h"
-#include "Features/Wind.h"
+#include "Features/Wind/Wind.h"
 
 #include <unordered_map>
 
@@ -321,6 +321,33 @@ namespace SkyExtensions
 
 namespace GrassExtensions
 {
+	struct LoadGrassType
+	{
+		static RE::BSMultiStreamInstanceTriShape* thunk(RE::BGSGrassManager* grassManager,
+			RE::GrassParam* param, uint32_t cellXDivided, uint32_t cellYDivided,
+			void* typeKey, RE::BSFixedString* modelPath)  // typeKey: engine grass type id, passed through untouched
+		{
+			auto* shape = func(grassManager, param, cellXDivided, cellYDivided, typeKey, modelPath);
+			if (shape && modelPath) {
+				for (auto* feature : Feature::GetGrassMeshHookFeatures())
+					feature->OnGrassMeshLoaded(shape, modelPath->c_str());
+			}
+			return shape;
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	struct BSMultiStreamInstanceTriShape_dtor
+	{
+		static RE::BSMultiStreamInstanceTriShape* thunk(RE::BSMultiStreamInstanceTriShape* shape, std::uint32_t flags)
+		{
+			for (auto* feature : Feature::GetGrassMeshHookFeatures())
+				feature->OnGrassMeshDestroyed(shape);
+			return func(shape, flags);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	struct BSGrassShaderProperty_ctor
 	{
 		static RE::BSLightingShaderProperty* thunk(RE::BSLightingShaderProperty* property)
@@ -345,15 +372,10 @@ namespace GrassExtensions
 	{
 		static void thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
 		{
-			// Before Grass Optimizations' early return, so its buckets get the spring bindings too.
-			globals::features::wind.UpdateGrassWindSpring();
-
-			// Grass Optimizations' setup replaces this for its buckets, and covered shapes draw nothing.
-			if (globals::features::grassOptimizations.SetupGrassPass(shader, pass) != GrassOptimizations::GrassPassSetup::kNative)
-				return;
-
 			func(shader, pass, renderFlags);
 			LegacyGraphicsCompatibility::BindLegacyGrassPerGeometryToPixelShader();
+			for (auto* feature : Feature::GetGrassMeshHookFeatures())
+				feature->OnGrassGeometrySetup(pass ? pass->geometry : nullptr);
 
 			auto state = globals::state;
 			const auto* shaderProperty = static_cast<RE::BSShaderProperty*>(pass->geometry->GetGeometryRuntimeData().shaderProperty.get());
@@ -361,11 +383,17 @@ namespace GrassExtensions
 			state->SetGrassFlags(shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting),
 				shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen));
 
+			// Grass meshes are rooted at the model origin, so the model bound's center sits about halfway up the mesh.
 			const auto& bound = pass->geometry->GetModelData().modelBound;
-			state->permutationData.GrassCanopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);
+			state->permutationData.GrassCanopyHeight = bound.center.z > 1.0f ? 2.0f * bound.center.z : std::max(bound.center.z + bound.radius, 1.0f);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+}
+
+bool Hooks::IsGrassMeshLoadHookInstalled()
+{
+	return GrassExtensions::LoadGrassType::func.address() != 0;
 }
 
 namespace WaterBlendHistory
@@ -635,8 +663,10 @@ void Hooks::BSGraphics_SetDirtyStates::thunk(bool isCompute)
 {
 	func(isCompute);
 	globals::state->Draw();
-	if (!isCompute)
+	if (!isCompute) {
+		globals::state->BindVertexPermutationData();
 		VanillaBinding::BindDrawResources();
+	}
 }
 
 struct ID3D11Device_CreateVertexShader
@@ -1427,6 +1457,9 @@ namespace Hooks
 		stl::write_vfunc<0x6, SkyExtensions::BSSkyShader_SetupGeometry>(RE::VTABLE_BSSkyShader[0]);
 		stl::write_thunk_call<GrassExtensions::BSGrassShaderProperty_ctor>(REL::RelocationID(15214, 15383).address() + Util::VersionedRelocation::Select(0x45B, 0x4F5, 0x4FD));
 		stl::write_vfunc<0x6, GrassExtensions::BSGrassShader_SetupGeometry>(RE::VTABLE_BSGrassShader[0]);
+		// After the ctor call-site write above: the detour moves the function's prologue, not that call.
+		stl::detour_thunk<GrassExtensions::LoadGrassType>(REL::RelocationID(15214, 15383));
+		stl::write_vfunc<0x0, GrassExtensions::BSMultiStreamInstanceTriShape_dtor>(RE::VTABLE_BSMultiStreamInstanceTriShape[0]);
 		stl::write_vfunc<0x6, PostProcessingExtensions::BSParticleShader_SetupGeometry>(RE::VTABLE_BSParticleShader[0]);
 
 		logger::info("Installing post-processing hooks");

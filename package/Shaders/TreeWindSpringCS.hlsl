@@ -1,10 +1,9 @@
-// Advances the tree wind rings around the player: an ambient spring per texel (UpdateAmbientField), and in
-// rings that carry transient gusts also three height slices of gust response (UpdateField).
 #define TREE_WIND_SPRING_COMPUTE
 #include "Common/Math.hlsli"
-#include "Wind/TransientWindCulling.hlsli"
-#include "Wind/TreeWindSpring.hlsli"
-#include "Wind/WindField.hlsli"
+#include "Common/SharedData.hlsli"
+#include "Common/TransientWindCulling.hlsli"
+#include "Common/TreeWindSpring.hlsli"
+#include "Common/WindField.hlsli"
 
 Texture2D<float2> PreviousResponse : register(t0);
 Texture2D<float2> PreviousVelocity : register(t1);
@@ -30,7 +29,7 @@ WindField::TransientImpulseSample SampleCurrentTransientBand(
 	[loop] for (uint relevantIndex = 0u; relevantIndex < sourceCount; ++relevantIndex)
 	{
 		uint index = RelevantSourceIndices[relevantIndex];
-		WindField::TransientWindSource source = WindField::TransientImpulses[index];
+		WindField::TransientWindSource source = SharedData::WindFieldTransientImpulses[index];
 		float influenceHeight = source.origin.z;
 		float horizontalDirectionLengthSquared = dot(source.direction.xy, source.direction.xy);
 		if (source.type != WindField::TransientWindSourceTypeRadialWave &&
@@ -107,17 +106,18 @@ void AdvanceAmbientResponse(TreeWindSpring::FieldData field, uint2 outputCell, f
 	AdvanceAmbientResponse(field, dispatchThreadId, worldPosition, previousCell, historyValid);
 }
 
-[numthreads(8, 8, 1)] void UpdateField(
-	uint3 dispatchThreadId : SV_DispatchThreadID,
-	uint3 groupId : SV_GroupID,
-	uint3 groupThreadId : SV_GroupThreadID) {
+	[numthreads(8, 8, 1)] void UpdateField(
+		uint3 dispatchThreadId : SV_DispatchThreadID,
+		uint3 groupId : SV_GroupID,
+		uint3 groupThreadId : SV_GroupThreadID)
+{
 	TreeWindSpring::FieldData field = TreeWindSpring::Fields[TreeWindSpring::ActiveField];
 	uint2 fieldDimensions = uint2(field.TextureSize, field.TextureSize);
 	float cellSize = field.FieldSize / field.TextureSize;
 	bool processTransients = (TreeWindSpring::TransientFieldMask &
 								 (1u << TreeWindSpring::ActiveField)) != 0u;
 	uint activeSourceCount = processTransients ?
-	                             min(WindField::ActiveCounts.x, WindField::TransientImpulseCapacity) :
+	                             min(SharedData::WindFieldActiveCounts.x, WindField::TransientImpulseCapacity) :
 	                             0u;
 	uint relevantSourceCount = 0u;
 	if (activeSourceCount > 0u) {
@@ -130,7 +130,7 @@ void AdvanceAmbientResponse(TreeWindSpring::FieldData field, uint2 outputCell, f
 		                    (float2(groupId.xy * 8u) + 4.0f) * cellSize;
 		float tileRadius = cellSize * TransientWindCulling::kEightCellTileRadiusFactor;
 		for (uint sourceIndex = groupThreadIndex; sourceIndex < activeSourceCount; sourceIndex += 64u) {
-			WindField::TransientWindSource source = WindField::TransientImpulses[sourceIndex];
+			WindField::TransientWindSource source = SharedData::WindFieldTransientImpulses[sourceIndex];
 			if (TransientWindCulling::SourceMayAffectTile(source, tileCenter, tileRadius)) {
 				uint relevantIndex;
 				InterlockedAdd(RelevantSourceCount, 1u, relevantIndex);

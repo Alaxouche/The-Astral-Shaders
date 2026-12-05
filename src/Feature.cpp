@@ -39,7 +39,7 @@
 #include "Features/PostProcessing.h"
 #include "Features/LivingWindows.h"
 #include "Features/Seasons.h"
-#include "Features/Wind.h"
+#include "Features/Wind/Wind.h"
 #include "Features/ActorSnow.h"
 #include "Features/MotionBlur.h"
 #include "Features/ProceduralLightning.h"
@@ -302,6 +302,18 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 	};
 
 	return features;
+}
+
+const std::vector<Feature*>& Feature::GetGrassMeshHookFeatures()
+{
+	static const std::vector<Feature*> hookFeatures = [] {
+		std::vector<Feature*> result;
+		for (auto* feature : GetFeatureList())
+			if (feature->loaded && feature->WantsGrassMeshHooks())
+				result.push_back(feature);
+		return result;
+	}();
+	return hookFeatures;
 }
 
 Feature* Feature::FindFeatureByShortName(const std::string& shortName)

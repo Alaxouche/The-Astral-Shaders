@@ -8,6 +8,8 @@
 #endif
 
 #include "Common/FrameBuffer.hlsli"
+#include "Common/TransientWindTypes.hlsli"
+#include "Common/WindFieldTypes.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 
 namespace SharedData
@@ -50,6 +52,19 @@ namespace SharedData
 		float RcpPreExposure;
 		float PreviousPreExposure;
 		float PreExposureHistoryRatio;
+		// Wind field (Open Shaders layout), mirrors SharedDataCB in src/SharedData.h.
+		WindField::WindTuning WindFieldTuning;
+		float4 WindFieldAmbient;
+		float4 WindFieldPreviousAmbient;
+		WindField::Field WindFieldCurrent;
+		WindField::Field WindFieldPrevious;
+		WindField::Field WindFieldTransition;
+		WindField::Field WindFieldPreviousTransition;
+		float4 WindFieldTransitionData;  // x/y: current/previous blend, z: gust advection speed in units/s, w: reserved
+		float4 WindFieldSpringDebug;     // xy: field minimum, z: field size, w: maximum tilt radians
+		uint4 WindFieldActiveCounts;     // x/y: current/previous transient impulse counts, z/w: reserved
+		WindField::TransientWindSource WindFieldTransientImpulses[WindField::TransientImpulseCapacity];
+		WindField::TransientWindSource WindFieldPreviousTransientImpulses[WindField::TransientImpulseCapacity];
 	};
 
 	struct GrassLightingSettings
@@ -68,6 +83,26 @@ namespace SharedData
 		float SubsurfaceBalance;
 		float CanopyOcclusion;
 		float ClumpShading;
+	};
+
+	// Open Shaders Wind, Foliage Lighting and Grass Collision; appended to FeatureData after Ice Cover.
+	struct WindSettings
+	{
+		uint windFieldDebugEnabled;
+		uint windFieldDebugView;
+		float2 padding;
+	};
+
+
+	struct GrassCollisionData
+	{
+		float2 PosOffset;
+		uint2 ArrayOrigin;
+		float2 PreviousPosOffset;
+		uint2 PreviousArrayOrigin;
+		float CompressionHeight;
+		float MaximumCompressibleGrassHeight;
+		float2 pad0;
 	};
 
 	struct CPMSettings
@@ -935,6 +970,8 @@ namespace SharedData
 		SeasonsSettings seasonsSettings;
 		LightningFlashSettings lightningFlashSettings;
 		IceCoverSettings iceCoverSettings;
+		WindSettings windSettings;  // Open Shaders foliage group, after the fork tail, as in FeatureBuffer.cpp
+		GrassCollisionData grassCollisionData;
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);

@@ -1,12 +1,12 @@
 #ifndef TRANSIENT_WIND_CULLING_HLSLI
 #define TRANSIENT_WIND_CULLING_HLSLI
 
-#include "Wind/TransientWindImpulse.hlsli"
+#include "Common/TransientWindImpulse.hlsli"
 
 namespace TransientWindCulling
 {
-	// 3.5*sqrt(2): tileRadius factor for the 8x8-cell tiles of GrassWindSpringCS.hlsl, whose
-	// [numthreads(8,8,1)] groups each own one tile.
+	// 3.5*sqrt(2): tileRadius factor for the 8x8-cell tiles both GrassWindSpringCS.hlsl and
+	// TreeWindSpringCS.hlsl dispatch in (their [numthreads(8,8,1)] groups own one tile each).
 	static const float kEightCellTileRadiusFactor = 4.94974747f;
 
 	bool SourceMayAffectTile(

@@ -4,21 +4,17 @@
 #include <cstdint>
 #include <string_view>
 
-/**
- * @brief Persisted Wind settings: the shared gust field, transient coverage, and the tree and grass response.
- * @details Key names match Open Shaders' Wind settings so a copied settings block loads unchanged.
- */
 struct WindSettings
 {
-	/** @brief One ring of the grass spring: texture resolution and the distance it covers. */
 	struct GrassWindSpringQualityRange
 	{
 		uint32_t textureSize;
 		float maxDistance;
 	};
 
-	/** @brief Bends loaded trees with the wind field. */
 	bool enableTrunkBend = true;
+	bool overrideTrunkWindIntensity = false;
+	float trunkWindIntensityOverride = 1.0f;
 	float trunkWindBendSensitivity = 1.02f;
 	float treeLeafBaseWindFlutterGain = 5.0f;
 	float treeWindGustScale = 1.0f;
@@ -27,9 +23,6 @@ struct WindSettings
 	float treeWindSpringDamping = 0.7f;
 	float treeTransientSpringFrequency = 2.0f;
 	float treeTransientSpringDamping = 0.7f;
-	/** @brief Scales Skyrim's own grass wind where the spring fields have no data. */
-	bool overrideTrunkWindIntensity = false;
-	float trunkWindIntensityOverride = 1.0f;
 	float windFieldGustScale = 409.0f;
 	float windFieldGustCrosswindScale = 563.0f;
 	float windFieldGustAmplitude = 1.0f;
@@ -141,5 +134,8 @@ namespace WindSettingsLimits
 	inline constexpr float kGrassTransientFlutterFrequencyMin = 0.25f;
 	inline constexpr float kGrassTransientFlutterFrequencyMax = 12.0f;
 	inline constexpr uint32_t kGrassWindSpringQualityRangeCount = 3;
+	inline constexpr std::array<std::string_view, kGrassWindSpringQualityRangeCount> kGrassWindSpringQualityRangeNames{
+		"Near", "Mid", "Far"
+	};
 	inline constexpr std::array<uint32_t, 6> kGrassWindSpringTextureSizes{ 32, 64, 128, 256, 512, 1024 };
 }

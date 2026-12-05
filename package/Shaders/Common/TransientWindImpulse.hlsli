@@ -2,7 +2,7 @@
 #define TRANSIENT_WIND_IMPULSE_HLSLI
 
 #include "Common/Math.hlsli"
-#include "Wind/TransientWindTypes.hlsli"
+#include "Common/TransientWindTypes.hlsli"
 
 namespace WindField
 {

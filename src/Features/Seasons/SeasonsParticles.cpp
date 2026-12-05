@@ -11,7 +11,7 @@
 #include "Deferred.h"
 #include "Features/Effects11/D3D11StateBackup.h"
 #include "Features/TerrainBlending.h"
-#include "Features/Wind.h"
+#include "Features/Wind/Wind.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "ShaderCache.h"

@@ -1,37 +1,86 @@
+#include "Features/GrassCollision.h"
+#include "Utils/OpenShadersCompat.h"
 #include "Features/GrassOptimizations.h"
-#include "Profiler.h"
+#include "Features/Wind/Wind.h"
+#include "GpuPass.h"
+#include "State.h"
+#include "Utils/Game.h"
+
+static void ComputeCameraRelativeFrustumPlanes(float (*out)[4], const Matrix& viewProj)
+{
+	// Matches GrassCullingCS.hlsl's divide-by-zero guard convention (e.g. max(length(dvC), 1e-4)).
+	constexpr float kPlaneNormalizeEpsilon = 1e-4f;
+
+	const float rows[4][4] = {
+		{ viewProj._11, viewProj._12, viewProj._13, viewProj._14 },
+		{ viewProj._21, viewProj._22, viewProj._23, viewProj._24 },
+		{ viewProj._31, viewProj._32, viewProj._33, viewProj._34 },
+		{ viewProj._41, viewProj._42, viewProj._43, viewProj._44 }
+	};
+
+	const auto setPlane = [&](uint32_t index, uint32_t rowA, float signA, uint32_t rowB, float signB) {
+		float plane[4];
+		for (uint32_t component = 0; component < 4; ++component)
+			plane[component] = rows[rowA][component] * signA + rows[rowB][component] * signB;
+		const float invLength = 1.0f / std::max(std::sqrt(plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]), kPlaneNormalizeEpsilon);
+		out[index][0] = plane[0] * invLength;
+		out[index][1] = plane[1] * invLength;
+		out[index][2] = plane[2] * invLength;
+		out[index][3] = -plane[3] * invLength;
+	};
+
+	setPlane(0, 2, 1.0f, 2, 0.0f);
+	setPlane(1, 3, 1.0f, 2, -1.0f);
+	setPlane(2, 3, 1.0f, 0, 1.0f);
+	setPlane(3, 3, 1.0f, 0, -1.0f);
+	setPlane(4, 3, 1.0f, 1, -1.0f);
+	setPlane(5, 3, 1.0f, 1, 1.0f);
+}
 
 void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 {
 	auto* ctx = globals::d3d::context;
 
-	RE::NiFrustumPlanes frustum{};
 	constexpr float frustumEdgePadding = 128.0f;
-	Util::ComputeFrustumPlanes(frustum, camera->GetRuntimeData2().viewFrustum, camera->world, frustumEdgePadding);
-
+	const uint32_t eyeCount = Util::EyeCount();
+	RE::NiFrustumPlanes frustums[2]{};
+	FrustumSoA frustumSoAs[2];
+	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
+		auto transform = camera->world;
+		if (globals::game::isVR)
+			transform.translate = Util::GetEyePosition(eye);
+		const auto& viewFrustum = camera->GetRuntimeData2().viewFrustum;
+		Util::ComputeFrustumPlanes(frustums[eye], viewFrustum, transform, frustumEdgePadding);
+		BuildFrustumSoA(frustumSoAs[eye], frustums[eye]);
+	}
 	const RE::NiPoint3 cameraTranslation = camera->world.translate;
 	const __m128 cameraPosition = _mm_setr_ps(cameraTranslation.x, cameraTranslation.y, cameraTranslation.z, 0.0f);
-
-	FrustumSoA frustumSoA;
-	BuildFrustumSoA(frustumSoA, frustum);
-
 	const auto& frameBuffer = globals::game::frameBufferCached;
-	const auto& mainCameraViewProj = frameBuffer.GetCameraViewProj();
-	const auto& mainCameraPos = frameBuffer.GetCameraPosAdjust();
 
 	CullParamsCB params{};
 
-	for (int i = 0; i < 6; ++i) {
-		params.frustumPlanes[i][0] = frustum.cullingPlanes[i].normal.x;
-		params.frustumPlanes[i][1] = frustum.cullingPlanes[i].normal.y;
-		params.frustumPlanes[i][2] = frustum.cullingPlanes[i].normal.z;
-		params.frustumPlanes[i][3] = frustum.cullingPlanes[i].constant;
+	params.eyeCount = eyeCount;
+	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
+		const auto& viewProj = frameBuffer.GetCameraViewProj();
+		const auto& position = frameBuffer.GetCameraPosAdjust();
+		std::memcpy(params.cameraViewProj[eye], &viewProj, sizeof(params.cameraViewProj[eye]));
+		params.cameraPos[eye][0] = position.x;
+		params.cameraPos[eye][1] = position.y;
+		params.cameraPos[eye][2] = position.z;
+		if (globals::game::isVR) {
+			ComputeCameraRelativeFrustumPlanes(params.frustumPlanes + eye * 6, frameBuffer.GetCameraViewProjUnjittered());
+		} else {
+			for (uint32_t plane = 0; plane < 6; ++plane) {
+				const auto& source = frustums[eye].cullingPlanes[plane];
+				params.frustumPlanes[plane][0] = source.normal.x;
+				params.frustumPlanes[plane][1] = source.normal.y;
+				params.frustumPlanes[plane][2] = source.normal.z;
+				params.frustumPlanes[plane][3] = source.constant;
+			}
+		}
+		const auto* rowW = params.cameraViewProj[eye][3];
+		params.projectionWLength[eye] = std::sqrt(rowW[0] * rowW[0] + rowW[1] * rowW[1] + rowW[2] * rowW[2]);
 	}
-
-	std::memcpy(params.cameraViewProj, &mainCameraViewProj, sizeof(params.cameraViewProj));
-	params.cameraPos[0] = mainCameraPos.x;
-	params.cameraPos[1] = mainCameraPos.y;
-	params.cameraPos[2] = mainCameraPos.z;
 
 	params.minPixelSize = settings.MinPixelSize;
 	params.fullDetailPixelSize = settings.FullDetailPixelSize;
@@ -39,7 +88,7 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 	params.lodFadeBand = 0.15f;
 
 	const auto& viewFrustum = camera->GetRuntimeData2().viewFrustum;
-	const auto screenHeight = globals::game::renderer->GetScreenSize().height;
+	const float screenHeight = static_cast<float>(globals::game::renderer->GetScreenSize().height);
 	params.meshCostBias = settings.MeshCostBias;
 	params.projScale = screenHeight / (2.0f * std::abs(viewFrustum.fTop));
 	params.maxDistSq = maxDistSq;
@@ -55,21 +104,20 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 	params.fadeNow = timeAccum;
 	params.fadeInTimeRcp = fadeInTimeRcp;
 
-	const float collisionDistance = std::max(0.0f, settings.CollisionDistance);
 	params.invisibleFadeCull = settings.InvisibleFadeCull;
 	params.simpleShadingPixelSize = std::max(0.0f, settings.SimpleShadingPixelSize);
-	params.collisionDistSq = collisionDistance * collisionDistance;
+	const auto& projection = frameBuffer.GetCameraProj();
+	params.reverseProjection = projection._33 * projection._43 < 0.0f ? 1.0f : 0.0f;
 	params.midLODPixelSize = settings.MidLODPixelSize;
 	params.farLODPixelSize = settings.EnableMidLOD ? std::min(settings.FarLODPixelSize, settings.MidLODPixelSize) : settings.FarLODPixelSize;
 	params.maxDist = std::sqrt(maxDistSq);
 
 	params.meshLODBandPx = std::max(0.0f, settings.MeshLODBandPixels);
-	const auto* rowW = params.cameraViewProj[3];
-	params.projectionWLength = std::sqrt(rowW[0] * rowW[0] + rowW[1] * rowW[1] + rowW[2] * rowW[2]);
 	params.occlusionDepthBias = std::max(0.0f, settings.OcclusionDepthBias);
-	// Perspective depth has the form NDC = k + c / w.
-	const auto* rowZ = params.cameraViewProj[2];
-	const float rowWLengthSq = params.projectionWLength * params.projectionWLength;
+	// Perspective depth has the form NDC = k + c / w, shared by both eyes.
+	const auto* rowW = params.cameraViewProj[0][3];
+	const auto* rowZ = params.cameraViewProj[0][2];
+	const float rowWLengthSq = params.projectionWLength[0] * params.projectionWLength[0];
 	params.ndcDepthAtInfinity = rowWLengthSq > 1e-12f ? (rowZ[0] * rowW[0] + rowZ[1] * rowW[1] + rowZ[2] * rowW[2]) / rowWLengthSq : 0.0f;
 	params.ndcDepthNumerator = rowWLengthSq > 1e-12f ? rowZ[3] - params.ndcDepthAtInfinity * rowW[3] : 0.0f;
 	params.occlusionTightness = std::clamp(settings.OcclusionTightness, 0.0f, 1.0f);
@@ -79,61 +127,57 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 	sliceTableCPU.clear();
 
 	rebuildBudget = 1;
-	globals::profiler->BeginPass("GrassOptimizations::SliceCull");
-	for (auto& bucket : bucketStore.buckets | std::views::values) {
-		bucket.ResetCullState();
-		const auto* texture = bucket.drawResources.diffuseTexture.get();
-		if (!bucket.totalInstances || !bucket.uploadedSlices || !texture || !texture->rendererTexture)
-			continue;
-
-		bucketStore.PrepareBucket(bucket);
-		CullBucketSlices(bucket, frustumSoA, cameraPosition);
-		if (bucket.sliceTableCount && IsBucketEmpty(bucket, params)) {
-			sliceTableCPU.resize(bucket.sliceTableOffset);
+	{
+		CS_GPU_PASS("GrassOptimizations::SliceCull");
+		for (auto& bucket : bucketStore.buckets | std::views::values) {
 			bucket.ResetCullState();
+			const auto* texture = bucket.drawResources.diffuseTexture.get();
+			if (!bucket.totalInstances || !bucket.uploadedSlices || !texture || !texture->rendererTexture)
+				continue;
+
+			bucketStore.PrepareBucket(bucket);
+			CullBucketStereoSlices(bucket, frustumSoAs, eyeCount, cameraPosition);
+			if (bucket.sliceTableCount && IsBucketEmpty(bucket, params, frustums)) {
+				sliceTableCPU.resize(bucket.sliceTableOffset);
+				bucket.ResetCullState();
+			}
+			if (bucket.sliceTableCount)
+				visibleBuckets.push_back(&bucket);
 		}
-		if (bucket.sliceTableCount)
-			visibleBuckets.push_back(&bucket);
+
+		std::erase_if(visibleBuckets, [&](GrassBucket* bucket) {
+			auto* texture = bucket->drawResources.diffuseTexture.get();
+			auto* textureView = Util::AsReal(texture->rendererTexture->resourceView);
+
+			if (bucket->resolvedTextureView != textureView || !textureView) {
+				const bool pbr = bucket->drawResources.key.draw.pbrMaterial;
+				bucket->complexSRV = pbr ? nullptr : bucketStore.meshLibrary.GetTextureClassification(texture, ctx);
+				bucket->resolvedTextureView = pbr || bucket->complexSRV ? textureView : nullptr;
+			}
+
+			bucketStore.UploadCullGroups(*bucket, ctx);
+
+			if (bucket->residentGroups < bucket->cullGroups.size())
+				ClipVisibleGroups(*bucket, bucket->residentGroups);
+
+			if (bucket->groupCount)
+				return false;
+
+			bucket->ResetCullState();
+			return true;
+		});
 	}
-
-	std::erase_if(visibleBuckets, [&](GrassBucket* bucket) {
-		auto* texture = bucket->drawResources.diffuseTexture.get();
-		auto* textureView = texture->rendererTexture->resourceView;
-
-		if (bucket->resolvedTextureView != textureView || !textureView) {
-			const bool pbr = bucket->drawResources.key.draw.pbrMaterial;
-			bucket->complexSRV = pbr ? nullptr : bucketStore.meshLibrary.GetTextureClassification(texture, ctx);
-			bucket->resolvedTextureView = pbr || bucket->complexSRV ? textureView : nullptr;
-		}
-
-		bucketStore.UploadCullGroups(*bucket, ctx);
-
-		if (bucket->residentGroups < bucket->cullGroups.size())
-			ClipVisibleGroups(*bucket, bucket->residentGroups);
-
-		if (bucket->groupCount)
-			return false;
-
-		bucket->ResetCullState();
-		return true;
-	});
-
-	globals::profiler->EndPass();
 
 	UploadCullState(ctx, params);
 }
 
 ID3D11ComputeShader* GrassOptimizations::GetCullCS()
 {
-	if (!cullCS && !cullCSFailed) {
-		cullCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\GrassOptimizations\\GrassCullingCS.hlsl", {}, "cs_5_0")));
-		if (!cullCS) {
-			cullCSFailed = true;
-			logger::error("[GRASS OPTIMIZATIONS] cull CS load failed; optimized drawing disabled");
-		}
-	}
-
-	return cullCS.get();
+	std::vector<std::pair<const char*, const char*>> defines;
+	if (globals::features::grassCollision.loaded)
+		defines.emplace_back("GRASS_COLLISION", "1");
+	return cullCS.Get(L"Data\\Shaders\\GrassOptimizations\\GrassCullingCS.hlsl", defines,
+		"cs_5_0", "main", "GrassOptimizations::CullCS");
 }
 
 bool GrassOptimizations::DispatchCull(ID3D11DeviceContext* ctx)
@@ -170,15 +214,17 @@ bool GrassOptimizations::DispatchCull(ID3D11DeviceContext* ctx)
 	ctx->UpdateSubresource(cullBucketBuffer->resource.get(), 0, &box, cullEntries.data(), 0, 0);
 	cullDispatchCB->Update(params);
 
-	// UploadCullState binds Hi-Z, the slice table, cull parameters and the argument UAV.
+	// UploadCullState binds Hi-Z, the slice table and cull parameters.
 	ID3D11ShaderResourceView* pools[2] = { bucketStore.InstancePoolSRV(), bucketStore.GroupPoolSRV() };
 	ctx->CSSetShaderResources(0, 2, pools);
 	ID3D11ShaderResourceView* buckets = cullBucketBuffer->srv.get();
 	ctx->CSSetShaderResources(4, 1, &buckets);
 	ID3D11Buffer* paramsCB = cullDispatchCB->CB();
 	ctx->CSSetConstantBuffers(1, 1, &paramsCB);
-	ID3D11UnorderedAccessView* output = bucketStore.cullOutput.records->uav.get();
-	ctx->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+	ID3D11UnorderedAccessView* outputs[1 + kTierCount] = { bucketStore.arguments->uav.get() };
+	for (uint32_t tier = 0; tier < kTierCount; ++tier)
+		outputs[1 + tier] = bucketStore.cullOutput.tiers[tier]->UAV();
+	ctx->CSSetUnorderedAccessViews(0, ARRAYSIZE(outputs), outputs, nullptr);
 	ctx->Dispatch(params.dispatchWidth, (params.groupCount + params.dispatchWidth - 1) / params.dispatchWidth, 1);
 
 	return true;
@@ -276,6 +322,40 @@ uint32_t GrassOptimizations::LaneMask(uint32_t remaining)
 	return (1u << std::min(4u, remaining)) - 1u;
 }
 
+void GrassOptimizations::CullBucketStereoSlices(GrassBucket& bucket, const FrustumSoA* frustums, uint32_t eyeCount, __m128 cameraPosition)
+{
+	if (eyeCount == 1) {
+		CullBucketSlices(bucket, frustums[0], cameraPosition);
+		return;
+	}
+
+	static thread_local std::vector<std::pair<uint32_t, uint32_t>> ranges;
+	ranges.clear();
+	const auto tableStart = sliceTableCPU.size();
+	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
+		bucket.sliceTableCount = 0;
+		bucket.groupCount = 0;
+		CullBucketSlices(bucket, frustums[eye], cameraPosition);
+		for (uint32_t run = 0; run < bucket.sliceTableCount; ++run) {
+			const auto [source, visible] = sliceTableCPU[bucket.sliceTableOffset + run];
+			const uint32_t end = run + 1 < bucket.sliceTableCount ? sliceTableCPU[bucket.sliceTableOffset + run + 1].second : bucket.groupCount;
+			ranges.emplace_back(source, source + end - visible);
+		}
+		sliceTableCPU.resize(tableStart);
+	}
+	bucket.sliceTableOffset = (uint32_t)tableStart;
+	bucket.sliceTableCount = 0;
+	bucket.groupCount = 0;
+	std::sort(ranges.begin(), ranges.end());
+	for (size_t i = 0; i < ranges.size();) {
+		const uint32_t first = ranges[i].first;
+		uint32_t end = ranges[i++].second;
+		while (i < ranges.size() && ranges[i].first <= end)
+			end = std::max(end, ranges[i++].second);
+		AppendVisibleGroups(bucket, first, end - first);
+	}
+}
+
 void GrassOptimizations::CullBucketSlices(GrassBucket& bucket, const FrustumSoA& frustumSoA, __m128 cameraPosition)
 {
 	bucket.sliceTableOffset = (uint32_t)sliceTableCPU.size();
@@ -335,7 +415,7 @@ void GrassOptimizations::CullBucketSlices(GrassBucket& bucket, const FrustumSoA&
 	}
 }
 
-bool GrassOptimizations::IsBucketEmpty(const GrassBucket& bucket, const CullParamsCB& params) const
+bool GrassOptimizations::IsBucketEmpty(const GrassBucket& bucket, const CullParamsCB& params, const RE::NiFrustumPlanes* frustums) const
 {
 	// Leave large buckets and LOD selection to the GPU.
 	constexpr uint32_t kMaxGroupsToCheck = 32;
@@ -343,17 +423,15 @@ bool GrassOptimizations::IsBucketEmpty(const GrassBucket& bucket, const CullPara
 		!(bucket.boundExtent >= 0.0f && std::isfinite(bucket.boundExtent)))
 		return false;
 
-	const double pixelNumerator = (double)bucket.drawResources.key.draw.modelRadius * params.projectionWLength * params.projScale;
-	const bool checkSize = pixelNumerator > 0.0 && std::isfinite(pixelNumerator) && params.minPixelSize > 0.0f && std::isfinite(params.minPixelSize) &&
-	                       params.meshCostBias >= 0.0f && params.meshCostBias <= 1.0f && bucket.minPixelScale >= 1.0f && std::isfinite(bucket.minPixelScale) &&
-	                       params.costBiasStartDist >= 0.0f && std::isfinite(params.costBiasStartDist);
 	const double costStart = params.costBiasStartDist;
 	const double meshCost = (bucket.minPixelScale - 1.0) * params.meshCostBias;
-	const auto& rowW = params.cameraViewProj[3];
 
-	const auto outside = [&](const GrassGroupBounds& bounds) {
-		if (!bounds.valid)
-			return false;
+	const auto outsideEye = [&](const GrassGroupBounds& bounds, uint32_t eye) {
+		const double pixelNumerator = (double)bucket.drawResources.key.draw.modelRadius * params.projectionWLength[eye] * params.projScale;
+		const bool checkSize = pixelNumerator > 0.0 && std::isfinite(pixelNumerator) && params.minPixelSize > 0.0f && std::isfinite(params.minPixelSize) &&
+		                       params.meshCostBias >= 0.0f && params.meshCostBias <= 1.0f && bucket.minPixelScale >= 1.0f && std::isfinite(bucket.minPixelScale) &&
+		                       params.costBiasStartDist >= 0.0f && std::isfinite(params.costBiasStartDist);
+		const auto& rowW = params.cameraViewProj[eye][3];
 
 		// Expand bounds to cover rounding in the shader's camera-relative float arithmetic.
 		constexpr double kRoundoff = 1e-5;
@@ -364,12 +442,12 @@ bool GrassOptimizations::IsBucketEmpty(const GrassBucket& bucket, const CullPara
 			for (int axis = 0; axis < 3; ++axis) {
 				const double lo = bounds.lo[axis];
 				const double hi = bounds.hi[axis];
-				const double eye = params.cameraPos[axis];
-				const double slack = 1.0 + (std::max(std::abs(lo), std::abs(hi)) + std::abs(eye)) * kRoundoff;
+				const double eyePosition = params.cameraPos[eye][axis];
+				const double slack = 1.0 + (std::max(std::abs(lo), std::abs(hi)) + std::abs(eyePosition)) * kRoundoff;
 				const double w = rowW[axis];
 
-				minW += w * ((w >= 0.0 ? lo : hi) - eye) - std::abs(w) * slack;
-				const double nearest = std::max(0.0, std::max(lo - eye, eye - hi) - slack);
+				minW += w * ((w >= 0.0 ? lo : hi) - eyePosition) - std::abs(w) * slack;
+				const double nearest = std::max(0.0, std::max(lo - eyePosition, eyePosition - hi) - slack);
 				minDistanceSq += nearest * nearest;
 			}
 
@@ -381,12 +459,13 @@ bool GrassOptimizations::IsBucketEmpty(const GrassBucket& bucket, const CullPara
 		}
 
 		const double radius = (double)bucket.boundExtent * bounds.maxScale + 128.0;
-		for (const auto& plane : params.frustumPlanes) {
-			double maxDistance = -plane[3];
-			double magnitude = std::abs(plane[3]);
+		for (const auto& plane : frustums[eye].cullingPlanes) {
+			const double normal[3] = { plane.normal.x, plane.normal.y, plane.normal.z };
+			double maxDistance = -plane.constant;
+			double magnitude = std::abs(plane.constant);
 
 			for (int axis = 0; axis < 3; ++axis) {
-				const double term = (double)plane[axis] * (plane[axis] >= 0.0f ? bounds.hi[axis] : bounds.lo[axis]);
+				const double term = normal[axis] * (normal[axis] >= 0.0 ? bounds.hi[axis] : bounds.lo[axis]);
 				maxDistance += term;
 				magnitude += std::abs(term);
 			}
@@ -396,6 +475,19 @@ bool GrassOptimizations::IsBucketEmpty(const GrassBucket& bucket, const CullPara
 		}
 
 		return false;
+	};
+
+	// A group is empty only when every eye rejects it.
+	const auto outside = [&](const GrassGroupBounds& bounds) {
+		if (!bounds.valid)
+			return false;
+
+		for (uint32_t eye = 0; eye < params.eyeCount; ++eye) {
+			if (!outsideEye(bounds, eye))
+				return false;
+		}
+
+		return true;
 	};
 
 	const uint32_t end = bucket.sliceTableOffset + bucket.sliceTableCount;
@@ -602,14 +694,15 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 		return;
 	}
 
-	// End setup before Hi-Z opens its own profiler passes.
-	globals::profiler->BeginPass("GrassOptimizations::CullSetup");
+	bool prepared;
+	{
+		CS_GPU_PASS("GrassOptimizations::CullSetup");
 
-	ID3D11ShaderResourceView* nullInstanceView = nullptr;
-	ctx->VSSetShaderResources(2, 1, &nullInstanceView);
+		ID3D11ShaderResourceView* nullInstanceView = nullptr;
+		ctx->VSSetShaderResources(2, 1, &nullInstanceView);
 
-	const bool prepared = bucketStore.PrepareCullOutputs(visibleBuckets) && UploadCullBucketConstants(ctx) && UploadSliceTable(ctx);
-	globals::profiler->EndPass();
+		prepared = bucketStore.PrepareCullOutputs(visibleBuckets) && UploadCullBucketConstants(ctx) && UploadSliceTable(ctx);
+	}
 	if (!prepared) {
 		DisableOptimizedDraws();
 		return;
@@ -617,7 +710,8 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 
 	// Hi-Z changes compute bindings, so build it before binding the culling shader.
 	const bool useHiZ = settings.EnableOcclusionCulling && globals::hiZPyramid->Build(globals::d3d::device, ctx);
-	globals::profiler->BeginPass("GrassOptimizations::InstanceCull");
+
+	CS_GPU_PASS("GrassOptimizations::InstanceCull");
 	params.hiZEnabled = useHiZ ? 1.0f : 0.0f;
 	const auto hiZUVScale = globals::hiZPyramid->GetUVScale();
 	params.hiZSizeX = hiZUVScale.x;
@@ -625,19 +719,47 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 	params.hiZMipCount = (float)globals::hiZPyramid->GetMipCount();
 	cullParamsCB->Update(params);
 
+	static constexpr UINT firstDeformationSlot = 100;
+	ID3D11ShaderResourceView* savedDeformationSRVs[11]{};
+	ctx->CSGetShaderResources(firstDeformationSlot, ARRAYSIZE(savedDeformationSRVs), savedDeformationSRVs);
+	const SKSE::stl::scope_exit restoreDeformationSRVs([&]() noexcept {
+		ctx->CSSetShaderResources(firstDeformationSlot, ARRAYSIZE(savedDeformationSRVs), savedDeformationSRVs);
+		Util::SafeReleaseArray(savedDeformationSRVs);
+	});
+
+	// These fields must be updated before culling, regardless of SetupGeometry hook order.
+	if (globals::features::grassCollision.loaded) {
+		globals::features::grassCollision.Update();
+		globals::features::grassCollision.BindDeformationResources(true);
+	}
+	if (globals::features::wind.loaded)
+		globals::features::wind.UpdateGrassWindSpring(true);
+	globals::state->UpdatePermutationBuffer();
+	ID3D11Buffer* deformationBuffers[] = {
+		globals::state->permutationCB->CB(), globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB()
+	};
+	ctx->CSSetConstantBuffers(4, ARRAYSIZE(deformationBuffers), deformationBuffers);
+
+	ID3D11Buffer* frameBuffers[1]{ *globals::game::perFrame.get() };
+	ctx->CSSetConstantBuffers(12, 1, frameBuffers);
+
 	ID3D11Buffer* paramsCB = cullParamsCB->CB();
 	ctx->CSSetConstantBuffers(0, 1, &paramsCB);
 	ctx->CSSetShader(cullCS.get(), nullptr, 0);
 
-	const uint32_t argumentCount = (uint32_t)visibleBuckets.size() * kTierCount * kArgsStride / sizeof(uint32_t);
+	// Reset all bucket arguments with one upload before dispatching.
+	const uint32_t eyeCount = Util::EyeCount();
+	const uint32_t argumentCount = (uint32_t)visibleBuckets.size() * eyeCount * kTierCount * kArgsStride / sizeof(uint32_t);
 	cullArguments.assign(argumentCount, 0);
 
 	for (const GrassBucket* bucket : visibleBuckets) {
-		auto* arguments = cullArguments.data() + bucket->cullSlot * kTierCount * kArgsStride / sizeof(uint32_t);
-		arguments[0] = 3u * bucket->drawResources.key.triCount;
-		for (uint32_t tier = 1; tier < kTierCount; ++tier) {
-			if (const auto* lod = bucket->lodMeshes[tier - 1])
-				arguments[tier * kArgsStride / sizeof(uint32_t)] = lod->indexCount;
+		for (uint32_t eye = 0; eye < eyeCount; ++eye) {
+			auto* arguments = cullArguments.data() + (bucket->cullSlot * eyeCount + eye) * kTierCount * kArgsStride / sizeof(uint32_t);
+			arguments[0] = 3u * bucket->drawResources.key.triCount;
+			for (uint32_t tier = 1; tier < kTierCount; ++tier) {
+				if (const auto* lod = bucket->lodMeshes[tier - 1])
+					arguments[tier * kArgsStride / sizeof(uint32_t)] = lod->indexCount;
+			}
 		}
 	}
 
@@ -646,17 +768,18 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 
 	ID3D11ShaderResourceView* sharedSRVs[2] = { useHiZ ? globals::hiZPyramid->GetSRV() : nullptr, sliceTable->srv.get() };
 	ctx->CSSetShaderResources(2, 2, sharedSRVs);
-	ID3D11UnorderedAccessView* argumentsUAV = bucketStore.arguments->uav.get();
-	ctx->CSSetUnorderedAccessViews(1, 1, &argumentsUAV, nullptr);
-
 	const bool dispatched = DispatchCull(ctx);
 
-	ID3D11UnorderedAccessView* nullUAVs[2] = {};
+	ID3D11UnorderedAccessView* nullUAVs[1 + kTierCount] = {};
 	ctx->CSSetUnorderedAccessViews(0, (UINT)std::size(nullUAVs), nullUAVs, nullptr);
 	ID3D11ShaderResourceView* nullSRVs[5] = {};
 	ctx->CSSetShaderResources(0, (UINT)std::size(nullSRVs), nullSRVs);
+	// Shared b5/b6 must stay bound for subsequent compute passes.
+	ID3D11Buffer* nullDeformationBuffers[2] = {};
+	ctx->CSSetConstantBuffers(3, ARRAYSIZE(nullDeformationBuffers), nullDeformationBuffers);
+	ID3D11SamplerState* nullDeformationSamplers[2] = {};
+	ctx->CSSetSamplers(14, ARRAYSIZE(nullDeformationSamplers), nullDeformationSamplers);
 	ctx->CSSetShader(nullptr, nullptr, 0);
-	globals::profiler->EndPass();
 
 	if (!dispatched) {
 		DisableOptimizedDraws();
@@ -704,9 +827,8 @@ void GrassBucketStore::MergeSlicesIntoRuns(GrassBucket& bucket)
 {
 	// Shape origins can span several cells, so cluster slices by their bounds.
 	const auto cellOf = [](const SliceBounds& bounds) {
-		constexpr float kCellSize = 4096.0f;
-		const auto cellX = (int32_t)std::floor((bounds.lo[0] + bounds.hi[0]) * 0.5f / kCellSize);
-		const auto cellY = (int32_t)std::floor((bounds.lo[1] + bounds.hi[1]) * 0.5f / kCellSize);
+		const auto cellX = (int32_t)std::floor((bounds.lo[0] + bounds.hi[0]) * 0.5f / Util::ExteriorCellSize);
+		const auto cellY = (int32_t)std::floor((bounds.lo[1] + bounds.hi[1]) * 0.5f / Util::ExteriorCellSize);
 		return ((uint64_t)(uint32_t)cellX << 32) | (uint32_t)cellY;
 	};
 

@@ -2,23 +2,24 @@
 #define __WIND_FIELD_DEPENDENCY_HLSL__
 
 #include "Common/Math.hlsli"
-#include "Wind/TransientWindImpulse.hlsli"
-#include "Wind/WindFieldTypes.hlsli"
+#include "Common/SharedData.hlsli"
+#include "Common/TransientWindImpulse.hlsli"
+#include "Common/WindFieldTypes.hlsli"
 
 namespace WindField
 {
-	// Mirrors Wind::WindFieldGPUData. Only the grass spring compute shader reads the field.
-	cbuffer WindFieldData : register(b1)
+	WindSample ResolveSample(Components components, float gustInfluence, float transientInfluence)
 	{
-		WindTuning Tuning;
-		Field Current;
-		Field Transition;
-		// x current/transition blend, y unused, z gust advection speed, w timer in seconds
-		float4 TransitionData;
-		// x active transient sources
-		uint4 ActiveCounts;
-		TransientWindSource TransientImpulses[TransientImpulseCapacity];
-	};
+		float3 ambientVelocity = components.baseAmbientVelocity +
+		                         components.gustVelocity * max(gustInfluence, 0.0f);
+		float3 transientVelocity = components.transientVelocity * max(transientInfluence, 0.0f);
+		WindSample sample;
+		sample.velocity = ambientVelocity + transientVelocity;
+		sample.ambientGust = components.ambientGust;
+		sample.ambientTurbulence = components.ambientTurbulence;
+		sample.transientImpulse = components.transientImpulse;
+		return sample;
+	}
 
 	namespace Detail
 	{
@@ -114,33 +115,99 @@ namespace WindField
 		return sample;
 	}
 
-	/** @brief Ambient wind at a world position, blending the outgoing field into the current one during a direction change. */
+	namespace Detail
+	{
+		TransientImpulseSample SampleTransientImpulses(
+			float3 worldPosition,
+			TransientWindSource impulses[TransientImpulseCapacity],
+			uint impulseCount)
+		{
+			TransientImpulseSample sample;
+			sample.velocity = 0.0f;
+			sample.intensity = 0.0f;
+			[loop] for (uint index = 0u; index < impulseCount; ++index)
+			{
+				TransientImpulseSample impulseSample =
+					SampleTransientImpulse(worldPosition, impulses[index]);
+				sample.velocity += impulseSample.velocity;
+				sample.intensity = max(sample.intensity, impulseSample.intensity);
+			}
+			return sample;
+		}
+
+		WindSample ResolveWithTransient(
+			Components components, TransientImpulseSample transientSample,
+			float gustInfluence, float transientInfluence)
+		{
+			components.transientVelocity = transientSample.velocity;
+			components.transientImpulse = transientSample.intensity;
+			return ResolveSample(components, gustInfluence, transientInfluence);
+		}
+
+		Components SampleBlendedComponents(
+			float3 worldPosition, Field currentField, Field previousField, float blend)
+		{
+			WindSample currentSample = SampleField(worldPosition, currentField, SharedData::WindFieldTuning);
+			float3 currentBaseVelocity = currentField.direction * max(currentField.speed, 0.0f);
+			Components components;
+			if (blend >= 1.0f) {
+				components.baseAmbientVelocity = currentBaseVelocity;
+				components.gustVelocity = currentSample.velocity - currentBaseVelocity;
+				components.ambientGust = currentSample.ambientGust;
+				components.ambientTurbulence = currentSample.ambientTurbulence;
+			} else {
+				WindSample previousSample = SampleField(worldPosition, previousField, SharedData::WindFieldTuning);
+				float3 previousBaseVelocity = previousField.direction * max(previousField.speed, 0.0f);
+				float transition = saturate(blend);
+				components.baseAmbientVelocity = lerp(previousBaseVelocity, currentBaseVelocity, transition);
+				components.gustVelocity = lerp(previousSample.velocity, currentSample.velocity, transition) -
+				                          components.baseAmbientVelocity;
+				components.ambientGust =
+					lerp(previousSample.ambientGust, currentSample.ambientGust, transition);
+				components.ambientTurbulence = lerp(
+					previousSample.ambientTurbulence, currentSample.ambientTurbulence, transition);
+			}
+			components.transientVelocity = 0.0f;
+			components.transientImpulse = 0.0f;
+			return components;
+		}
+	}
+
 	Components SampleCurrentComponents(float3 worldPosition)
 	{
-		WindSample currentSample = SampleField(worldPosition, Current, Tuning);
-		float3 currentBaseVelocity = Current.direction * max(Current.speed, 0.0f);
-		float blend = TransitionData.x;
-		Components components;
-		if (blend >= 1.0f) {
-			components.baseAmbientVelocity = currentBaseVelocity;
-			components.gustVelocity = currentSample.velocity - currentBaseVelocity;
-			components.ambientGust = currentSample.ambientGust;
-			components.ambientTurbulence = currentSample.ambientTurbulence;
-		} else {
-			WindSample previousSample = SampleField(worldPosition, Transition, Tuning);
-			float3 previousBaseVelocity = Transition.direction * max(Transition.speed, 0.0f);
-			float transition = saturate(blend);
-			components.baseAmbientVelocity = lerp(previousBaseVelocity, currentBaseVelocity, transition);
-			components.gustVelocity = lerp(previousSample.velocity, currentSample.velocity, transition) -
-			                          components.baseAmbientVelocity;
-			components.ambientGust = lerp(previousSample.ambientGust, currentSample.ambientGust, transition);
-			components.ambientTurbulence = lerp(
-				previousSample.ambientTurbulence, currentSample.ambientTurbulence, transition);
-		}
-		components.transientVelocity = 0.0f;
-		components.transientImpulse = 0.0f;
-		return components;
+		return Detail::SampleBlendedComponents(
+			worldPosition, SharedData::WindFieldCurrent, SharedData::WindFieldTransition,
+			SharedData::WindFieldTransitionData.x);
 	}
+
+	Components SamplePreviousComponents(float3 worldPosition)
+	{
+		return Detail::SampleBlendedComponents(
+			worldPosition, SharedData::WindFieldPrevious, SharedData::WindFieldPreviousTransition,
+			SharedData::WindFieldTransitionData.y);
+	}
+
+	TransientImpulseSample SampleCurrentTransientImpulses(float3 worldPosition)
+	{
+		return Detail::SampleTransientImpulses(
+			worldPosition, SharedData::WindFieldTransientImpulses,
+			SharedData::WindFieldActiveCounts.x);
+	}
+
+	TransientImpulseSample SamplePreviousTransientImpulses(float3 worldPosition)
+	{
+		return Detail::SampleTransientImpulses(
+			worldPosition, SharedData::WindFieldPreviousTransientImpulses,
+			SharedData::WindFieldActiveCounts.y);
+	}
+
+	WindSample SampleCurrent(float3 worldPosition, float gustInfluence, float transientInfluence)
+	{
+		return Detail::ResolveWithTransient(
+			SampleCurrentComponents(worldPosition), SampleCurrentTransientImpulses(worldPosition),
+			gustInfluence, transientInfluence);
+	}
+
 }
 
 #endif  // __WIND_FIELD_DEPENDENCY_HLSL__

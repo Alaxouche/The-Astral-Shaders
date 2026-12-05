@@ -148,7 +148,7 @@ private:
 		EngineGroupLock& operator=(const EngineGroupLock&) = delete;
 
 	private:
-		inline static REL::Relocation<volatile long*> word{ REL::RelocationID(524610, 411250) };
+		inline static REL::Relocation<volatile long*> word{ REL::VariantID(524610, 411250, 0x317C990) };
 	};
 
 	/** @brief Packs native 32-byte records into the layout decoded by Common/GrassInstance.hlsli. */

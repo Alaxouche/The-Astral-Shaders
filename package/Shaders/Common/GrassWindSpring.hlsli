@@ -27,8 +27,6 @@ namespace GrassWindSpring
 		float MaxDistance;
 	};
 
-	// Mirrors GrassWindSpringData in src/Features/Wind/GrassWindState.h.
-	// RunGrass reads it at VS b3, which no grass vertex shader uses otherwise.
 #if defined(GRASS_WIND_SPRING_COMPUTE)
 	cbuffer SpringField : register(b0)
 #else
@@ -46,13 +44,6 @@ namespace GrassWindSpring
 		float FlutterWaveScale;
 		float TransientResponseRadians;
 		float TransientFlutterHalfLife;
-		uint EnableAmbientGrassWind;
-		uint EnableSpringBend;
-		float CompressionToBend;
-		float FlutterStrength;
-		uint OverrideWindIntensity;
-		float WindIntensityOverride;
-		float2 Padding;
 	};
 
 	float EvaluateFlutterAmplitudeMultiplier(float windSpeed)
@@ -93,7 +84,7 @@ namespace GrassWindSpring
 	}
 
 #if !defined(GRASS_WIND_SPRING_COMPUTE)
-	uint SelectField(float2 worldPosition, bool previous)
+	uint SelectField(float2 worldPosition, bool previous = false)
 	{
 		float2 fieldCenter = (previous ? Fields[0].PreviousFieldMinimum : Fields[0].FieldMinimum) + Fields[0].FieldSize * 0.5f;
 		float distance = length(worldPosition - fieldCenter);
@@ -104,7 +95,7 @@ namespace GrassWindSpring
 		return 2u;
 	}
 
-	bool IsInQualityRange(uint fieldIndex, float2 worldPosition, bool previous)
+	bool IsInQualityRange(uint fieldIndex, float2 worldPosition, bool previous = false)
 	{
 		float2 fieldCenter = (previous ? Fields[0].PreviousFieldMinimum : Fields[0].FieldMinimum) + Fields[0].FieldSize * 0.5f;
 		float distance = length(worldPosition - fieldCenter);
@@ -116,6 +107,11 @@ namespace GrassWindSpring
 	{
 		float2 uv = (worldPosition - fieldMinimum) / fieldSize;
 		return all(uv >= 0.0f) && all(uv <= 1.0f);
+	}
+
+	bool Contains(float2 worldPosition, FieldData field)
+	{
+		return Contains(worldPosition, field.FieldMinimum, field.FieldSize);
 	}
 
 	float4 SampleField(Texture2D<float4> field, float2 worldPosition, float2 fieldMinimum, float fieldSize)
@@ -155,19 +151,18 @@ namespace GrassWindSpring
 	{
 		return Fields[currentFieldIndex].FieldAvailable != 0u &&
 		       Fields[previousFieldIndex].FieldAvailable != 0u &&
-		       IsInQualityRange(currentFieldIndex, worldPosition, false) &&
+		       IsInQualityRange(currentFieldIndex, worldPosition) &&
 		       IsInQualityRange(previousFieldIndex, previousWorldPosition, true) &&
-		       Contains(worldPosition, Fields[currentFieldIndex].FieldMinimum, Fields[currentFieldIndex].FieldSize) &&
+		       Contains(worldPosition, Fields[currentFieldIndex]) &&
 		       Contains(previousWorldPosition, Fields[previousFieldIndex].PreviousFieldMinimum,
 				   Fields[previousFieldIndex].FieldSize);
 	}
 
-	/** @brief Turns a world-space field sample into a model-space bend axis, bend angle and vertical compression. */
-	void ResolveModelBend(float4 fieldSample, float responseScale, float3x3 worldMatrix,
+	void ResolveModelBend(float4 fieldSample, float responseScale, float4x4 worldMatrix,
 		float maximumTiltRadians, float compressionToBend,
 		out float3 bendAxis, out float bendAngle, out float compression)
 	{
-		float3 modelBend = mul(transpose(worldMatrix), float3(fieldSample.xy, 0.0f));
+		float3 modelBend = mul(transpose((float3x3)worldMatrix), float3(fieldSample.xy, 0.0f));
 		modelBend.z = 0.0f;
 		float modelBendMagnitude = length(modelBend);
 		float3 bendDirection = modelBendMagnitude > EPSILON_WIND_RESPONSE ?

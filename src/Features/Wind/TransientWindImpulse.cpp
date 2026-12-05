@@ -1,6 +1,6 @@
 #include "TransientWindImpulse.h"
 
-#include "Features/Wind/WindMath.h"
+#include "Utils/MathUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,11 +11,11 @@ namespace WindField
 	{
 		constexpr float kMinimumDivisor = 1e-4f;
 
-		using WindMath::Smoothstep;
+		using Util::Smoothstep;
 
 		float3 NormalizeDirection(const float3& a_direction) noexcept
 		{
-			return WindMath::SafeNormalize(a_direction, 1e-3f);
+			return Util::SafeNormalize(a_direction, 1e-3f);
 		}
 
 		float EvaluateWaveFalloff(float a_distance, const TransientWindSource& a_source) noexcept

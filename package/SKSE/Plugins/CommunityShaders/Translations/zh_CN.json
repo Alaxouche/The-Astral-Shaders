@@ -1386,8 +1386,6 @@
     "feature.grass_lighting.sss_balance": "SSS 平衡",
     "feature.grass_lighting.sss_balance_tooltip": "非 PBR 次表面光中，传递到背向光源一侧并透射出来的比例；其余部分归受光面。0 表示全部留在受光面，0.5 表示平均分配，1（默认）表示全部透射。不改变反射光或次表面总强度。PBR 的平衡由材质控制。",
     "feature.grass_lighting.sss_tooltip": "次表面散射（SSS）量。柔和光照控制物体的均匀照明程度。背光照明照亮物体的背面。两者结合模拟光线穿过表面的传输。",
-    "feature.grass_optimizations.collision_distance": "碰撞距离",
-    "feature.grass_optimizations.collision_distance_tooltip": "超过此距离的草地跳过所有碰撞检测。设为零会禁用所有草地碰撞。需要草地碰撞功能。",
     "feature.grass_optimizations.cost_bias_start_distance": "开销偏向起始距离",
     "feature.grass_optimizations.cost_bias_start_distance_tooltip": "网格开销偏向开始生效的距离，并在相同距离内逐渐达到最大效果。此距离以内，不论复杂程度如何，所有草地类型都受到相同处理。设为零则在所有位置应用偏向，包括玩家面前。",
     "feature.grass_optimizations.culling": "剔除与 LOD",

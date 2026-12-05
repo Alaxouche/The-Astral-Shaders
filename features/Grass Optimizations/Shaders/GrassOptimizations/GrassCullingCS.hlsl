@@ -1,13 +1,23 @@
 #include "Common/GrassInstance.hlsli"
+#include "Common/GrassWindResponse.hlsli"
+#include "Common/ReverseZ.hlsli"
+
+#ifdef GRASS_COLLISION
+#	include "GrassCollision/GrassCollisionField.hlsli"
+#endif
+#include "Common/Math.hlsli"
 #include "Common/Random.hlsli"
 
 cbuffer CullParams : register(b0)
 {
-	float4 FrustumPlanes[6];
+	float4 FrustumPlanes[12];
 
-	// Retain the main projection when shadow passes replace PerFrame.
-	float4 CameraViewProj[4];
-	float4 CameraPos;
+	uint EyeCount;
+	float3 _padEye;
+
+	// PerFrame uses the light's camera during shadow passes, so retain the main camera's projection here.
+	float4 CameraViewProj[8];
+	float4 CameraPos[2];
 
 	float MinPixelSize;
 	float FullDetailPixelSize;
@@ -26,14 +36,14 @@ cbuffer CullParams : register(b0)
 
 	float InvisibleFadeCull;
 	float SimpleShadingPixelSize;
-	float CollisionDistSq;
+	float ReverseProjection;
 	float MidLODPixelSize;
 
 	float MeshLODBandPx;
 	float HiZEnabled;
 	float2 HiZSize;
 
-	float ProjectionWLength;
+	float2 ProjectionWLength;
 	float HiZMipCount;
 	// Separation behind an occluder as a fraction of its view depth.
 	float OcclusionDepthBias;
@@ -48,7 +58,7 @@ cbuffer CullParams : register(b0)
 	float NDCDepthAtInfinity;
 
 	float NDCDepthNumerator;
-	float3 _pad0;
+	float2 _pad0;
 };
 
 // CullBucketCB fields followed by the dispatch range.
@@ -101,18 +111,18 @@ Texture2D<float> HiZ : register(t2);
 // x and y are the run's first source and dispatch group indices.
 StructuredBuffer<uint2> SliceTable : register(t3);
 
-// RunGrass resolves each output record against its source instance and group.
-RWByteAddressBuffer Compacted : register(u0);
-// Each tier's DrawIndexedInstanced arguments store the instance count at byte offset 4.
-RWByteAddressBuffer Args : register(u1);
-
 static const uint TierCount = 3;
 static const uint ArgsStride = 20;
 static const uint TierCulled = TierCount;
 
-// Reserve output once per occupied tier to reduce global atomics.
-groupshared uint GroupTierCount[TierCount];
-groupshared uint GroupTierBase[TierCount];
+// Each tier's DrawIndexedInstanced arguments store the instance count at byte offset 4.
+RWByteAddressBuffer Args : register(u0);
+// RunGrass resolves each output record against its source instance and group.
+RWStructuredBuffer<GrassInstance::CullRecord> Compacted[TierCount] : register(u1);
+
+// Aggregate survivors within each group to issue one global atomic per occupied tier.
+groupshared uint GroupTierCount[TierCount * 2];
+groupshared uint GroupTierBase[TierCount * 2];
 
 float RandFloat(uint bits)
 {
@@ -125,9 +135,9 @@ float RandFloat(uint bits)
 	return asfloat(bits) - 1.0;
 }
 
-float4 ProjectDirection(float3 v)
+float4 ProjectDirection(float3 v, uint eyeIndex)
 {
-	return float4(dot(CameraViewProj[0].xyz, v), dot(CameraViewProj[1].xyz, v), dot(CameraViewProj[2].xyz, v), dot(CameraViewProj[3].xyz, v));
+	return float4(dot(CameraViewProj[eyeIndex * 4 + 0].xyz, v), dot(CameraViewProj[eyeIndex * 4 + 1].xyz, v), dot(CameraViewProj[eyeIndex * 4 + 2].xyz, v), dot(CameraViewProj[eyeIndex * 4 + 3].xyz, v));
 }
 
 // Invalid clip W must not occlude grass.
@@ -137,10 +147,19 @@ float HiZViewDepth(float ndcDepth)
 	return w > 0.0 ? w : 3.402823466e+38;
 }
 
-bool OccludedSphere(float3 centerDV, float radius)
+// Eyes share one side-by-side pyramid, so each eye samples only its half.
+void HiZEyeRange(int2 dim, uint eyeIndex, out int xMin, out int xMax)
 {
-	const float4 clipC = ProjectDirection(centerDV) + float4(CameraViewProj[0].w, CameraViewProj[1].w, CameraViewProj[2].w, CameraViewProj[3].w);
-	const float minW = clipC.w - radius * ProjectionWLength;
+	const int eyeHalf = dim.x >> 1;
+	xMin = EyeCount > 1 && eyeHalf > 0 ? (int)eyeIndex * eyeHalf : 0;
+	xMax = EyeCount > 1 && eyeHalf > 0 ? xMin + eyeHalf - 1 : dim.x - 1;
+}
+
+bool OccludedSphere(float3 centerDV, float radius, uint eyeIndex)
+{
+	const float4 clipOffset = float4(CameraViewProj[eyeIndex * 4 + 0].w, CameraViewProj[eyeIndex * 4 + 1].w, CameraViewProj[eyeIndex * 4 + 2].w, CameraViewProj[eyeIndex * 4 + 3].w);
+	const float4 clipC = ProjectDirection(centerDV, eyeIndex) + clipOffset;
+	const float minW = clipC.w - radius * ProjectionWLength[eyeIndex];
 
 	// Keep camera-plane intersections visible. [branch] causes fxc X4000 here.
 	if (minW <= 1e-4)
@@ -148,23 +167,25 @@ bool OccludedSphere(float3 centerDV, float radius)
 
 	const float3 ndc = clipC.xyz / clipC.w;
 	// Bound projected extents using the projection gradient and nearest positive W.
-	const float gradientX = length(CameraViewProj[0].xyz - ndc.x * CameraViewProj[3].xyz);
-	const float gradientY = length(CameraViewProj[1].xyz - ndc.y * CameraViewProj[3].xyz);
-	const float gradientZ = length(CameraViewProj[2].xyz - ndc.z * CameraViewProj[3].xyz);
+	const float gradientX = length(CameraViewProj[eyeIndex * 4 + 0].xyz - ndc.x * CameraViewProj[eyeIndex * 4 + 3].xyz);
+	const float gradientY = length(CameraViewProj[eyeIndex * 4 + 1].xyz - ndc.y * CameraViewProj[eyeIndex * 4 + 3].xyz);
+	const float gradientZ = length(CameraViewProj[eyeIndex * 4 + 2].xyz - ndc.z * CameraViewProj[eyeIndex * 4 + 3].xyz);
 
 	const float3 extent = (radius / minW) * float3(gradientX, gradientY, gradientZ);
 	const float3 ndcLo = ndc - extent - 1e-5;
 	const float3 ndcHi = ndc + extent + 1e-5;
 
-#ifdef REVERSE_Z
-	const bool reversedMatrix = NDCDepthNumerator > 0.0;
-	[branch] if (reversedMatrix ? ndcHi.z >= 1.0 : ndcLo.z <= 0.0) return false;
-#else
-	[branch] if (ndcLo.z <= 0.0) return false;
-#endif
+	// The near plane is NDC 0 in standard depth and 1 in reverse depth.
+	[branch] if (ReverseProjection > 0.5 ? ndcHi.z >= 1.0 : ndcLo.z <= 0.0) return false;
 
-	const float2 tcLo = saturate(float2(ndcLo.x, -ndcHi.y) * 0.5 + 0.5) * HiZSize;
-	const float2 tcHi = saturate(float2(ndcHi.x, -ndcLo.y) * 0.5 + 0.5) * HiZSize;
+	float2 uvLo = saturate(float2(ndcLo.x, -ndcHi.y) * 0.5 + 0.5);
+	float2 uvHi = saturate(float2(ndcHi.x, -ndcLo.y) * 0.5 + 0.5);
+	if (EyeCount > 1) {
+		uvLo.x = (uvLo.x + (float)eyeIndex) * 0.5;
+		uvHi.x = (uvHi.x + (float)eyeIndex) * 0.5;
+	}
+	const float2 tcLo = uvLo * HiZSize;
+	const float2 tcHi = uvHi * HiZSize;
 
 	// This mip covers the footprint with at most 2x2 texels.
 	const float wantLevel = ceil(log2(max(max(tcHi.x - tcLo.x, tcHi.y - tcLo.y), 1.0)));
@@ -174,27 +195,19 @@ bool OccludedSphere(float3 centerDV, float radius)
 	const float scale = exp2(wantLevel);
 	const int level = (int)wantLevel;
 	const int2 dimL = max(int2(ceil(HiZSize / scale)), int2(1, 1));
-	const int2 lo = clamp(int2(floor(tcLo / scale)), int2(0, 0), dimL - 1);
-	const int2 hi = clamp(int2(floor(tcHi / scale)), int2(0, 0), dimL - 1);
-#ifdef REVERSE_Z
-	const float tileFar = min(min(HiZ.Load(int3(lo, level)), HiZ.Load(int3(hi.x, lo.y, level))),
-		min(HiZ.Load(int3(lo.x, hi.y, level)), HiZ.Load(int3(hi, level))));
-
-	if (minW > HiZViewDepth(reversedMatrix ? tileFar : 1.0 - tileFar) * (1.0 + OcclusionDepthBias))
-		return true;
-
-	[branch] if (wantLevel < 2.0 || NDCDepthNumerator == 0.0) return false;
-#else
-	const float tileMax = max(max(HiZ.Load(int3(lo, level)), HiZ.Load(int3(hi.x, lo.y, level))),
-		max(HiZ.Load(int3(lo.x, hi.y, level)), HiZ.Load(int3(hi, level))));
+	int xMin, xMax;
+	HiZEyeRange(dimL, eyeIndex, xMin, xMax);
+	const int2 lo = clamp(int2(floor(tcLo / scale)), int2(xMin, 0), int2(xMax, dimL.y - 1));
+	const int2 hi = clamp(int2(floor(tcHi / scale)), int2(xMin, 0), int2(xMax, dimL.y - 1));
+	const float tileFarthest = FrameBuffer::FartherDepth(FrameBuffer::FartherDepth(HiZ.Load(int3(lo, level)), HiZ.Load(int3(hi.x, lo.y, level))),
+		FrameBuffer::FartherDepth(HiZ.Load(int3(lo.x, hi.y, level)), HiZ.Load(int3(hi, level))));
 
 	// View-space bias stays proportional to occluder depth.
-	if (minW > HiZViewDepth(tileMax) * (1.0 + OcclusionDepthBias))
+	if (minW > HiZViewDepth(tileFarthest) * (1.0 + OcclusionDepthBias))
 		return true;
 
-	// Refining by two mips covers at most 5x5 texels and requires a negative inverse-depth coefficient.
-	[branch] if (wantLevel < 2.0 || NDCDepthNumerator >= 0.0) return false;
-#endif
+	// Refining by two mips covers at most 5x5 texels and requires the depth gradient to increase with distance.
+	[branch] if (wantLevel < 2.0 || (ReverseProjection > 0.5 ? NDCDepthNumerator <= 0.0 : NDCDepthNumerator >= 0.0)) return false;
 
 	// Compare in NDC to avoid a division for each texel.
 	const float ndcLimit = NDCDepthAtInfinity + NDCDepthNumerator * (1.0 + OcclusionDepthBias) / minW;
@@ -202,38 +215,31 @@ bool OccludedSphere(float3 centerDV, float radius)
 	const float fineScale = scale * 0.25;
 
 	const int2 dimF = max(int2(ceil(HiZSize / fineScale)), int2(1, 1));
-	const int2 fineLo = clamp(int2(floor(tcLo / fineScale)), int2(0, 0), dimF - 1);
-	const int2 fineHi = clamp(int2(floor(tcHi / fineScale)), int2(0, 0), dimF - 1);
+	int fineXMin, fineXMax;
+	HiZEyeRange(dimF, eyeIndex, fineXMin, fineXMax);
+	const int2 fineLo = clamp(int2(floor(tcLo / fineScale)), int2(fineXMin, 0), int2(fineXMax, dimF.y - 1));
+	const int2 fineHi = clamp(int2(floor(tcHi / fineScale)), int2(fineXMin, 0), int2(fineXMax, dimF.y - 1));
 
 	[loop] for (int y = fineLo.y; y <= fineHi.y; ++y)
 	{
 		[loop] for (int x = fineLo.x; x <= fineHi.x; ++x)
 		{
-#ifdef REVERSE_Z
-			const float texel = HiZ.Load(int3(x, y, fineLevel));
-			if (reversedMatrix ? texel <= ndcLimit : 1.0 - texel >= ndcLimit)
+			if (!FrameBuffer::IsNearerDepth(HiZ.Load(int3(x, y, fineLevel)), ndcLimit))
 				return false;
-#else
-			if (HiZ.Load(int3(x, y, fineLevel)) >= ndcLimit)
-				return false;
-#endif
 		}
 	}
 	return true;
 }
 
-uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out float fade, out uint flags)
+// Return the LOD tier or TierCulled and populate the output record for surviving instances.
+uint CullInstance(float4 data1, float4 data2, float4 data3, float4 data4, GrassInstance::CullGroup group, uint eyeIndex, out float fade, out uint flags)
 {
-	wind = 0.0;
 	fade = 0.0;
 	flags = 0;
 
-	float4 data1, data2, data3, data4;
-	GrassInstance::Decode(Instances.Load4(idx * GrassInstance::Stride), data1, data2, data3, data4);
-
 	const float3 world = data1.xyz + group.Origin;
 
-	const float3 dv = world - CameraPos.xyz;
+	const float3 dv = world - CameraPos[eyeIndex].xyz;
 	const float distSq = dot(dv, dv);
 	if (distSq > MaxDistSq)
 		return TierCulled;
@@ -244,7 +250,7 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 
 	[unroll] for (uint p = 0; p < 6; ++p)
 	{
-		if (dot(FrustumPlanes[p].xyz, world) - FrustumPlanes[p].w < -boundsRadius)
+		if (dot(FrustumPlanes[eyeIndex * 6 + p].xyz, EyeCount > 1 ? dv : world) - FrustumPlanes[eyeIndex * 6 + p].w < -boundsRadius)
 			return TierCulled;
 	}
 
@@ -253,9 +259,9 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	// Conservatively bound the vertex shader's size variation.
 	const float instanceRadius = Bucket.ModelRadius * (1.0 + max(sizeVariance, 0.0));
 
-	// Use view depth to keep projected size consistent across the image.
-	const float clipW = dot(CameraViewProj[3].xyz, dv) + CameraViewProj[3].w;
-	const float projPx = (instanceRadius * ProjectionWLength / max(clipW, 1e-4)) * ProjScale;
+	// Use camera depth so pixel sizing stays consistent across the view.
+	const float clipW = dot(CameraViewProj[eyeIndex * 4 + 3].xyz, dv) + CameraViewProj[eyeIndex * 4 + 3].w;
+	const float projPx = (instanceRadius * ProjectionWLength[eyeIndex] / max(clipW, 1e-4)) * ProjScale;
 
 	// Seed from world position so compaction cannot change density or LOD choices.
 	const uint2 rand = Random::pcg2d(asuint(world.xy) ^ asuint(world.z));
@@ -306,14 +312,9 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	const float edgeStart = maxDist * EdgeFadeStart;
 	const float edgeFade = saturate((maxDist - dist) / max(maxDist - edgeStart, 1e-4));
 
-	const float4 clipOffset = float4(CameraViewProj[0].w, CameraViewProj[1].w, CameraViewProj[2].w, CameraViewProj[3].w);
-	const float4 clip = ProjectDirection(dv) + clipOffset;
-#ifdef REVERSE_Z
-	const float clipZ = dot(CameraViewProj[2].xyz, CameraViewProj[3].xyz) < 0.0 ? clip.w - clip.z : clip.z;
-	const float distFade = 1.0 - saturate((length(float3(clip.xy, clipZ)) - AlphaParam1) / AlphaParam2);
-#else
-	const float distFade = 1.0 - saturate((length(clip.xyz) - AlphaParam1) / AlphaParam2);
-#endif
+	const float4 clipOffset = float4(CameraViewProj[eyeIndex * 4 + 0].w, CameraViewProj[eyeIndex * 4 + 1].w, CameraViewProj[eyeIndex * 4 + 2].w, CameraViewProj[eyeIndex * 4 + 3].w);
+	const float4 clip = ProjectDirection(dv, eyeIndex) + clipOffset;
+	const float distFade = 1.0 - saturate((length(FrameBuffer::ToStandardClip(clip, ReverseProjection > 0.5)) - AlphaParam1) / AlphaParam2);
 	const float spawnFade = saturate((FadeNow - group.FadeStart) * FadeInTimeRcp);
 
 	fade = distFade * spawnFade * lodFade * edgeFade;
@@ -328,40 +329,34 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	// Occlusion uses the canopy sphere without frustum deformation padding.
 	[branch] if (HiZEnabled > 0.5)
 	{
-		const float canopyMid = 0.5 * abs(tier == 0 ? Bucket.CanopyHeights.x : (tier == 1 ? Bucket.CanopyHeights.y : Bucket.CanopyHeights.z));
+		const float canopyMid = 0.5 * (tier == 0 ? Bucket.CanopyHeights.x : (tier == 1 ? Bucket.CanopyHeights.y : Bucket.CanopyHeights.z));
 		const float3 canopyOffset = canopyMid * (1.0 + sizeVariance) * float3(data2.z, data3.z, data3.w);
 
 		const float3 occCenter = dv + canopyOffset;
 		const float occRadius = Bucket.OcclusionRadius * max(1.0, abs(1.0 + sizeVariance));
 
-		if (OccludedSphere(occCenter, occRadius * OcclusionTightness))
+		if (OccludedSphere(occCenter, occRadius * OcclusionTightness, eyeIndex))
 			return TierCulled;
 	}
 
 	flags = tier << GrassInstance::FlagTierShift;
-	if (distSq < CollisionDistSq)
-		flags |= GrassInstance::FlagCollision;
-
 	if (SimpleShadingPixelSize > 0.0 && projPx < SimpleShadingPixelSize)
 		flags |= GrassInstance::FlagSimpleShading;
-
-	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
 
 	return tier;
 }
 
 [numthreads(64, 1, 1)] void main(uint3 groupId : SV_GroupID, uint threadIdx : SV_GroupIndex) {
-	if (threadIdx < TierCount)
+	if (threadIdx < TierCount * EyeCount)
 		GroupTierCount[threadIdx] = 0;
-
 	GroupMemoryBarrierWithGroupSync();
 
-	uint tier = TierCulled;
+	uint tier[2] = { TierCulled, TierCulled };
+	float fade[2] = { 0.0, 0.0 };
+	uint flags[2] = { 0, 0 };
 	uint groupIndex = 0;
-	float2 wind = 0.0;
-	float fade = 0.0;
-	uint flags = 0;
-
+	uint sourceIndex = 0;
+	float4 data1 = 0.0, data2, data3, data4;
 	GrassInstance::CullGroup group = (GrassInstance::CullGroup)0;
 	const uint dispatchIdx = groupId.y * DispatchRowWidth + groupId.x;
 	bool activeGroup = dispatchIdx < DispatchGroupCount;
@@ -399,31 +394,60 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		const uint2 run = SliceTable[Bucket.SliceTableOffset + lo];
 		groupIndex = run.x + (groupIdx - run.y);
 		group = Groups[Bucket.GroupBase + groupIndex];
+		if (threadIdx < group.Count) {
+			sourceIndex = group.SourceStart + threadIdx;
+			GrassInstance::Decode(Instances.Load4(sourceIndex * GrassInstance::Stride), data1, data2, data3, data4);
+			[unroll] for (uint cullEye = 0; cullEye < 2; ++cullEye)
+			{
+				if (cullEye < EyeCount)
+					tier[cullEye] = CullInstance(data1, data2, data3, data4, group, cullEye, fade[cullEye], flags[cullEye]);
+			}
+		}
 	}
 
-	if (activeGroup && threadIdx < group.Count)
-		tier = CullInstance(group.SourceStart + threadIdx, group, wind, fade, flags);
-
-	uint localSlot = 0;
-	if (tier != TierCulled)
-		InterlockedAdd(GroupTierCount[tier], 1, localSlot);
+	uint localSlot[2] = { 0, 0 };
+	[unroll] for (uint countEye = 0; countEye < 2; ++countEye)
+	{
+		if (countEye < EyeCount && tier[countEye] != TierCulled)
+			InterlockedAdd(GroupTierCount[countEye * TierCount + tier[countEye]], 1, localSlot[countEye]);
+	}
 
 	GroupMemoryBarrierWithGroupSync();
-
-	if (threadIdx < TierCount && GroupTierCount[threadIdx] != 0) {
+	if (threadIdx < TierCount * EyeCount && GroupTierCount[threadIdx] != 0) {
 		uint base;
 		Args.InterlockedAdd(Bucket.ArgsOffset + threadIdx * ArgsStride + 4, GroupTierCount[threadIdx], base);
 		GroupTierBase[threadIdx] = base;
 	}
-
 	GroupMemoryBarrierWithGroupSync();
-
-	if (tier == TierCulled)
+	if (tier[0] == TierCulled && tier[1] == TierCulled)
 		return;
 
-	const uint slot = Bucket.OutputOffset + tier * Bucket.TierStride + GroupTierBase[tier] + localSlot;
-	// Instance indices are absolute, while group indices are relative to the bucket.
-	const uint sourceIndex = group.SourceStart + threadIdx;
-	const uint4 record = uint4(sourceIndex, GrassInstance::PackRecord(groupIndex, fade, flags), asuint(wind));
-	Compacted.Store4(slot * GrassInstance::RecordStride, record);
+	const float3 world = data1.xyz + group.Origin;
+	float4 currentResponse, previousResponse;
+	float2 flutter;
+	GrassWindResponse::Sample(data1.xy, world.xy, world.xy, Math::IdentityMatrix, Math::IdentityMatrix,
+		Bucket.TimeBase * Bucket.WavePeriod, Bucket.PrevTimeBase * Bucket.WavePeriod, currentResponse, previousResponse, flutter);
+	float4 currentCollision = 0.0;
+	float4 previousCollision = 0.0;
+#ifdef GRASS_COLLISION
+	const float3 currentRoot = world - FrameBuffer::CameraPosAdjust.xyz;
+	const float3 previousRoot = world - FrameBuffer::CameraPreviousPosAdjust.xyz;
+	currentCollision = GrassCollision::SampleCurrentDeformation(currentRoot.xy);
+	previousCollision = GrassCollision::SamplePreviousDeformation(previousRoot.xy);
+	currentCollision.w = smoothstep(GrassCollision::FADE_DISTANCE, 0.0, length(currentRoot));
+	previousCollision.w = smoothstep(GrassCollision::FADE_DISTANCE, 0.0, length(previousRoot));
+#endif
+	[unroll] for (uint eye = 0; eye < 2; ++eye)
+	{
+		if (eye >= EyeCount || tier[eye] == TierCulled)
+			continue;
+		const uint slot = Bucket.OutputOffset + eye * Bucket.TierStride + GroupTierBase[eye * TierCount + tier[eye]] + localSlot[eye];
+		GrassInstance::CullRecord record = { sourceIndex, GrassInstance::PackRecord(groupIndex, fade[eye], flags[eye]), flutter,
+			currentResponse, previousResponse, currentCollision, previousCollision };
+		[unroll] for (uint outTier = 0; outTier < TierCount; ++outTier)
+		{
+			if (tier[eye] == outTier)
+				Compacted[outTier][slot] = record;
+		}
+	}
 }

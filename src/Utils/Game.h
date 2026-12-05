@@ -46,6 +46,12 @@ namespace Util
 
 	RE::NiPoint3 GetEyePosition();
 
+	/** @brief Mean of the eye positions; the camera eye in this flat-screen fork. */
+	inline RE::NiPoint3 GetAverageEyePosition()
+	{
+		return GetEyePosition();
+	}
+
 	float2 ConvertToDynamic(float2 a_size, bool a_ignoreLock = false);
 
 	// Game unit conversions

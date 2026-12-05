@@ -6,7 +6,7 @@
 #include "Utils/OpenShadersCompat.h"
 
 #include "Features/FurShells/AssetScan.h"
-#include "Features/Wind.h"
+#include "Features/Wind/Wind.h"
 #include "Globals.h"
 #include "GpuPass.h"
 #include "I18n/I18n.h"

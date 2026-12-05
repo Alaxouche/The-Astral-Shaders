@@ -1,6 +1,8 @@
 #include "GrassMeshLibrary.h"
-#include "Features/GrassLighting.h"
+#include "Utils/OpenShadersCompat.h"
+#include "GpuPass.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
+#include "Utils/D3D.h"
 
 GrassMeshLibrary::~GrassMeshLibrary()
 {
@@ -105,7 +107,7 @@ ID3D11ShaderResourceView* GrassMeshLibrary::GetTextureClassification(RE::NiSourc
 
 	auto& entry = found->second;
 	auto* rt = tex ? tex->rendererTexture : nullptr;
-	auto* resourceView = rt ? rt->resourceView : nullptr;
+	auto* resourceView = rt ? Util::AsReal(rt->resourceView) : nullptr;
 	if (entry.normalLength && entry.resourceView == resourceView) {
 		return entry.normalLength->srv.get();
 	}
@@ -135,6 +137,7 @@ ID3D11ShaderResourceView* GrassMeshLibrary::GetTextureClassification(RE::NiSourc
 			return nullptr;
 		}
 	}
+	CS_GPU_PASS("GrassOptimizations::DetectComplex");
 	// The previous grass draw may still have this result bound for reading.
 	ID3D11ShaderResourceView* nullSRV = nullptr;
 	ctx->VSSetShaderResources(5, 1, &nullSRV);
@@ -161,7 +164,7 @@ ID3D11ComputeShader* GrassMeshLibrary::GetDetectCS()
 
 		if (!detectCS) {
 			detectCSFailed = true;
-			logger::error("[GRASS OPTIMIZATIONS] detect CS load failed — complex detection disabled");
+			logger::error("[GRASS OPTIMIZATIONS] detect CS load failed â€” complex detection disabled");
 		}
 	}
 
@@ -283,16 +286,16 @@ void GrassMeshLibrary::LoadLODMesh(LODMesh& entry, const std::string& stem, LODT
 			auto* rd = grd.rendererData;
 
 			if (rd && rd->vertexBuffer && rd->indexBuffer) {
-				entry.vertexBuffer = reinterpret_cast<ID3D11Buffer*>(rd->vertexBuffer);
-				entry.indexBuffer = reinterpret_cast<ID3D11Buffer*>(rd->indexBuffer);
+				entry.vertexBuffer = Util::AsReal(rd->vertexBuffer);
+				entry.indexBuffer = Util::AsReal(rd->indexBuffer);
 				// Match the source grass instancing flags while retaining the LOD vertex format.
 				entry.vertexDesc = *reinterpret_cast<const uint64_t*>(&grd.vertexDesc) | 0x8000000000000080ull;
 				entry.vertexStride = VertexStrideFromDesc(entry.vertexDesc);
 				entry.indexCount = 3u * ts->GetTrishapeRuntimeData().triangleCount;
 				const auto& bound = ts->GetModelData().modelBound;
 				entry.boundExtent = bound.center.Length() + bound.radius;
-				entry.canopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);
-				entry.occlusionRadius = bound.radius + std::hypot(bound.center.x, bound.center.y, bound.center.z - 0.5f * std::abs(entry.canopyHeight));
+				entry.canopyHeight = bound.center.z > 1.0f ? 2.0f * bound.center.z : std::max(bound.center.z + bound.radius, 1.0f);
+				entry.occlusionRadius = bound.radius + std::hypot(bound.center.x, bound.center.y, bound.center.z - 0.5f * entry.canopyHeight);
 
 				if (entry.vertexStride != 0 && entry.indexCount != 0)
 					entry.state = LoadState::kReady;

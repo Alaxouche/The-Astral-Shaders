@@ -1,11 +1,13 @@
 #include "Features/GrassLighting.h"
+#include "Utils/OpenShadersCompat.h"
 #include "Features/GrassOptimizations.h"
-#include "Features/LinearLighting.h"
+#include "Utils/Game.h"
 
 #include <bit>
 
 void GrassOptimizations::SetupResources()
 {
+	eyeIndexCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc((Util::EyeCount()) * kEyeSlotBytes), "GrassOptimizations::EyeIndexCB");
 	cullParamsCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CullParamsCB>(), "GrassOptimizations::CullParamsCB");
 	{
 		// Select the engine instance stream in the optimized shader.
@@ -16,7 +18,7 @@ void GrassOptimizations::SetupResources()
 	}
 
 	if (FAILED(globals::d3d::context->QueryInterface(__uuidof(ID3D11DeviceContext1), ctx1.put_void())) || !ctx1) {
-		logger::error("[GRASS OPTIMIZATIONS] ID3D11DeviceContext1 unavailable — feature disabled");
+		logger::error("[GRASS OPTIMIZATIONS] ID3D11DeviceContext1 unavailable ; feature disabled");
 		ctx1 = nullptr;
 	}
 
@@ -56,9 +58,9 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		return false;
 
 	// SetupTechnique populates the fog color for PerGeometry register c16.
-	static const auto* fogNearColor = reinterpret_cast<const float*>(REL::RelocationID(527805, 414756).address() + 0x100);
-	static const auto* grassWindAmount = reinterpret_cast<const float*>(REL::RelocationID(527802, 414753).address());
-	static const auto* windGrassMultiplier = reinterpret_cast<const float*>(REL::RelocationID(513337, 391112).address());
+	static const auto* fogNearColor = reinterpret_cast<const float*>(REL::VariantID(527805, 414756, 0x34240D0).address() + (globals::game::isVR ? 0x200 : 0x100));
+	static const auto* grassWindAmount = reinterpret_cast<const float*>(REL::VariantID(527802, 414753, 0x34240B8).address());
+	static const auto* windGrassMultiplier = reinterpret_cast<const float*>(REL::VariantID(513337, 391112, 0x1ED3E48).address());
 
 	GrassPerGeometry geometry{};
 	std::memcpy(geometry.fogNearColor, fogNearColor, sizeof(geometry.fogNearColor));
@@ -91,13 +93,11 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		data.geometry.windVector[0] = draw.windDirection[0];
 		data.geometry.windVector[1] = draw.windDirection[1];
 		data.geometry.scaleMask[0] = data.geometry.scaleMask[1] = draw.uniformScale ? 1.0f : 0.0f;
+		data.geometryVR = data.geometry;
 		data.material = bucket->drawResources.key.material.constants;
 
-		const auto& linearLighting = globals::features::linearLighting;
-		data.material.params1[2] = linearLighting.IsLinearLightingActive() ? linearLighting.settings.emitColorMult : 1.0f;
-
-		const float canopyHeight = GrassLighting::GetCanopyHeight(draw.boundCenter[2], draw.modelRadius);
-		float occlusionRadius = draw.modelRadius + std::hypot(draw.boundCenter[0], draw.boundCenter[1], draw.boundCenter[2] - 0.5f * std::abs(canopyHeight));
+		const float canopyHeight = draw.boundCenter[2] > 1.0f ? 2.0f * draw.boundCenter[2] : std::max(draw.boundCenter[2] + draw.modelRadius, 1.0f);
+		float occlusionRadius = draw.modelRadius + std::hypot(draw.boundCenter[0], draw.boundCenter[1], draw.boundCenter[2] - 0.5f * canopyHeight);
 
 		for (const auto* lod : bucket->lodMeshes) {
 			if (lod)
@@ -121,7 +121,7 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 			.groupBase = bucket->groupBase,
 			.tierStride = bucketStore.cullOutput.capacity,
 			.outputOffset = bucket->outputOffset,
-			.argsOffset = slot * kTierCount * kArgsStride,
+			.argsOffset = slot * (Util::EyeCount()) * kTierCount * kArgsStride,
 			.occlusionRadius = occlusionRadius,
 			.boundExtent = bucket->boundExtent,
 			.modelRadius = draw.modelRadius,
@@ -398,21 +398,19 @@ std::unique_ptr<Buffer> GrassBucketStore::CreateGroupPoolBuffer(uint32_t capacit
 bool GrassBucketStore::CreateCullOutput(GrassCullBuffers& buffers, uint32_t capacity)
 {
 	try {
-		buffers.records = CreateRawBuffer((uint64_t)capacity * kTierCount * kCullRecordStride, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, 0, "GrassOptimizations::CompactedBuf");
+		const uint32_t count = capacity * Util::EyeCount();
+		const auto desc = StructuredBufferDesc<std::array<std::byte, kCullRecordStride>>(count, true, false);
+		GrassCullBuffers output;
 		for (uint32_t tier = 0; tier < kTierCount; ++tier) {
-			D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-			srv.Format = DXGI_FORMAT_R32_TYPELESS;
-			srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
-			srv.BufferEx.FirstElement = tier * capacity * kCullRecordStride / 4;
-			srv.BufferEx.NumElements = capacity * kCullRecordStride / 4;
-			srv.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
-
-			buffers.records->CreateSRV(srv);
-			buffers.compactedSRVs[tier] = std::move(buffers.records->srv);
-			Util::SetResourceName(buffers.compactedSRVs[tier].get(), "GrassOptimizations::CompactedBuf Tier%u SRV", tier);
+			const auto name = std::format("GrassOptimizations::CompactedBuf Tier{}", tier);
+			auto& buffer = output.tiers[tier];
+			buffer = std::make_unique<StructuredBuffer>(desc, count, name.c_str());
+			buffer->CreateSRV();
+			buffer->CreateUAV();
 		}
 
-		buffers.capacity = capacity;
+		output.capacity = capacity;
+		buffers = std::move(output);
 
 		return true;
 	} catch (...) {
@@ -429,7 +427,7 @@ bool GrassBucketStore::EnsureArgsCapacity(uint32_t count)
 	const uint64_t capacity = std::max<uint64_t>(count, 2ull * argsCapacity);
 
 	try {
-		auto buffer = CreateRawBuffer(capacity * kTierCount * kArgsStride, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, "GrassOptimizations::ArgsBuf");
+		auto buffer = CreateRawBuffer(capacity * (Util::EyeCount()) * kTierCount * kArgsStride, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, "GrassOptimizations::ArgsBuf");
 		arguments = std::move(buffer);
 		argsCapacity = (uint32_t)capacity;
 
@@ -453,7 +451,7 @@ bool GrassBucketStore::PrepareCullOutputs(std::span<GrassBucket*> visible)
 		used += std::min((uint64_t)bucket->residentInstances, (uint64_t)bucket->groupCount * kCullGroupSize);
 	}
 
-	const uint32_t maxCapacity = UINT32_MAX / (kTierCount * kCullRecordStride);
+	const uint32_t maxCapacity = UINT32_MAX / (Util::EyeCount() * kCullRecordStride);
 	if (used > maxCapacity)
 		return false;
 

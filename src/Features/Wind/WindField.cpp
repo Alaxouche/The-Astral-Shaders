@@ -1,6 +1,6 @@
 #include "WindField.h"
 
-#include "Features/Wind/WindMath.h"
+#include "Utils/MathUtils.h"
 
 #include <algorithm>
 #include <bit>
@@ -87,7 +87,7 @@ namespace WindField
 			       kNoiseNormalization;
 		}
 
-		using WindMath::Smoothstep;
+		using Util::Smoothstep;
 
 		float SampleAmbientGust(const float3& a_worldPosition, const Field& a_field,
 			const WindTuning& a_tuning) noexcept

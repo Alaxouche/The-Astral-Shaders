@@ -109,6 +109,14 @@ public:
 
 	/** @brief Per-draw-call hook: updates feature state, constant buffers, and overlay. */
 	void Draw();
+	/** @brief Refreshes the global wind fields of PerShader from Wind and uploads it when it changed. */
+	void UpdatePermutationBuffer();
+	/**
+	 * @brief Binds PerShader, SharedData and FeatureData to vertex stage b4-b6 for Lighting, Utility, Grass and Sky,
+	 * whose vertex shaders read the grass and tree wind fields.
+	 * @param a_shader Shader to bind for; defaults to the currently bound shader.
+	 */
+	void BindVertexPermutationData(const RE::BSShader* a_shader = nullptr);
 	/** @brief Accumulates per-shader-type draw call counts and frame timing for the performance overlay. */
 	void Debug();
 	/** @brief Per-frame reset: advances timer, caches menu state, resets descriptors and frame counters. */
@@ -467,6 +475,7 @@ public:
 		SeasonsFoliage = 1 << 26,    // fork: Seasons, non-tree vegetation (bushes, ferns, ivy) recognised by model path
 		SeasonsEvergreen = 1 << 27,  // fork: Seasons, conifer tree (keeps its colour)
 		SeasonsGrass = 1 << 28,      // fork: Seasons, grass placed as a static (cliff grass): grass palette
+		TreeBend = 1 << 10,          // Wind: this Lighting/Utility draw is a loaded tree that bends (bit 28 in Open Shaders is Seasons here)
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */
@@ -552,6 +561,11 @@ public:
 	 * @brief Checks whether directional shadows are available for the current scene.
 	 * @returns true if directional shadows are present, false otherwise.
 	 */
+	/**
+	 * @brief Binds the SharedData constant buffer, and optionally FeatureData after it, to compute registers b5 and b6.
+	 * @param a_withFeatureData Also bind FeatureData at b6.
+	 */
+	void BindSharedDataCS(ID3D11DeviceContext* a_context, bool a_withFeatureData = true) const;
 	bool HasDirectionalShadows() const;
 
 	struct PermutationCB
@@ -576,24 +590,46 @@ public:
 		// zero when the draw is not an actor or it carries no snow.
 		float4 ActorSnow;
 
-		// Wind: bend data of the loaded tree being drawn, zero for every other Lighting/Utility draw.
-		// Mirrored under #if defined(WIND) at the end of PerShader in Permutation.hlsli.
-		float4 TreeWindProbeBase;  // xyz model-space trunk base, w 1 while the draw bends
-		float4 TreeWindProbeTop;   // xyz model-space crown top, w model bound height
-		float4 TreeWindShape;      // x upper bend range %, y maximum displacement %, z bend sensitivity, w leaf sensitivity
-		float4 TreeWindTransient;  // x maximum transient bend multiplier, y leaf transient flutter maximum, z/w trunk/leaf transient influence
+		// Wind (Open Shaders layout), mirrored in PerShader in Permutation.hlsli. The global wind
+		// response comes from Wind::GetPermutationContribution(); the per-tree fields are set while
+		// a bending tree draws (ExtraShaderDescriptors::TreeBend) and cleared after it.
+		float WindIntensityOverride;
+		uint OverrideWindIntensity;
+		uint EnableGrassWindSpringBend;
+		float TreeWindUpperBendRange;
 
+		float TreeWindMaximumDisplacementPercent;
+		float TreeBendModelSensitivity;
+		float TreeLeafModelSensitivity;
+		float TreeTransientWindInfluence;
+
+		float TrunkWindBendSensitivity;
+		float TreeLeafBaseWindFlutterGain;
+		uint EnableAmbientGrassWind;
+		float GrassWindPadding;
+
+		float GrassWindFlutterStrength;
+		float GrassWindFlutterFrequency;
+		float GrassWindSensitivity;
+		float TreeWindBoundsBase;
+
+		float TreeWindBoundsHeight;
+		float TreeWindTrunkGustInfluence;
+		float TreeLeafGustInfluence;
+		float TreeTransientMaximumBendMultiplier;
+
+		float TreeLeafTransientWindInfluence;
+		float TreeLeafTransientFlutterMaximum;
+		float GrassWindCompressionToBend;
+		float WindPadding;
+
+		float4 TreeWindProbeBase;
+		float4 TreeWindProbeTop;
+
+		// Every member is a 32-bit scalar or float4, so the struct has no padding bytes to compare.
 		bool operator==(const PermutationCB& other) const
 		{
-			return VertexShaderDescriptor == other.VertexShaderDescriptor &&
-			       PixelShaderDescriptor == other.PixelShaderDescriptor &&
-			       ExtraShaderDescriptor == other.ExtraShaderDescriptor &&
-			       ExtraFeatureDescriptor == other.ExtraFeatureDescriptor &&
-			       EffectRadius == other.EffectRadius && BaseTextureIsWorking == other.BaseTextureIsWorking && RenderToUI == other.RenderToUI &&
-			       LivingWindowBound == other.LivingWindowBound && ActorSnow == other.ActorSnow &&
-			       GrassCanopyHeight == other.GrassCanopyHeight &&
-			       TreeWindProbeBase == other.TreeWindProbeBase && TreeWindProbeTop == other.TreeWindProbeTop &&
-			       TreeWindShape == other.TreeWindShape && TreeWindTransient == other.TreeWindTransient;
+			return std::memcmp(this, &other, sizeof(PermutationCB)) == 0;
 		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);

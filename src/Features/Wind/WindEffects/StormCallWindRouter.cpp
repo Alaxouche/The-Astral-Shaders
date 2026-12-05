@@ -1,7 +1,7 @@
 #include "StormCallWindRouter.h"
 
-#include "Features/Wind.h"
 #include "Features/Wind/TransientWindImpulse.h"
+#include "Features/Wind/Wind.h"
 #include "Features/Wind/WindEffects/ImpactDeduplication.h"
 #include "Features/Wind/WindMath.h"
 #include "I18n/I18n.h"
@@ -63,16 +63,15 @@ void StormCallWindRouter::DrawSettings()
 		ImGui::TextUnformatted(T("feature.wind.wind_effect.storm_call.enabled_tooltip",
 			"Adds a radial pressure wave at each exact Storm Call lightning impact."));
 
-	{
-		auto disabled = Util::DisableGuard(!settings.enabled);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.storm_call.strength", "Strength"),
-			&settings.strength, kMinimumStrength, kMaximumStrength, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.storm_call.radius", "Radius"),
-			&settings.radius, kMinimumRadius, kMaximumRadius, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.storm_call.decay", "Trailing Falloff"),
-			&settings.decayTime, 0.0f, WindField::kTransientImpulseMaximumDecayTime, "%.2f s",
-			ImGuiSliderFlags_AlwaysClamp);
-	}
+	ImGui::BeginDisabled(!settings.enabled);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.storm_call.strength", "Strength"),
+		&settings.strength, kMinimumStrength, kMaximumStrength, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.storm_call.radius", "Radius"),
+		&settings.radius, kMinimumRadius, kMaximumRadius, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.storm_call.decay", "Trailing Falloff"),
+		&settings.decayTime, 0.0f, WindField::kTransientImpulseMaximumDecayTime, "%.2f s",
+		ImGuiSliderFlags_AlwaysClamp);
+	ImGui::EndDisabled();
 }
 
 void StormCallWindRouter::LoadSettings(const nlohmann::json& a_json)
@@ -206,10 +205,10 @@ bool StormCallWindRouter::AcceptImpactLocked(const RE::Projectile& a_projectile,
 void StormCallWindRouter::SanitizeSettings()
 {
 	const Settings defaults{};
-	settings.strength = Util::ClampFiniteRange(
+	settings.strength = Util::ClampFinite(
 		settings.strength, kMinimumStrength, kMaximumStrength, defaults.strength);
-	settings.radius = Util::ClampFiniteRange(
+	settings.radius = Util::ClampFinite(
 		settings.radius, kMinimumRadius, kMaximumRadius, defaults.radius);
-	settings.decayTime = Util::ClampFiniteRange(settings.decayTime,
+	settings.decayTime = Util::ClampFinite(settings.decayTime,
 		0.0f, WindField::kTransientImpulseMaximumDecayTime, defaults.decayTime);
 }

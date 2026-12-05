@@ -1,6 +1,8 @@
 #pragma once
 #include <algorithm>
 #include <cfloat>  // For FLT_MAX
+#include <array>
+#include <concepts>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -229,6 +231,60 @@ namespace Util
 	}
 
 	/** @brief Checkbox followed by a hover tooltip; returns true when the value changed. */
+	/**
+	 * @brief Dropdown over a setting stored as an integer or enum, item i standing for value i.
+	 * @return True if the user picked an item.
+	 */
+	template <class Stored, size_t ItemCount>
+	bool Combo(const char* a_label, Stored* a_storedValue, const char* const (&a_items)[ItemCount])
+	{
+		if (!a_storedValue)
+			return false;
+		int index = std::clamp(static_cast<int>(*a_storedValue), 0, static_cast<int>(ItemCount) - 1);
+		if (!ImGui::Combo(a_label, &index, a_items, static_cast<int>(ItemCount)))
+			return false;
+		*a_storedValue = static_cast<Stored>(index);
+		return true;
+	}
+
+	/**
+	 * @brief Dropdown over a setting whose values are not 0, 1, 2 ...: item i stands for a_values[i].
+	 * A stored value that is none of a_values shows as item a_fallbackIndex until the user picks.
+	 * @return True if the user picked an item.
+	 */
+	template <class Stored, class Value, size_t ItemCount>
+	bool Combo(const char* a_label, Stored* a_storedValue, const char* const* a_items, const std::array<Value, ItemCount>& a_values, int a_fallbackIndex = 0)
+	{
+		if (!a_storedValue)
+			return false;
+		int index = a_fallbackIndex;
+		for (size_t i = 0; i < ItemCount; ++i) {
+			if (static_cast<Value>(*a_storedValue) == a_values[i]) {
+				index = static_cast<int>(i);
+				break;
+			}
+		}
+		if (!ImGui::Combo(a_label, &index, a_items, static_cast<int>(ItemCount)))
+			return false;
+		*a_storedValue = static_cast<Stored>(a_values[index]);
+		return true;
+	}
+
+	/**
+	 * @brief ImGui checkbox for an integral boolean flag (uint32_t, int), without casting it to bool*.
+	 * @return True if the value changed.
+	 */
+	template <std::integral T>
+	inline bool CheckboxFlag(const char* a_label, T& a_value)
+	{
+		bool enabled = a_value != 0;
+		if (ImGui::Checkbox(a_label, &enabled)) {
+			a_value = enabled ? static_cast<T>(1) : static_cast<T>(0);
+			return true;
+		}
+		return false;
+	}
+
 	inline bool CheckboxTip(const char* a_label, bool* a_value, const char* a_tooltip)
 	{
 		const bool changed = ImGui::Checkbox(a_label, a_value);

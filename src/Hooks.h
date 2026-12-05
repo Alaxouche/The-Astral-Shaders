@@ -2,6 +2,8 @@
 
 namespace Hooks
 {
+	/** @brief Returns whether grass mesh loading is intercepted for all callers. */
+	[[nodiscard]] bool IsGrassMeshLoadHookInstalled();
 
 	/** @brief Hook for BSShader::BeginTechnique that intercepts shader selection to substitute custom-compiled shaders from the shader cache. */
 	struct BSShader_BeginTechnique

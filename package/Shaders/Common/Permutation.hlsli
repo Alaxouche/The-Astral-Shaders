@@ -102,6 +102,7 @@ namespace Permutation
 		// Character rain flags reserve the high end so upstream's next sequential flag never collides.
 		static const uint IsCharacterRainSurface = (1u << 30);
 		static const uint IsHeldWeapon = (1u << 29);
+		static const uint TreeBend = (1u << 10);  // Wind: loaded tree that bends (bit 28 in Open Shaders is Seasons here)
 	}
 
 	namespace ExtraFeatureFlags
@@ -142,13 +143,39 @@ namespace Permutation
 		// Actor Snow: x amount, y pattern seed, z slush, w strength; zero off actors.
 		float4 ActorSnow;
 
-#if defined(WIND) && defined(VSHADER)
-		// Wind tree bend, vertex stage only: set per Lighting/Utility draw of a loaded tree and zero otherwise (src/Features/Wind/WindTrees.cpp).
-		float4 TreeWindProbeBase;  // xyz model-space trunk base, w 1 while the draw bends
-		float4 TreeWindProbeTop;   // xyz model-space crown top, w model bound height
-		float4 TreeWindShape;      // x upper bend range %, y maximum displacement %, z bend sensitivity, w leaf sensitivity
-		float4 TreeWindTransient;  // x maximum transient bend multiplier, y leaf transient flutter maximum, z trunk transient influence, w leaf transient influence
-#endif
+		// Wind (Open Shaders layout), mirrors State::PermutationCB.
+		float WindIntensityOverride;
+		uint OverrideWindIntensity;
+		uint EnableGrassWindSpringBend;
+		float TreeWindUpperBendRange;
+
+		float TreeWindMaximumDisplacementPercent;
+		float TreeBendModelSensitivity;
+		float TreeLeafModelSensitivity;
+		float TreeTransientWindInfluence;
+
+		float TrunkWindBendSensitivity;
+		float TreeLeafBaseWindFlutterGain;
+		uint EnableAmbientGrassWind;
+		float GrassWindPadding;
+
+		float GrassWindFlutterStrength;
+		float GrassWindFlutterFrequency;
+		float GrassWindSensitivity;
+		float TreeWindBoundsBase;
+
+		float TreeWindBoundsHeight;
+		float TreeWindTrunkGustInfluence;
+		float TreeLeafGustInfluence;
+		float TreeTransientMaximumBendMultiplier;
+
+		float TreeLeafTransientWindInfluence;
+		float TreeLeafTransientFlutterMaximum;
+		float GrassWindCompressionToBend;
+		float WindPadding;
+
+		float4 TreeWindProbeBase;
+		float4 TreeWindProbeTop;
 	};
 
 }

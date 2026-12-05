@@ -3,8 +3,10 @@
 #include <d3d11_1.h>
 
 #include "Buffer.h"
+#include "GpuPass.h"
 #include "GrassOptimizations/GrassBucketStore.h"
 #include "HiZPyramid.h"
+#include "Utils/LazyShader.h"
 
 /** @brief Renders grass buckets with indirect draws and instance culling. */
 struct GrassOptimizations : Feature
@@ -14,7 +16,9 @@ public:
 	virtual std::string GetDisplayName() override { return T("feature.grass_optimizations.name", "Grass Optimizations"); }
 	virtual inline std::string GetShortName() override { return "GrassOptimizations"; }
 	virtual inline std::string_view GetShaderDefineName() override { return "GRASS_OPTIMIZATIONS"; }
-	virtual std::string_view GetCategory() const override { return FeatureCategories::kGrass; }
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kFoliage; }
+
+	virtual bool SupportsVR() override { return true; }
 
 	/** @brief Returns true only for the Grass shader type. */
 	bool HasShaderDefine(RE::BSShader::Type shaderType) override;
@@ -23,7 +27,7 @@ public:
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
 		return { T("feature.grass_optimizations.description", "Rewrites grass rendering around GPU-driven culling and instancing, consolidating thousands of engine draw calls into a handful of indirect draws and removing hidden grass before it costs anything."),
-			{ T("feature.grass_optimizations.key_feature_1", "Consolidates per-shape grass draws into one instanced indirect draw per grass type"),
+			{ T("feature.grass_optimizations.key_feature_1", "Consolidates per-shape grass draws into one instanced indirect draw per mesh tier per grass type"),
 				T("feature.grass_optimizations.key_feature_2", "GPU compute culling of individual instances by frustum, distance and projected size"),
 				T("feature.grass_optimizations.key_feature_3", "Hi-Z occlusion culling skips grass hidden behind objects before the vertex shader runs"),
 				T("feature.grass_optimizations.key_feature_4", "Configurable render distance beyond the vanilla INI cap with density scaling"),
@@ -32,6 +36,7 @@ public:
 
 	struct Settings
 	{
+		bool Enabled = true;
 		float MinPixelSize = 2.0f;
 		float FullDetailPixelSize = 10.0f;
 		float MinDensity = 0.07f;
@@ -45,7 +50,6 @@ public:
 		// Occlusion bias as a fraction of view depth.
 		float OcclusionDepthBias = 0.02f;
 		float OcclusionTightness = 0.9f;
-		float CollisionDistance = 2048.0f;
 		bool EnableMeshLOD = true;
 		bool EnableMidLOD = true;
 		float MidLODPixelSize = 8.0f;
@@ -70,8 +74,16 @@ public:
 	/** @brief Processes lifecycle events and completed LOD loads at Present. */
 	virtual void Reset() override;
 
+	/** @brief Restores the vanilla path before runtime unloading. */
+	void OnRuntimeDisabled();
+
 	/** @brief Installs the grass capture, culling and draw hooks after all plugins have loaded. */
 	virtual void PostPostLoad() override;
+	virtual bool WantsGrassMeshHooks() const override { return true; }
+	/** @brief Records the loaded source mesh for grass LOD lookup. */
+	virtual void OnGrassMeshLoaded(RE::BSMultiStreamInstanceTriShape* a_shape, const char* a_modelPath) override;
+	/** @brief Schedules removal of a destroyed grass shape's captured instances. */
+	virtual void OnGrassMeshDestroyed(RE::BSMultiStreamInstanceTriShape* a_shape) override;
 
 	/** @brief Selects engine setup, bucket setup or a pass covered by bucket draws. */
 	enum class GrassPassSetup
@@ -90,11 +102,14 @@ private:
 
 	struct alignas(16) CullParamsCB
 	{
-		float frustumPlanes[6][4];
+		float frustumPlanes[12][4];
+
+		uint32_t eyeCount;
+		float padEye[3];
 
 		// Retain the main view when shadow passes replace PerFrame.
-		float cameraViewProj[4][4];
-		float cameraPos[4];
+		float cameraViewProj[2][4][4];
+		float cameraPos[2][4];
 
 		float minPixelSize;
 		float fullDetailPixelSize;
@@ -113,7 +128,7 @@ private:
 
 		float invisibleFadeCull;
 		float simpleShadingPixelSize;
-		float collisionDistSq;
+		float reverseProjection;
 		float midLODPixelSize;
 
 		float meshLODBandPx;
@@ -121,7 +136,7 @@ private:
 		float hiZSizeX;
 		float hiZSizeY;
 
-		float projectionWLength;
+		float projectionWLength[2];
 		float hiZMipCount;
 		float occlusionDepthBias;
 		float costBiasStartDist;
@@ -132,13 +147,13 @@ private:
 		float occlusionTightness;
 		// NDC depth = ndcDepthAtInfinity + ndcDepthNumerator / w.
 		float ndcDepthAtInfinity;
-
 		float ndcDepthNumerator;
-		float pad0[3];
+		float pad0[2];
 	};
 	STATIC_ASSERT_ALIGNAS_16(CullParamsCB);
-	static_assert(sizeof(CullParamsCB) == 304 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
-				  offsetof(CullParamsCB, ndcDepthNumerator) == 288);
+	static_assert(sizeof(CullParamsCB) == 496 && offsetof(CullParamsCB, reverseProjection) == 424 && offsetof(CullParamsCB, projectionWLength) == 448 &&
+				  offsetof(CullParamsCB, occlusionTightness) == 476 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 480 &&
+				  offsetof(CullParamsCB, ndcDepthNumerator) == 484);
 
 	struct alignas(16) CullBucketCB
 	{
@@ -198,6 +213,18 @@ private:
 	};
 	STATIC_ASSERT_ALIGNAS_16(CullDispatchCB);
 
+	struct alignas(16) EyeIndexCB
+	{
+		uint32_t eyeIndex;
+		uint32_t eyeSlotBase;
+		float pad[2];
+	};
+	STATIC_ASSERT_ALIGNAS_16(EyeIndexCB);
+	static constexpr uint32_t kEyeConstantSlot = 9;
+	static constexpr uint32_t kBucketConstantSlot = 10;
+	static_assert(kBucketConstantSlot == kEyeConstantSlot + 1);
+	static constexpr uint32_t kEyeSlotBytes = 256;
+
 	// Match the c16-c21 fields read by GRASS_OPTIMIZATIONS in RunGrass.hlsl.
 	struct alignas(16) GrassPerGeometry
 	{
@@ -219,6 +246,8 @@ private:
 		std::array<std::byte, 256 - sizeof(TruePBR::GrassPBRConstants)> materialPadding;
 		GrassPerGeometry geometry;
 		std::array<std::byte, 256 - sizeof(GrassPerGeometry)> geometryPadding;
+		GrassPerGeometry geometryVR;
+		std::array<std::byte, 256 - sizeof(GrassPerGeometry)> geometryVRPadding;
 	};
 
 	/** @brief Stores six frustum planes in padded batches of four. */
@@ -308,6 +337,10 @@ private:
 	/** @brief Uploads admitted data and culls grass once per frame using the validated main camera. */
 	void UpdateGrass(const RE::NiCamera* cam);
 
+	/** @brief Applies the enabled setting at a main-thread boundary. */
+	void ApplyActive(bool a_active);
+	void QueueEnabledSync();
+
 	/** @brief Builds visibility and dispatches culling for the validated main camera. */
 	void CullGrass(const RE::NiCamera* cam);
 
@@ -319,8 +352,11 @@ private:
 	/** @brief Requires ResetCullState() before appending visible runs to the slice table. */
 	void CullBucketSlices(GrassBucket& b, const FrustumSoA& frustumSoA, __m128 camPosV);
 
-	/** @brief Returns true only when every visible group fails frustum or size culling. */
-	bool IsBucketEmpty(const GrassBucket& bucket, const CullParamsCB& params) const;
+	/** @brief Unions visible groups from both eyes without duplicating source ranges. */
+	void CullBucketStereoSlices(GrassBucket& bucket, const FrustumSoA* frustums, uint32_t eyeCount, __m128 cameraPosition);
+
+	/** @brief Returns true only when every visible group fails frustum or size culling in every eye. */
+	bool IsBucketEmpty(const GrassBucket& bucket, const CullParamsCB& params, const RE::NiFrustumPlanes* frustums) const;
 
 	/** @brief Conservative distance and view-depth cutoffs for all instances in a bucket. */
 	RunCullLimits BucketCullLimits(const GrassBucket& b) const;
@@ -341,7 +377,7 @@ private:
 	void DisableOptimizedDraws();
 
 	/** @brief Returns whether the feature currently owns grass rendering. */
-	bool OwnsGrass() const { return loaded && ownsGrass.load(std::memory_order_acquire); }
+	bool OwnsGrass() const { return loaded && active && ownsGrass.load(std::memory_order_acquire); }
 
 	const GrassBucketStore::CullSnapshot* ActiveSnapshot() const { return OwnsGrass() ? bucketStore.GetCullSnapshot() : nullptr; }
 
@@ -368,6 +404,22 @@ private:
 	/** @brief Binds all geometry and material resources for a ready optimized bucket. */
 	void SetupOptimizedPass(const GrassBucket& b);
 
+	/** @brief Constant buffers an optimized pass replaces, held until the draw restores them. */
+	struct EngineConstantBindings
+	{
+		ID3D11Buffer* buffers[3]{};  // VS b2, PS b1, PS b2
+		UINT first[3]{};
+		UINT count[3]{};
+		bool valid = false;
+	};
+	EngineConstantBindings engineBindings;
+
+	/** @brief Remembers the engine's per-geometry constant buffers before the first optimized setup overwrites them. */
+	void CaptureEngineBindings();
+
+	/** @brief Hands the remembered engine buffers to the draw's save slots, replacing the bucket window it would otherwise restore. */
+	void TakeEngineBindings(ID3D11Buffer* (&a_saved)[5], UINT (&a_first)[5], UINT (&a_count)[5]);
+
 	/** @brief Issue a bucket's indirect draw for each active tier. */
 	void DrawBucket(GrassBucket& b);
 
@@ -375,7 +427,7 @@ private:
 	void EndDrawPass();
 
 	// Profile a technique's draws together to stay within the timer budget.
-	bool drawPassOpen = false;
+	std::optional<ScopedGpuPass> drawPass;
 	// Native draws invalidate this technique's cached engine state.
 	bool leanCommitReady = false;
 	float committedAlphaTestRef = 0.0f;
@@ -383,6 +435,10 @@ private:
 	GrassBucketStore bucketStore;
 
 	uint32_t lastFrame = UINT32_MAX;
+
+	std::atomic<bool> active{ false };
+	bool transitionQueued = false;
+	std::unique_ptr<ConstantBuffer> eyeIndexCB;
 
 	std::unique_ptr<Buffer> cullBucketBuffer;
 	uint32_t cullBucketBufferCapacity = 0;
@@ -392,9 +448,7 @@ private:
 
 	winrt::com_ptr<ID3D11DeviceContext1> ctx1;
 
-	winrt::com_ptr<ID3D11ComputeShader> cullCS;
-	// Cache invalidation permits another compile attempt after a failure.
-	bool cullCSFailed = false;
+	Util::LazyShader<ID3D11ComputeShader> cullCS;
 	// Startup capability decision for replacing engine grass draws.
 	std::atomic<bool> ownsGrass{ false };
 
@@ -404,8 +458,8 @@ private:
 	uint32_t cullBucketCBSlots = 0;
 	inline static constexpr uint32_t kSlotBytes = sizeof(CullBucketSlot);
 	inline static constexpr uint32_t kSlotMaterialOffset = offsetof(CullBucketSlot, material);
-	static_assert(sizeof(CullBucketSlot) == 768 && offsetof(CullBucketSlot, cull) == 0 &&
-				  kSlotMaterialOffset == 256 && offsetof(CullBucketSlot, geometry) == 512);
+	static_assert(sizeof(CullBucketSlot) == 1024 && offsetof(CullBucketSlot, cull) == 0 &&
+				  kSlotMaterialOffset == 256 && offsetof(CullBucketSlot, geometry) == 512 && offsetof(CullBucketSlot, geometryVR) == 768);
 
 	std::unique_ptr<ConstantBuffer> vanillaDrawCB;
 
@@ -436,12 +490,6 @@ private:
 	struct Hooks
 	{
 		static void DrawVanilla(RE::BSMultiStreamInstanceTriShape* geometry);
-
-		struct BSMultiStreamInstanceTriShape_dtor
-		{
-			static void thunk(RE::BSMultiStreamInstanceTriShape* This);
-			inline static REL::Relocation<decltype(thunk)> func;
-		};
 
 		// All grass shapes share one parent, so intercept its culling traversal.
 		struct NiNode_OnVisible
@@ -526,11 +574,42 @@ private:
 			inline static REL::Relocation<decltype(thunk)> func;
 		};
 
-		struct LoadGrassType
+		/** @brief An engine code span whose vanilla and optimized bytes can be swapped at runtime. */
+		struct CodePatch
 		{
-			static RE::BSMultiStreamInstanceTriShape* thunk(RE::BGSGrassManager* grassManager, RE::GrassParam* a_param, uint32_t CellXDivided, uint32_t CellYDivided, uint64_t* typeKey, RE::BSFixedString* modelPath);
-			inline static REL::Relocation<decltype(thunk)> func;
+			std::uintptr_t address = 0;
+			std::size_t size = 0;
+			std::array<std::uint8_t, 16> vanillaBytes{};
+			std::array<std::uint8_t, 16> optimizedBytes{};
+
+			void CaptureVanilla(std::uintptr_t a_address, std::size_t a_size)
+			{
+				address = a_address;
+				size = a_size;
+				std::memcpy(vanillaBytes.data(), reinterpret_cast<const void*>(address), size);
+			}
+
+			void CaptureOptimized() { std::memcpy(optimizedBytes.data(), reinterpret_cast<const void*>(address), size); }
 		};
+
+		static CodePatch drawLoopPatch;
+		static CodePatch fadeBufferPatch;
+
+		/** @brief Swaps the grass draw-loop and fade-buffer engine patches between optimized and vanilla code. Writes nothing and returns false if either site holds unexpected bytes. */
+		static bool SetEnginePatches(bool a_optimized)
+		{
+			const std::array patches{ &drawLoopPatch, &fadeBufferPatch };
+			for (auto* patch : patches) {
+				const auto* expected = a_optimized ? patch->vanillaBytes.data() : patch->optimizedBytes.data();
+				if (!REL::verify_code(patch->address, expected, patch->size)) {
+					logger::error("[GRASS OPTIMIZATIONS] engine code at {:X} was modified externally; toggle rejected", patch->address);
+					return false;
+				}
+			}
+			for (auto* patch : patches)
+				REL::safe_write(patch->address, a_optimized ? patch->optimizedBytes.data() : patch->vanillaBytes.data(), patch->size);
+			return true;
+		}
 
 		// Optimized draws upload their own buffers, so captured groups need only a CPU copy.
 		struct CreateVertexBuffer

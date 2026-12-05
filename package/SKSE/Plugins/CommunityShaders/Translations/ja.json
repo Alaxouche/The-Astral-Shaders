@@ -1387,8 +1387,6 @@
     "feature.grass_lighting.sss_balance": "SSS のバランス",
     "feature.grass_lighting.sss_balance_tooltip": "非 PBR の表面下光のうち、光から背を向けた葉身の側へ送られ、透けて見える割合です。照らされた側には残りが届きます。0 は照らされた側に留め、0.5 は均等に分け、1 (既定) はすべてを透過させます。反射光や表面下の総強度は変わりません。PBR のバランスはマテリアルで制御されます。",
     "feature.grass_lighting.sss_tooltip": "非 PBR の草の表面下散乱の強さです。0 で無効になります。SSS のバランスは、総量を変えずに 2 つの側へ表面下光を配分します。PBR の表面下散乱はマテリアルとそのテクスチャで制御されます。",
-    "feature.grass_optimizations.collision_distance": "衝突の距離",
-    "feature.grass_optimizations.collision_distance_tooltip": "この距離より遠い草は、衝突検出を省略します。0 ですべての草の衝突を無効にします。草の衝突機能が必要です。",
     "feature.grass_optimizations.cost_bias_start_distance": "コストバイアスの開始距離",
     "feature.grass_optimizations.cost_bias_start_distance_tooltip": "メッシュのコストバイアスが効き始める距離です。同じ距離にわたって、再び最大まで増えていきます。これより近い場所では、複雑さに関係なく、すべての草の種類が同じように扱われます。0 にすると、プレイヤーのすぐ前も含め、どこでもバイアスが適用されます。",
     "feature.grass_optimizations.culling": "カリングと LOD",

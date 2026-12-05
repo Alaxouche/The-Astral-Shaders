@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 /** Identifies a spell or shout family routed to a transient wind handler. */
@@ -64,6 +65,10 @@ public:
 
 	/** Returns the routed family and shout rank for a cast spell FormID. */
 	[[nodiscard]] std::optional<SpellShoutWindRoute> Classify(RE::FormID a_spell) const;
+
+	/** Adds every bespoke spell and shout variation owned by this router to an exclusion set. */
+	static void CollectOwnedMagicItems(RE::TESDataHandler& a_dataHandler,
+		std::unordered_set<RE::FormID>& a_formIDs);
 
 private:
 	struct PendingCast

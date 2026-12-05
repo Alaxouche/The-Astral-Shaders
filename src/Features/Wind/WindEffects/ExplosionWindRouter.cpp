@@ -1,7 +1,7 @@
 #include "ExplosionWindRouter.h"
 
-#include "Features/Wind.h"
 #include "Features/Wind/TransientWindImpulse.h"
+#include "Features/Wind/Wind.h"
 #include "Features/Wind/WindMath.h"
 #include "I18n/I18n.h"
 #include "ProjectileHookDispatcher.h"
@@ -82,15 +82,14 @@ void ExplosionWindRouter::DrawSettings()
 		ImGui::TextUnformatted(T("feature.wind.wind_effect.explosions.enabled_tooltip",
 			"Adds radial pressure waves for record-backed magic explosions that hit a reference."));
 
-	{
-		auto disabled = Util::DisableGuard(!settings.enabled);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.explosions.intensity", "Intensity"), &settings.intensity,
-			kIntensityMinimum, kIntensityMaximum, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.explosions.radius", "Radius"), &settings.radiusMultiplier,
-			kRadiusMultiplierMinimum, kRadiusMultiplierMaximum, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.explosions.decay", "Trailing Falloff"), &settings.decayTime,
-			0.0f, WindField::kTransientImpulseMaximumDecayTime, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-	}
+	ImGui::BeginDisabled(!settings.enabled);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.explosions.intensity", "Intensity"), &settings.intensity,
+		kIntensityMinimum, kIntensityMaximum, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.explosions.radius", "Radius"), &settings.radiusMultiplier,
+		kRadiusMultiplierMinimum, kRadiusMultiplierMaximum, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.explosions.decay", "Trailing Falloff"), &settings.decayTime,
+		0.0f, WindField::kTransientImpulseMaximumDecayTime, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::EndDisabled();
 }
 
 void ExplosionWindRouter::LoadSettings(const nlohmann::json& a_json)
@@ -348,7 +347,7 @@ std::optional<ExplosionWindRouter::ExplosionProfile> ExplosionWindRouter::Classi
 		if (!profile)
 			continue;
 		profile->radius = std::max(profile->radius,
-			Util::ClampFiniteRange(static_cast<float>(effect->effectItem.area), 0.0f, kMaximumRadius, 0.0f));
+			Util::ClampFinite(static_cast<float>(effect->effectItem.area), 0.0f, kMaximumRadius, 0.0f));
 		profile->strength = std::max(profile->strength,
 			std::clamp(0.65f + profile->radius / 900.0f, 0.65f, 3.0f));
 		const bool nativePhysics = (result && result->nativePhysics) || profile->nativePhysics;
@@ -362,7 +361,7 @@ std::optional<ExplosionWindRouter::ExplosionProfile> ExplosionWindRouter::Classi
 ExplosionWindRouter::ExplosionProfile ExplosionWindRouter::CreateProfile(
 	RE::FormID a_identity, float a_radius, float a_force)
 {
-	const float radius = Util::ClampFiniteRange(a_radius,
+	const float radius = Util::ClampFinite(a_radius,
 		kMinimumRadius, kMaximumRadius, kMinimumRadius);
 	const float force = std::isfinite(a_force) ? std::max(a_force, 0.0f) : 0.0f;
 	const float radiusScale = std::clamp(radius / 900.0f, 0.0f, 2.0f);
@@ -478,10 +477,10 @@ void ExplosionWindRouter::EmitExplosion(const ExplosionObservation& a_observatio
 void ExplosionWindRouter::SanitizeSettings()
 {
 	const Settings defaults;
-	settings.intensity = Util::ClampFiniteRange(settings.intensity,
+	settings.intensity = Util::ClampFinite(settings.intensity,
 		kIntensityMinimum, kIntensityMaximum, defaults.intensity);
-	settings.radiusMultiplier = Util::ClampFiniteRange(settings.radiusMultiplier,
+	settings.radiusMultiplier = Util::ClampFinite(settings.radiusMultiplier,
 		kRadiusMultiplierMinimum, kRadiusMultiplierMaximum, defaults.radiusMultiplier);
-	settings.decayTime = Util::ClampFiniteRange(settings.decayTime,
+	settings.decayTime = Util::ClampFinite(settings.decayTime,
 		0.0f, WindField::kTransientImpulseMaximumDecayTime, defaults.decayTime);
 }

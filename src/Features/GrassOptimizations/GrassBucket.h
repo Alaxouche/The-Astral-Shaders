@@ -13,7 +13,7 @@ inline constexpr uint32_t kMaxRecordGroups = 1u << 19;
 
 // Draw tiers use the full mesh followed by the middle and far LOD meshes.
 inline constexpr uint32_t kTierCount = 1 + (uint32_t)GrassMeshLibrary::LODTier::kCount;
-inline constexpr uint32_t kCullRecordStride = 16;
+inline constexpr uint32_t kCullRecordStride = 80;
 // Each indirect draw stores five DWORDs, with the instance count second.
 inline constexpr uint32_t kArgsStride = 5 * sizeof(uint32_t);
 
@@ -133,11 +133,10 @@ struct GrassPool
 	GrassRangeAllocator ranges;
 };
 
-/** @brief The cull output shared by every bucket, with one view per LOD tier. */
+/** @brief The cull output shared by every bucket, with one buffer per LOD tier. */
 struct GrassCullBuffers
 {
-	std::unique_ptr<Buffer> records;
-	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, kTierCount> compactedSRVs;
+	std::array<std::unique_ptr<StructuredBuffer>, kTierCount> tiers;
 
 	uint32_t capacity = 0;  // Records per tier.
 	uint32_t underutilizedFrames = 0;

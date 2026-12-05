@@ -8,6 +8,7 @@
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExtendedMaterials.h"
 #include "Features/ExtendedTranslucency.h"
+#include "Features/GrassCollision.h"
 #include "Features/GrassLighting.h"
 #include "Features/HairBacklighting.h"
 #include "Features/HairSpecular.h"
@@ -20,6 +21,7 @@
 #include "Features/PhysicalSky.h"
 #include "Features/ProceduralLightning.h"
 #include "Features/LivingWindows.h"
+#include "Features/Wind/Wind.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/RainRefraction.h"
 #include "Features/ScreenSpaceGI.h"
@@ -112,5 +114,7 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::livingWindows.GetCommonBufferData(),  // fork: Living Windows, Seasons, the lightning flash, then Ice Cover, last
 		globals::features::seasons.GetCommonBufferData(),
 		globals::features::proceduralLightning.GetCommonBufferData(),
-		globals::features::snowCover.ice.GetCommonBufferData());
+		globals::features::snowCover.ice.GetCommonBufferData(),
+		globals::features::wind.GetCommonBufferData(),  // Open Shaders foliage group after the fork tail
+		globals::features::grassCollision.GetCommonBufferData());
 }

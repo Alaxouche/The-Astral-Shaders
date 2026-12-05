@@ -1,11 +1,12 @@
 #include "SpellShoutWindRouter.h"
 
-#include "Features/Wind.h"
 #include "Features/Wind/TransientWindImpulse.h"
+#include "Features/Wind/Wind.h"
 #include "Features/Wind/WindMath.h"
 #include "I18n/I18n.h"
 #include "ShoutWindProfiles.h"
 #include "SpellStormRecords.h"
+#include "Utils/ActorUtils.h"
 #include "Utils/UI.h"
 
 #include <algorithm>
@@ -120,15 +121,14 @@ void SpellShoutWindRouter::DrawSettings()
 		ImGui::TextUnformatted(T("feature.wind.wind_effect.spell_shout.enabled_tooltip",
 			"Adds focused transient wind to major shouts and master Destruction spell activations."));
 
-	{
-		auto disabled = Util::DisableGuard(!settings.enabled);
-		ImGui::SliderFloat(T("feature.wind.wind_effect.spell_shout.strength", "Master Strength"),
-			&settings.strength, kStrengthMinimum, kStrengthMaximum, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::Checkbox(T("feature.wind.wind_effect.spell_shout.whirlwind_sprint", "Whirlwind Sprint"), &settings.whirlwindSprint);
-		ImGui::Checkbox(T("feature.wind.wind_effect.spell_shout.cyclone", "Cyclone"), &settings.cyclone);
-		ImGui::Checkbox(T("feature.wind.wind_effect.spell_shout.elemental_breath", "Fire and Frost Breath"), &settings.elementalBreath);
-		ImGui::Checkbox(T("feature.wind.wind_effect.spell_shout.master_destruction", "Master Destruction Activations"), &settings.masterDestruction);
-	}
+	ImGui::BeginDisabled(!settings.enabled);
+	ImGui::SliderFloat(T("feature.wind.wind_effect.spell_shout.strength", "Master Strength"),
+		&settings.strength, kStrengthMinimum, kStrengthMaximum, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::Checkbox(T("feature.wind.wind_effect.spell_shout.whirlwind_sprint", "Whirlwind Sprint"), &settings.whirlwindSprint);
+	ImGui::Checkbox(T("feature.wind.wind_effect.spell_shout.cyclone", "Cyclone"), &settings.cyclone);
+	ImGui::Checkbox(T("feature.wind.wind_effect.spell_shout.elemental_breath", "Fire and Frost Breath"), &settings.elementalBreath);
+	ImGui::Checkbox(T("feature.wind.wind_effect.spell_shout.master_destruction", "Master Destruction Activations"), &settings.masterDestruction);
+	ImGui::EndDisabled();
 }
 
 void SpellShoutWindRouter::LoadSettings(const nlohmann::json& a_json)
@@ -188,6 +188,34 @@ void SpellShoutWindRouter::Reset()
 	globals::features::wind.ClearTransientWindSources(Wind::TransientWindSourceOwner::SpellShout);
 }
 
+void SpellShoutWindRouter::CollectOwnedMagicItems(RE::TESDataHandler& a_dataHandler,
+	std::unordered_set<RE::FormID>& a_formIDs)
+{
+	const auto addShout = [&](std::string_view a_editorID, RE::FormID a_localFormID,
+							  std::string_view a_plugin) {
+		const auto* shout = LookupRecord<RE::TESShout>(a_dataHandler, a_editorID, a_localFormID, a_plugin);
+		if (!shout)
+			return;
+		for (const auto& variation : shout->variations) {
+			if (variation.spell)
+				a_formIDs.emplace(variation.spell->GetFormID());
+		}
+	};
+	const auto addSpell = [&](std::string_view a_editorID, RE::FormID a_localFormID) {
+		if (const auto* spell = LookupRecord<RE::SpellItem>(
+				a_dataHandler, a_editorID, a_localFormID, kSkyrimMaster))
+			a_formIDs.emplace(spell->GetFormID());
+	};
+
+	addShout("WhirlwindSprintShout", kWhirlwindSprintFormID, kSkyrimMaster);
+	addShout("DLC2CycloneShout", kCycloneFormID, kDragonbornMaster);
+	addShout("FireBreathShout", kFireBreathFormID, kSkyrimMaster);
+	addShout("FrostBreathShout", kFrostBreathFormID, kSkyrimMaster);
+	addSpell("FireStorm", kFireStormFormID);
+	addSpell("Blizzard", kBlizzardFormID);
+	addSpell("LightningStorm", kLightningStormFormID);
+}
+
 std::optional<SpellShoutWindRoute> SpellShoutWindRouter::Classify(RE::FormID a_spell) const
 {
 	const auto route = routes.find(a_spell);
@@ -232,7 +260,7 @@ void SpellShoutWindRouter::Update(float)
 		auto actor = cast.actor.get();
 		if (!actor)
 			continue;
-		if (route->shout && WindMath::IsDragon(*actor))
+		if (route->shout && Util::IsDragon(*actor))
 			continue;
 		QueueEffect(*actor, *route);
 	}
@@ -269,7 +297,7 @@ void SpellShoutWindRouter::QueueEffect(RE::Actor& a_actor, const SpellShoutWindR
 {
 	const auto queueDirectional = [&](const DirectionalProfile& a_profile) {
 		const auto source = WindField::MakeDirectionalWave(
-			WindMath::GetMagicOrigin(a_actor), WindMath::GetAimDirection(a_actor),
+			Util::GetMagicOrigin(a_actor), Util::GetAimDirection(a_actor),
 			settings.strength * a_profile.strength, a_profile.distance, a_profile.waveHalfWidth,
 			a_profile.propagationSpeed, ConeCosine(a_profile.coneHalfAngle), a_profile.decayTime);
 		const auto priority = a_route.effect == SpellShoutWindEffect::FireBreath ||
@@ -281,7 +309,7 @@ void SpellShoutWindRouter::QueueEffect(RE::Actor& a_actor, const SpellShoutWindR
 	};
 	const auto queueRadial = [&](const RadialProfile& a_profile) {
 		const auto source = WindField::MakeRadialWave(
-			WindMath::GetVisualOrigin(a_actor), WindMath::GetAimDirection(a_actor),
+			Util::GetVisualOrigin(a_actor), Util::GetAimDirection(a_actor),
 			settings.strength * a_profile.strength, a_profile.distance, a_profile.waveHalfWidth,
 			a_profile.propagationSpeed, a_profile.decayTime);
 		globals::features::wind.QueueTransientWindSource(source,
@@ -338,6 +366,6 @@ bool SpellShoutWindRouter::IsEnabled(SpellShoutWindEffect a_effect) const
 void SpellShoutWindRouter::SanitizeSettings()
 {
 	const Settings defaults{};
-	settings.strength = Util::ClampFiniteRange(
+	settings.strength = Util::ClampFinite(
 		settings.strength, kStrengthMinimum, kStrengthMaximum, defaults.strength);
 }

@@ -7,7 +7,7 @@
 /**
  * @brief Wind sway for DynDOLOD tree LOD.
  *
- * Keeps a wind clock that follows the weather and binds it to the vertex shader (b3) for Lighting and
+ * Keeps a wind clock that follows the weather and binds it to the vertex shader (b8) for Lighting and
  * Utility draws. The TREE_WIND define adds the matching vertex offset to Lighting.hlsl and Utility.hlsl,
  * so the colour, depth and shadow passes move together. The object LOD vertex shaders cannot tell tree
  * LOD apart at compile time, so each draw gets either the swaying (on) or the still (off) buffer.
@@ -20,21 +20,21 @@ private:
 public:
 	struct Settings
 	{
-		bool Enabled = true;
-		float Amplitude = 80.0f;
-		float BaseSpeed = 0.6f;
-		float WindSpeedGain = 1.4f;
-		float BendExponent = 1.5f;
-		float TreeSpread = 2.5f;
+		bool Enabled = false;
+		float Amplitude = 40.0f;
+		float BaseSpeed = 0.2f;
+		float WindSpeedGain = 0.7f;
+		float BendExponent = 1.0f;
+		float TreeSpread = 6.0f;
 		float Flutter = 0.25f;
 		float FlutterShare = 0.6f;
 		float FlutterSpeed = 7.0f;
 		float MinDistance = 10000.0f;
 		float NearScale = 0.6f;
 		float NearRampEnd = 40000.0f;
-		float GustStrengthCalm = 1.0f;
+		float GustStrengthCalm = 0.5f;
 		float GustRarityCalm = 40.0f;
-		float GustStrengthStorm = 4.0f;
+		float GustStrengthStorm = 2.0f;
 		float GustRarityStorm = 4.0f;
 		float GustWindCalm = 0.15f;
 		float GustWindStorm = 0.6f;
@@ -67,6 +67,7 @@ public:
 	virtual inline std::string GetName() override { return "Tree Wind"; }
 	virtual inline std::string GetDisplayName() override { return T("feature.tree_wind.name", "Tree Wind"); }
 	virtual inline std::string GetShortName() override { return "TreeWind"; }
+	virtual bool SupportsVR() override { return true; }
 	virtual inline std::string_view GetShaderDefineName() override { return "TREE_WIND"; }
 	virtual inline bool HasShaderDefine(RE::BSShader::Type t) override
 	{
@@ -111,22 +112,15 @@ private:
 	/** @brief How stormy a weather is, 0 calm to 1 storm: the larger of its type and its own wind speed. */
 	float GetStorminess(const RE::TESWeather* a_weather) const;
 
-	void BindWindCB(ID3D11DeviceContext* a_context, ID3D11Buffer* a_buffer);
-
 	std::unique_ptr<ConstantBuffer> windOnCB;
 	std::unique_ptr<ConstantBuffer> windOffCB;
-	ID3D11Buffer* boundCB = nullptr;
 
+	bool canStreamWeights = false;
+	std::atomic_bool prepareModdedCrowns{ false };
 	TreeShapes::BendWeights bendWeights;
 	// Bend data of the tree LOD shape being drawn, nullptr for every other draw
 	ID3D11ShaderResourceView* drawBendWeights = nullptr;
-	bool swayActive = false;  // set once per frame in Reset: sway on, no map menu open, not in an interior
-
-public:
-	/** @brief Whether this frame sways anything; the per-draw hooks skip all work otherwise. */
-	bool IsSwayActive() const { return swayActive; }
-
-private:
+	bool swayActive = false;  // set once per frame in Reset: sway on and no map menu open
 
 	double phase = 0.0;
 	double prevPhase = 0.0;

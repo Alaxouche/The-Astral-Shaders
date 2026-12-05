@@ -1,10 +1,9 @@
 #include "TreeWind.h"
-#include "GpuPass.h"
 
 #include <imgui.h>
 
 #include "../I18n/I18n.h"
-#include "Features/Wind.h"
+#include "Features/Wind/Wind.h"
 #include "Globals.h"
 #include "State.h"
 
@@ -37,6 +36,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 
 namespace
 {
+	// Vertex cbuffer slot of TreeLodWindCB; Wind's spring field owns VS b3 and vanilla skinning owns b9 and b10.
+	constexpr UINT kWindVertexSlot = 8;
+	// Vertex SRV slot of VertexData; Wind's spring fields own VS t111-t124.
+	constexpr UINT kWindVertexDataSlot = 127;
+
 	void SliderWithTooltip(const char* a_label, float* a_value, float a_min, float a_max, const char* a_format, const char* a_tooltip)
 	{
 		ImGui::SliderFloat(a_label, a_value, a_min, a_max, a_format, ImGuiSliderFlags_AlwaysClamp);
@@ -161,22 +165,22 @@ void TreeWind::ApplyPreset(Preset a_preset)
 
 	switch (a_preset) {
 	case Preset::Gentle:
-		settings.Amplitude = 50.0f;
-		settings.BaseSpeed = 0.45f;
+		settings.Amplitude = 25.0f;
+		settings.BaseSpeed = 0.15f;
 		settings.Flutter = 0.15f;
 		settings.FlutterShare = 0.4f;
-		settings.GustStrengthCalm = 0.5f;
-		settings.GustStrengthStorm = 2.0f;
+		settings.GustStrengthCalm = 0.25f;
+		settings.GustStrengthStorm = 1.0f;
 		settings.GustRarityStorm = 10.0f;
 		break;
 	case Preset::Windy:
-		settings.Amplitude = 110.0f;
-		settings.BaseSpeed = 0.8f;
+		settings.Amplitude = 55.0f;
+		settings.BaseSpeed = 0.27f;
 		settings.Flutter = 0.35f;
 		settings.FlutterShare = 0.8f;
-		settings.GustStrengthCalm = 2.0f;
+		settings.GustStrengthCalm = 1.0f;
 		settings.GustRarityCalm = 20.0f;
-		settings.GustStrengthStorm = 5.0f;
+		settings.GustStrengthStorm = 2.5f;
 		break;
 	case Preset::Default:
 		break;
@@ -190,10 +194,7 @@ struct TreeWind::Hooks
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			func(This, Pass, RenderFlags);
-			if (globals::features::treeWind.IsSwayActive()) {
-				CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
-				globals::features::treeWind.BeginDraw(Pass);
-			}
+			globals::features::treeWind.BeginDraw(Pass);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -213,10 +214,7 @@ struct TreeWind::Hooks
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			func(This, Pass, RenderFlags);
-			if (globals::features::treeWind.IsSwayActive()) {
-				CS_CPU_COUNTER("TreeWind::CPU Draw Hooks");
-				globals::features::treeWind.BeginDraw(Pass);
-			}
+			globals::features::treeWind.BeginDraw(Pass);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -256,9 +254,9 @@ void TreeWind::PostPostLoad()
 void TreeWind::BeginDraw(RE::BSRenderPass* a_pass)
 {
 	drawBendWeights = nullptr;
-	if (!swayActive)
+	if (!swayActive || !a_pass || !a_pass->geometry)
 		return;
-	const auto kind = TreeShapes::Classify(a_pass, settings.TreeModSupport);
+	const auto kind = TreeShapes::Classify(a_pass->geometry, a_pass->shaderProperty, settings.TreeModSupport, a_pass->geometry->world.scale);
 	drawBendWeights = kind == TreeShapes::Kind::None ? nullptr : bendWeights.Get(a_pass->geometry, kind, settings.TreeModSupport);
 }
 
@@ -269,6 +267,8 @@ void TreeWind::EndDraw()
 
 void TreeWind::SetupResources()
 {
+	canStreamWeights = (globals::d3d::device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED) == 0;
+	bendWeights.SetCanStreamWeights(canStreamWeights);
 	windOnCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<WindCB>(), "TreeWind::WindOn");
 	windOffCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<WindCB>(), "TreeWind::WindOff");
 }
@@ -296,27 +296,18 @@ float TreeWind::GetStorminess(const RE::TESWeather* a_weather) const
 void TreeWind::Reset()
 {
 	ZoneScoped;
-	// CPU work (weather, bend data); Reset runs on the render thread at Present, where the profiler may time it.
-	globals::profiler->BeginPass("TreeWind::Update");
-	const auto endPass = SKSE::stl::scope_exit([] { globals::profiler->EndPass(); });
-	// swayActive also gates the two draw paths, which read the same buffers.
-	if (!windOnCB || !windOffCB) {
-		swayActive = false;
-		return;
-	}
 	float windSpeed = 0.0f;
 	float windAngle = 0.0f;
 	float storminess = 0.0f;
 	if (auto sky = globals::game::sky) {
 		windSpeed = sky->windSpeed;
 		windAngle = sky->windAngle;
-		// Wind's field turns smoothly on a weather change, so the LOD follows it instead of snapping.
 		if (const auto& wind = globals::features::wind; wind.loaded) {
 			float2 direction;
 			float speed;
 			if (wind.GetPublishedAmbientWind(direction, speed)) {
 				windSpeed = std::clamp(speed, 0.0f, 1.0f);
-				windAngle = std::atan2(direction.y, direction.x);
+				windAngle = std::atan2(direction.x, direction.y);
 			}
 		}
 		const float weatherPct = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
@@ -345,37 +336,28 @@ void TreeWind::Reset()
 	}
 
 	// The map menus draw the LOD too, and it should stand still there. While off, the draws skip all
-	// per-draw work; both buffers then read as off, whatever is still bound at VS b3.
-	// Interiors draw no object or tree LOD, so the per-draw classification has nothing to find there.
-	const bool interior = globals::game::tes && globals::game::tes->interiorCell;
-	swayActive = settings.Enabled && !globals::state->isMapMenuOpen && !interior;
+	// per-draw work; both buffers then read as off, whatever is still bound at VS b8.
+	swayActive = settings.Enabled && !globals::state->isMapMenuOpen;
+	prepareModdedCrowns.store(canStreamWeights && swayActive && settings.TreeModSupport, std::memory_order_relaxed);
 
 	WindCB data{};
-	data.Wind = { static_cast<float>(phase), static_cast<float>(prevPhase), windSpeed, windAngle };
-	data.Params = { settings.Amplitude, settings.MinDistance, swayActive ? 1.0f : 0.0f, 0.0f };
-	data.Shape = { settings.BendExponent, 1.0f, settings.Flutter, settings.TreeSpread };
-	data.Detail = { settings.FlutterShare, settings.FlutterSpeed, settings.NearScale, settings.NearRampEnd };
-	data.Gusts = { gustStrength, gustRarity, 0.0f, 0.0f };
+	data.Wind = float4{ static_cast<float>(phase), static_cast<float>(prevPhase), windSpeed, windAngle };
+	data.Params = float4{ settings.Amplitude, settings.MinDistance, swayActive ? 1.0f : 0.0f, 0.0f };
+	data.Shape = float4{ settings.BendExponent, 1.0f, settings.Flutter, settings.TreeSpread };
+	data.Detail = float4{ settings.FlutterShare, settings.FlutterSpeed, settings.NearScale, settings.NearRampEnd };
+	data.Gusts = float4{ gustStrength, gustRarity, 0.0f, 0.0f };
 	windOnCB->Update(data);
 
 	data.Params.z = 0.0f;
 	windOffCB->Update(data);
 
-	boundCB = nullptr;
-
+	bendWeights.Commit();
 	if (bendWeightsTreeModSupport != settings.TreeModSupport) {
 		bendWeights.Clear();
 		bendWeightsTreeModSupport = settings.TreeModSupport;
+	} else if (globals::state->frameCount % 300 == 0) {
+		bendWeights.Evict();
 	}
-	bendWeights.BeginFrame(globals::state->frameCount, RE::GetSecondsSinceLastFrame());
-}
-
-void TreeWind::BindWindCB(ID3D11DeviceContext* a_context, ID3D11Buffer* a_buffer)
-{
-	if (boundCB == a_buffer)
-		return;
-	a_context->VSSetConstantBuffers(3, 1, &a_buffer);
-	boundCB = a_buffer;
 }
 
 void TreeWind::SetShaderResources(ID3D11DeviceContext* a_context)
@@ -383,25 +365,23 @@ void TreeWind::SetShaderResources(ID3D11DeviceContext* a_context)
 	if (!swayActive)
 		return;
 	const auto shader = globals::state->currentShader;
-	if (!shader) {
-		boundCB = nullptr;
+	if (!shader)
 		return;
-	}
 
 	const auto type = shader->shaderType.get();
 	// Standard tree LOD draws only trees, and sways from its instance data without bend data
 	if (type == RE::BSShader::Type::DistantTree) {
-		BindWindCB(a_context, windOnCB->CB());
+		ID3D11Buffer* buffer = windOnCB->CB();
+		a_context->VSSetConstantBuffers(kWindVertexSlot, 1, &buffer);
 		return;
 	}
-	if (type != RE::BSShader::Type::Lighting && type != RE::BSShader::Type::Utility) {
-		boundCB = nullptr;
+	if (type != RE::BSShader::Type::Lighting && type != RE::BSShader::Type::Utility)
 		return;
-	}
 
-	BindWindCB(a_context, drawBendWeights ? windOnCB->CB() : windOffCB->CB());
+	ID3D11Buffer* buffer = drawBendWeights ? windOnCB->CB() : windOffCB->CB();
+	a_context->VSSetConstantBuffers(kWindVertexSlot, 1, &buffer);
 	if (drawBendWeights)
-		a_context->VSSetShaderResources(120, 1, &drawBendWeights);
+		a_context->VSSetShaderResources(kWindVertexDataSlot, 1, &drawBendWeights);
 }
 
 #undef I18N_KEY_PREFIX

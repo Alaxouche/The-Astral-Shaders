@@ -1393,8 +1393,6 @@
     "feature.grass_lighting.sss_balance": "Balans SSS",
     "feature.grass_lighting.sss_balance_tooltip": "Aandeel van het onderhuidse licht van niet-PBR-gras dat naar de kant van een blad gaat die van het licht af is gericht en doorschijnt; de verlichte kant krijgt de rest. 0 houdt het aan de verlichte kant, 0,5 verdeelt het gelijk en 1 (standaard) stuurt alles door. Verandert het weerkaatste licht of de totale sterkte van de onderhuidse verstrooiing niet. De balans van PBR wordt door het materiaal bepaald.",
     "feature.grass_lighting.sss_tooltip": "Sterkte van de onderhuidse verstrooiing voor niet-PBR-gras. Nul schakelt haar uit. SSS-balans verdeelt het onderhuidse licht over de twee kanten zonder de totale hoeveelheid te veranderen. De onderhuidse verstrooiing van PBR wordt door het materiaal en de textuur bepaald.",
-    "feature.grass_optimizations.collision_distance": "Afstand botsing",
-    "feature.grass_optimizations.collision_distance_tooltip": "Gras verder weg dan deze afstand slaat elke botsingsdetectie over. Nul schakelt botsing voor al het gras uit. Vereist de functie Botsing met gras.",
     "feature.grass_optimizations.cost_bias_start_distance": "Startafstand kostenbias",
     "feature.grass_optimizations.cost_bias_start_distance_tooltip": "Afstand waarop de Kostenbias van meshes begint te werken en over dezelfde afstand weer tot volle sterkte oploopt. Dichterbij worden alle grassoorten gelijk behandeld, hoe complex ook. Nul past de bias overal toe, ook vlak voor de speler.",
     "feature.grass_optimizations.culling": "Culling & LOD",

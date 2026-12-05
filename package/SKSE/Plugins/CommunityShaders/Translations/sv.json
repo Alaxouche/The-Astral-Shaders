@@ -1378,8 +1378,6 @@
     "feature.grass_lighting.sss_balance": "SSS-balans",
     "feature.grass_lighting.sss_balance_tooltip": "Andel icke-PBR-ljus under ytan som skickas genom bladet till sidan som vetter bort från ljuset. Den belysta sidan får resten. Vid 0 stannar allt på den belysta sidan, 0,5 delar lika och 1, som är standard, skickar allt genom bladet. Ändrar inte reflekterat ljus eller den totala styrkan för ljus under ytan. PBR-balansen styrs av materialet.",
     "feature.grass_lighting.sss_tooltip": "Styrka för subsurface scattering i icke-PBR-gräs. Noll inaktiverar funktionen. SSS-balans fördelar ljuset under ytan mellan de två sidorna utan att ändra summan. Subsurface scattering för PBR styrs av materialet och dess textur.",
-    "feature.grass_optimizations.collision_distance": "Kollisionsavstånd",
-    "feature.grass_optimizations.collision_distance_tooltip": "Gräs bortom detta avstånd hoppar över all kollisionsavkänning. Noll inaktiverar kollision för allt gräs. Kräver funktionen Gräskollision.",
     "feature.grass_optimizations.cost_bias_start_distance": "Startavstånd för mesh-kostnadsbias",
     "feature.grass_optimizations.cost_bias_start_distance_tooltip": "Avståndet där mesh-kostnadsbias börjar gälla och sedan ökar till fullt värde över samma avstånd igen. Närmare än så behandlas alla grästyper identiskt, oavsett komplexitet. Noll tillämpar bias överallt, även precis framför spelaren.",
     "feature.grass_optimizations.culling": "Bortgallring och LOD",
