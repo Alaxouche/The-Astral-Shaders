@@ -173,6 +173,30 @@ namespace ColorManagement
 		return float4(DiffuseToWorking(color.rgb, linearInput), color.a);
 	}
 
+	/**
+	 * @brief Direct light for vegetation, mixed with its ambient the way vanilla's gamma lighting adds them.
+	 *
+	 * Vanilla sums light in gamma space, which in linear terms is (d^(1/2.2) + a^(1/2.2))^2.2: the cross term lifts and
+	 * tints sunlit leaves with the sky colour. Plain linear addition loses it, so trees and grass read darker and take the
+	 * sun's hue. The cross term goes into the direct light, so fully shaded pixels (no direct light) are unchanged.
+	 * @param direct Direct diffuse light (sun and point lights), in the same units as ambient.
+	 * @param ambient Ambient diffuse light estimate for the pixel.
+	 */
+	float3 FoliageVanillaBalance(float3 direct, float3 ambient)
+	{
+#if defined(ENABLE_LL)
+		const float strength = SharedData::linearLightingSettings.foliageLightBalance;
+		[branch] if (strength > 0.0)
+		{
+			direct = max(direct, 0.0);
+			ambient = max(ambient, 0.0);
+			float3 mixed = TransferFunctions::Gamma22ToLinear(TransferFunctions::LinearToGamma22(direct) + TransferFunctions::LinearToGamma22(ambient)) - ambient;
+			return lerp(direct, max(mixed, direct), strength);
+		}
+#endif
+		return direct;
+	}
+
 	float3 TextureToWorking(float3 color, bool linearInput = false)
 	{
 #if defined(ENABLE_LL)

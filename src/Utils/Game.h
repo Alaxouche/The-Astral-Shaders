@@ -12,6 +12,14 @@ namespace Util
 	 */
 	[[nodiscard]] std::uintptr_t MainUpdateCallSite();
 
+	/**
+	 * @brief Reference that owns a scene graph object: its own user data, else the nearest ancestor's.
+	 *        Same result as NiAVObject::GetUserData, which several per-draw hooks call on the same geometry
+	 *        one after another; this resolves the member offset once and remembers the last object asked
+	 *        on each thread within the current frame, so the parent walk runs once per draw.
+	 */
+	[[nodiscard]] RE::TESObjectREFR* GetOwnerReference(const RE::NiAVObject* a_object);
+
 	/** @brief Forces weather and refreshes its cloud passes and sky model. */
 	void ForceWeather(RE::Sky* a_sky, RE::TESWeather* a_weather, bool a_override);
 
@@ -255,6 +263,20 @@ namespace Util
 
 	/** @brief Half-angle tangent a sky billboard covers seen from a_viewer, or a_fallback when it has no usable bound. */
 	float GetBillboardHalfTan(const RE::NiAVObject* a_billboard, const RE::NiPoint3& a_viewer, float a_fallback);
+
+	std::string_view GetCurrentWorldspaceEditorID();
+	bool IsObjectLODTree(const char* name, const RE::BSShaderProperty* property);
+	bool IsHarvestableFlora(RE::TESObjectREFR* a_ref);
+	float GetFractionalGameMonth(const RE::Calendar& calendar);
+	float GetPrecipitationIntensity(const RE::TESWeather* weather);
+	bool IsArchitecturalModel(const RE::TESModel* model);
+	bool IsPlacedFireCandidate(RE::TESBoundObject* a_base);
+
+	/**
+	 * @brief Resolves the worldspace supplying LAND data through parent inheritance.
+	 * @return The LAND owner, or nullptr for a null input.
+	 */
+	RE::TESWorldSpace* GetLandDataWorldspace(RE::TESWorldSpace* worldSpace);
 
 	/**
 	 * @brief Converts a 2D world position to cell coordinates.

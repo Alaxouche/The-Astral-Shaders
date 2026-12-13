@@ -60,8 +60,10 @@ struct LinearLighting : Feature
 		float fireEffectCurve = 1.0f;
 
 		float waterGamma = 1.8f;
+		/** @brief 0-1 blend toward vanilla's gamma-space mix of direct light and ambient on trees, plants and grass. */
+		float foliageLightBalance = 0.0f;
 
-		bool useWithEffects11 = false;
+		bool useWithEffects11 = true;
 	} settings;
 
 	struct alignas(16) PerFrameData
@@ -85,7 +87,7 @@ struct LinearLighting : Feature
 		float diffuseCurve;
 		float diffuseWhiteReflectance;
 		float waterGamma;
-		float pad;
+		float foliageLightBalance;
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrameData);
 

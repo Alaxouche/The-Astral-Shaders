@@ -1025,6 +1025,7 @@ void SettingsTabRenderer::RenderKeybindingsSection(SettingsState& state)
 		Util::SectionCard card("##KeysOverlaysCapture", MenuIcons::kProfiling, T("menu.settings.keys_overlays_capture", "Overlays & Capture"));
 		KeybindingRow(T("menu.settings.overlay_toggle_key", "Overlay Toggle Key:"), settings.OverlayToggleKey, defaults.OverlayToggleKey, state.settingOverlayToggleKey, "Change##OverlayToggle");
 		KeybindingRow(T("menu.settings.screenshot_key", "Screenshot Key:"), settings.ScreenshotKey, defaults.ScreenshotKey, state.settingScreenshotKey, "Change##Screenshot");
+		KeybindingRow(T("menu.settings.frame_gen_toggle_key", "Frame Generation Toggle Key:"), settings.FrameGenToggleKey, defaults.FrameGenToggleKey, state.settingFrameGenToggleKey, "Change##FrameGenToggle");
 	}
 
 	Util::SectionCard card("##KeysDebug", ICON_TI_FLASK, T("menu.settings.keys_debug", "Debug"));

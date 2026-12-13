@@ -272,6 +272,7 @@ using float4 = DirectX::SimpleMath::Vector4;
 using float4x4 = DirectX::SimpleMath::Matrix;
 using uint = uint32_t;
 
+#include "Utils/RexCompat.h"
 #include "Globals.h"
 #include "Profiler.h"
 #include "Util.h"

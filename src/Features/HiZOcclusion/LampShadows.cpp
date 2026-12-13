@@ -1,6 +1,7 @@
 #include "LampShadows.h"
 
 #include "Features/HiZOcclusion.h"
+#include "Features/InteriorSun.h"
 #include "Features/LightLimitFix.h"
 #include "Globals.h"
 #include "Utils/VersionedRelocation.h"
@@ -906,7 +907,8 @@ namespace LampShadows
 
 	bool RenderSun(RE::BSShadowLight* a_light, Descriptor* a_descriptor, int a_cascade, std::uint32_t* a_count, std::uint32_t a_flags, RenderFn a_original)
 	{
-		if (!Active() || !a_light || !a_descriptor || a_cascade < 0 || (a_flags & kVolumetricPass)) {
+		// Sunlit interiors: Interior Sun swaps caster shaders and skips window panes per pass, which a replay would bypass.
+		if (!Active() || !a_light || !a_descriptor || a_cascade < 0 || (a_flags & kVolumetricPass) || globals::features::interiorSun.IsActiveInteriorSun()) {
 			return false;
 		}
 		Lamp* lamp = nullptr;

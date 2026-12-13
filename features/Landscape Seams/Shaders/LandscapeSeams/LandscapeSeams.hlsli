@@ -30,9 +30,10 @@ namespace LandscapeSeams
 
 	// Registers differ from upstream (t104-t121): this fork's Living Windows and Physical Sky own most of
 	// that block in Lighting, and Physical Sky / View Atmosphere take t54, t56, t125 and t126 in pixel
-	// shaders. LandscapeSeams::PSTextureSlots binds the same numbers.
+	// shaders. LandscapeSeams::PSTextureSlots binds the same numbers. t47 is Ice Cover's placed water, which
+	// landscape reads, so Quad sits on Skin's detail normal slot (landscape is never skin).
 	Texture2DArray<float4> Weights : register(t46);
-	StructuredBuffer<QuadData> Quad : register(t47);
+	StructuredBuffer<QuadData> Quad : register(t72);
 
 	Texture2D<float4> Color0 : register(t48);
 	Texture2D<float4> Normal0 : register(t49);
@@ -47,11 +48,11 @@ namespace LandscapeSeams
 	Texture2D<float4> Color2 : register(t59);
 	Texture2D<float4> Normal2 : register(t120);  // t120 is Tree Wind's, vertex shader only; t69 is Physical Sky's mean profile
 	Texture2D<float4> Aux2 : register(t117);  // t99 is Advanced Skin's SK map, t127 Night Eye's eyeshine mask
-	Texture2D<float4> Displacement2 : register(t101);
+	Texture2D<float4> Displacement2 : register(t71);  // t71 and t74 are Advanced Skin's, which landscape never draws; t100 and t101 are Physical Sky's cloud result
 
 	Texture2D<float4> Color3 : register(t118);
 	Texture2D<float4> Normal3 : register(t123);  // shared with Fur Shells' depth, which landscape never draws and Fur Shells rebinds per draw; t124 is Night Eye's mask
-	Texture2D<float4> Aux3 : register(t100);  // t100 is Grass Collision's, vertex shader only
+	Texture2D<float4> Aux3 : register(t74);
 	Texture2D<float4> Displacement3 : register(t68);
 
 	static QuadData Data;
@@ -116,7 +117,7 @@ namespace LandscapeSeams
 			}                                                                                                                                                                              \
 			float landAlpha = landColor.a;                                                                                                                                                 \
 			float4 landNormal = SampleTerrain(NORM_TEX, SampColorSampler, uv, sharedOffset);                                                                                               \
-			float3 landNormalRGB = landNormal.rgb;                                                                                                                                         \
+			float3 landNormalRGB = Math::ReconstructTwoChannelNormal(landNormal.rgb);                                                                                                      \
 			float landNormalAlpha = landNormal.a;                                                                                                                                          \
 			float4 landRMAOS;                                                                                                                                                              \
 			[branch] if (LandscapeSeams::HasFlag(LandscapeSeams::FlagPbr, INDEX))                                                                                                          \

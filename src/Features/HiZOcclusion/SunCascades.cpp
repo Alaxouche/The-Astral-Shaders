@@ -2,8 +2,10 @@
 
 #include "CascadeCadence.h"
 #include "Features/HiZOcclusion.h"
+#include "Features/InteriorSun.h"
 #include "Globals.h"
 #include "LampShadows.h"
+#include "State.h"
 #include "Utils/VersionedRelocation.h"
 
 namespace SunCascades
@@ -44,6 +46,58 @@ namespace SunCascades
 		bool passHooked = false;
 		bool marksHooked = false;
 		thread_local bool draining = false;
+		// Bounding radius below which a draw is left out of the sun cascade being rendered on this thread; 0 outside one
+		thread_local float smallCasterRadius = 0.0f;
+		std::atomic<std::uint32_t> smallSkippedFrame{ 0 };
+		std::atomic<std::uint32_t> smallSkippedCount{ 0 };
+		std::atomic<std::uint32_t> smallSkippedLast{ 0 };
+
+		std::uint32_t CurrentFrame()
+		{
+			return globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0u;
+		}
+
+		/** Half the diameter, in world units, that covers the tiny-caster threshold in this cascade's texels. */
+		float SmallCasterRadius(const Descriptor& a_descriptor)
+		{
+			const auto& hiZ = globals::features::hiZOcclusion;
+			if (!hiZ.loaded || a_descriptor.unitsPerTexel == 0)
+				return 0.0f;
+			return 0.5f * hiZ.settings.sunSmallCasterTexels * static_cast<float>(a_descriptor.unitsPerTexel);
+		}
+
+		void CountSmallSkip()
+		{
+			const auto frame = CurrentFrame();
+			if (smallSkippedFrame.exchange(frame, std::memory_order_relaxed) != frame)
+				smallSkippedLast.store(smallSkippedCount.exchange(0, std::memory_order_relaxed), std::memory_order_relaxed);
+			smallSkippedCount.fetch_add(1, std::memory_order_relaxed);
+		}
+
+		/**
+		 * True for a draw too small to matter in the sun cascade being rendered: its bounding sphere spans fewer
+		 * texels than the threshold, so its shadow is below what the filtered shadow map resolves. Skinned
+		 * geometry always draws, so characters and their small parts keep their shadows.
+		 */
+		bool IsSmallCaster(const RE::BSRenderPass* a_pass)
+		{
+			if (smallCasterRadius <= 0.0f || !a_pass || !a_pass->geometry)
+				return false;
+			auto* geometry = a_pass->geometry;
+			if (geometry->worldBound.radius >= smallCasterRadius || geometry->GetGeometryRuntimeData().skinInstance)
+				return false;
+			CountSmallSkip();
+			return true;
+		}
+
+		/** Sets the tiny-caster radius for the cascade render on this thread and clears it when the render returns. */
+		struct SmallCasterScope
+		{
+			explicit SmallCasterScope(const Descriptor& a_descriptor) { smallCasterRadius = SmallCasterRadius(a_descriptor); }
+			~SmallCasterScope() { smallCasterRadius = 0.0f; }
+			SmallCasterScope(const SmallCasterScope&) = delete;
+			SmallCasterScope& operator=(const SmallCasterScope&) = delete;
+		};
 		thread_local std::vector<RE::NiPointer<RE::NiAVObject>>* capture = nullptr;
 		// leaked on purpose, released after teardown crashes
 		auto& receivers = *new std::array<std::vector<RE::NiPointer<RE::NiAVObject>>, fss::maxCascades>();
@@ -55,7 +109,10 @@ namespace SunCascades
 
 		bool Active()
 		{
-			return installed && globals::features::hiZOcclusion.loaded && globals::features::hiZOcclusion.settings.staggeredSunShadows;
+			// Interior Sun redraws its window and opening entries with every cascade render and moves the cascade
+			// far planes each frame, so a kept cascade would lose its window mask and the sun patches would blink.
+			return installed && globals::features::hiZOcclusion.loaded && globals::features::hiZOcclusion.settings.staggeredSunShadows &&
+			       !globals::features::interiorSun.IsActiveInteriorSun();
 		}
 
 		// every pass draw goes through the entry hook
@@ -407,8 +464,11 @@ namespace SunCascades
 					return;
 				}
 
-				if (!LampShadows::RenderSun(a_light, a_descriptor, i, a_count, a_flags, reinterpret_cast<LampShadows::RenderFn>(func.address()))) {
-					func(a_light, a_descriptor, a_count, a_flags);
+				{
+					const SmallCasterScope smallCasters(*a_descriptor);
+					if (!LampShadows::RenderSun(a_light, a_descriptor, i, a_count, a_flags, reinterpret_cast<LampShadows::RenderFn>(func.address()))) {
+						func(a_light, a_descriptor, a_count, a_flags);
+					}
 				}
 				// volumetric pass
 				if (a_flags & kVolumetricPass) {
@@ -447,7 +507,7 @@ namespace SunCascades
 		{
 			static void thunk(RE::BSRenderPass* a_pass, std::uint32_t a_technique, bool a_alphaTest, std::uint32_t a_renderFlags)
 			{
-				if (draining || LampShadows::SkipPass(a_pass)) {
+				if (draining || IsSmallCaster(a_pass) || LampShadows::SkipPass(a_pass)) {
 					return;
 				}
 				func(a_pass, a_technique, a_alphaTest, a_renderFlags);
@@ -506,5 +566,15 @@ namespace SunCascades
 	bool Installed()
 	{
 		return installed;
+	}
+
+	std::uint32_t SmallCastersSkipped()
+	{
+		// A frame with no skips never rolls the counter, so report zero once it is stale
+		const auto frame = CurrentFrame();
+		const auto lastFrame = smallSkippedFrame.load(std::memory_order_relaxed);
+		if (lastFrame == frame)
+			return smallSkippedLast.load(std::memory_order_relaxed);
+		return lastFrame + 1 == frame ? smallSkippedCount.load(std::memory_order_relaxed) : 0u;
 	}
 }

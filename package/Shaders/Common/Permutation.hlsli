@@ -96,13 +96,17 @@ namespace Permutation
 		static const uint IsSecunda = (1 << 23);
 		static const uint IsStarField = (1 << 24);
 		static const uint IsGalaxyLayer = (1 << 25);
+		static const uint IsCharacterRainSurface = (1 << 23);  // Lighting only; shares IsSecunda's bit, which only Sky reads
+		static const uint IsHeldWeapon = (1 << 24);            // Lighting only; shares IsStarField's bit, which only Sky reads
+		static const uint NoAlphaCoverage = (1 << 25);  // Lighting only; shares IsGalaxyLayer's bit, which only Sky reads
 		static const uint SeasonsFoliage = (1 << 26);    // fork: Seasons, non-tree vegetation (bushes, ferns, ivy)
-		static const uint SeasonsEvergreen = (1 << 27);
-		static const uint SeasonsGrass = (1 << 28);  // fork: Seasons, grass placed as a static (cliff grass): grass palette  // fork: Seasons, conifer tree (keeps its colour)
-		// Character rain flags reserve the high end so upstream's next sequential flag never collides.
-		static const uint IsCharacterRainSurface = (1u << 30);
-		static const uint IsHeldWeapon = (1u << 29);
-		static const uint TreeBend = (1u << 10);  // Wind: loaded tree that bends (bit 28 in Open Shaders is Seasons here)
+		static const uint SeasonsEvergreen = (1 << 27);  // fork: Seasons, conifer tree (keeps its colour)
+		static const uint SeasonsGrass = (1 << 28);      // fork: Seasons, grass placed as a static (cliff grass): grass palette
+		static const uint TreeBend = (1u << 10);         // Wind: loaded tree that bends (bit 28 in Open Shaders is Seasons here)
+		// Bottle's bits 26, 27 and 29 are Seasons here: they sit on the three high bits, mirrors State.h.
+		static const uint PlacedEffect = (1u << 29);
+		static const uint CharacterLightEquipment = (1u << 30);
+		static const uint SnowInactive = (1u << 31);
 	}
 
 	namespace ExtraFeatureFlags
@@ -140,13 +144,6 @@ namespace Permutation
 		// negative w marks a facade shape, zero a draw that is not window glass).
 		float4 LivingWindowBound;
 
-		// Actor Snow: x amount, y pattern seed, z slush, w strength; zero off actors.
-		float4 ActorSnow;
-
-		// Actor Wetness: x whole-body wetness 0 to 1, y strength, z absolute world height of the waded
-		// waterline, w wetness below it; zero off actors and on dry ones.
-		float4 ActorWetness;
-
 		// Wind (Open Shaders layout), mirrors State::PermutationCB.
 		float WindIntensityOverride;
 		uint OverrideWindIntensity;
@@ -161,7 +158,7 @@ namespace Permutation
 		float TrunkWindBendSensitivity;
 		float TreeLeafBaseWindFlutterGain;
 		uint EnableAmbientGrassWind;
-		float GrassWindPadding;
+		float MaterialEmissiveMultiplier;  // Interior Sun window glow on the current draw; 1 elsewhere
 
 		float GrassWindFlutterStrength;
 		float GrassWindFlutterFrequency;
@@ -176,7 +173,7 @@ namespace Permutation
 		float TreeLeafTransientWindInfluence;
 		float TreeLeafTransientFlutterMaximum;
 		float GrassWindCompressionToBend;
-		float WindPadding;
+		float GrassWindMinimumHeight;  // grass meshes lower than this (model units) get no wind
 
 		float4 TreeWindProbeBase;
 		float4 TreeWindProbeTop;

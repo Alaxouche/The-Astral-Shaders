@@ -15,18 +15,21 @@
 #include "Features/HorizonFix.h"
 #include "Features/IBL.h"
 #include "Features/LODBlending.h"
+#include "Features/LODShadows.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
+#include "Features/MeshQuality.h"
 #include "Features/NightEye.h"
 #include "Features/PhysicalSky.h"
 #include "Features/ProceduralLightning.h"
+#include "Features/AtmosphericOptics.h"
 #include "Features/FoliageLighting.h"
 #include "Features/LivingWindows.h"
 #include "Features/Wind/Wind.h"
 #include "Features/ProceduralNightSky.h"
-#include "Features/RainRefraction.h"
-#include "Features/ScreenSpaceGI.h"
-#include "Features/ScreenSpaceReflections.h"
+#include "Features/RadianceCascades.h"
+#include "Features/RealRain.h"
+#include "Features/RainRunoff.h"
 #include "Features/Seasons.h"
 #include "Features/Skin.h"
 #include "Features/SnowCover.h"
@@ -38,6 +41,8 @@
 #include "Features/ViewAtmosphere.h"
 #include "Features/VolumetricLighting.h"
 #include "Features/WaterCustomization.h"
+#include "Features/WaterEffects.h"
+#include "Features/EyeShading.h"
 #include "Features/WetnessEffects.h"
 #include "State.h"
 #include "TruePBR.h"
@@ -99,24 +104,29 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::truePBR.settings,
 		globals::features::skin.GetCommonBufferData(),
 		globals::features::vanillaFresnel.settings,
-		globals::features::snowCover.GetCommonBufferData(),
+		globals::features::snowCover.GetCommonBufferData(a_inWorld),
 		globals::features::volumetricLighting.GetCommonBufferData(),
 		globals::features::horizonFix.GetCommonBufferData(),
 		globals::features::hairBacklighting.settings,
-		globals::features::rainRefraction.GetCommonBufferData(),
+		globals::features::realRain.GetCommonBufferData(),
 		globals::features::nightEye.GetCommonBufferData(),
 		globals::features::proceduralNightSky.GetCommonBufferData(),
-		globals::features::screenSpaceGI.GetCommonBufferData(),
-		globals::features::screenSpaceReflections.GetCommonBufferData(),
 		globals::state->GetFireColorBufferData(),
 		globals::features::physicalSky.cbData,
 		globals::features::viewAtmosphere.settings,
 		globals::features::waterCustomization.GetCommonBufferData(),
-		globals::features::livingWindows.GetCommonBufferData(),  // fork: Living Windows, Seasons, the lightning flash, then Ice Cover, last
+		globals::features::livingWindows.GetCommonBufferData(),  // fork: Living Windows, Seasons, the lightning flash, then Ice Cover
 		globals::features::seasons.GetCommonBufferData(),
 		globals::features::proceduralLightning.GetCommonBufferData(),
 		globals::features::snowCover.ice.GetCommonBufferData(),
 		globals::features::wind.GetCommonBufferData(),  // Open Shaders foliage group after the fork tail
 		globals::features::grassCollision.GetCommonBufferData(),
-		globals::features::foliageLighting.GetCommonBufferData());  // after Grass Collision, as in SharedData.hlsli
+		globals::features::foliageLighting.GetCommonBufferData(),  // after Grass Collision, as in SharedData.hlsli
+		globals::features::rainRunoff.GetCommonBufferData(),  // fork: Rain Runoff
+		globals::features::eyeShading.GetCommonBufferData(),  // Bottle's Eye Shading, Water Effects and Radiance Cascades, last
+		globals::features::waterEffects.GetCommonBufferData(),
+		globals::features::meshQuality.GetCommonBufferData(),  // Bottle 33f8aa830, kept after Bottle removed it
+		globals::features::radianceCascades.GetCommonBufferData(),
+		globals::features::lodShadows.GetCommonBufferData(),  // fork: LOD Shadows
+		globals::features::atmosphericOptics.GetCommonBufferData());  // PR #3303 Atmospheric Optics, last
 }

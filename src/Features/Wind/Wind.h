@@ -35,6 +35,7 @@ struct WindPermutationContribution
 	float grassWindCompressionToBend;
 	float grassWindFlutterStrength;
 	float grassWindFlutterFrequency;
+	float grassWindMinimumHeight;
 };
 
 /** Per-frame contribution Wind makes to State::SharedDataCB; see State::UpdateSharedData. */
@@ -179,10 +180,12 @@ struct Wind : Feature
 	virtual void GameReset() override;
 	/**
 	 * @brief Sets the PerShader tree bend fields for a Lighting or Utility draw of a loaded tree.
-	 * Called from BSLightingShader/BSUtilityShader SetupGeometry; the returned function, run from
-	 * RestoreGeometry, puts the previous values back. Empty when the draw does not bend.
+	 * Called from BSLightingShader/BSUtilityShader SetupGeometry. Returns true when the draw bends;
+	 * EndTreeBend, from RestoreGeometry, then puts the previous values back.
 	 */
-	std::function<void()> OnRenderPassBegin(const RE::BSRenderPass* a_pass);
+	bool BeginTreeBend(const RE::BSRenderPass* a_pass);
+	/** @brief Restores the PerShader tree bend fields saved by the last BeginTreeBend that returned true. */
+	void EndTreeBend();
 	/** @brief Advances the shared wind field and transient impulses for the current frame. */
 	virtual void Reset() override;
 

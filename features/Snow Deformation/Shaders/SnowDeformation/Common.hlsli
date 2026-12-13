@@ -28,6 +28,7 @@ cbuffer DrawParams : register(b0)
 	int4 SlotParams1;
 	float4 BlanketWindow;
 	float4 DetailParams;
+	float4 BlanketFade;
 };
 
 Texture2D<float> Field : register(t0);
@@ -87,21 +88,23 @@ float GradientStep(float2 windowPosition)
 	return lerp(FieldParams1.w, FadeParams.w, WindowFade(windowPosition));
 }
 
+// blanket height before the player fade, fixed in the world, BlanketParams.xy carries the texel offset already over 128
+float BlanketRawAt(float2 windowPosition)
+{
+	precise float2 uv = windowPosition * (1.0 / 8192.0) + BlanketParams.xy;
+	return Blanket.SampleLevel(FieldSampler, uv, 0);
+}
+
+// zero past the blanket and while it is off, so no bounds test is needed
+float BlanketFadeAt(float2 windowPosition)
+{
+	precise float2 fromCentre = abs(windowPosition - BlanketFade.xy);
+	return saturate(max(fromCentre.x, fromCentre.y) * BlanketFade.z + BlanketFade.w);
+}
+
 float BlanketAt(float2 windowPosition)
 {
-	float raise = 0.0;
-	precise float2 inside = windowPosition - BlanketWindow.xy;
-	[branch] if (BlanketParams.z > 0.5 && all(inside >= 0.0) && all(inside < 8128.0))
-	{
-		// Hermite-smoothed texel fraction: the surface stays smooth across the 64-unit cells instead of creasing at
-		// every cell edge (bilinear), the way Dynamic Terrain Deformation samples its coverage.
-		precise float2 t = windowPosition * (1.0 / 64.0) + BlanketParams.xy + 1.0;
-		float2 cell = floor(t);
-		float2 f = t - cell;
-		f = f * f * (3.0 - 2.0 * f);
-		raise = Blanket.SampleLevel(FieldSampler, (cell + f - 0.5) * (1.0 / 128.0), 0);
-	}
-	return raise;
+	return BlanketRawAt(windowPosition) * BlanketFadeAt(windowPosition);
 }
 
 uint FieldKind(float2 windowPosition)
@@ -124,7 +127,7 @@ uint FieldKind(float2 windowPosition)
 float SnowSurface(float raise, float field, uint kind)
 {
 	precise float surface = raise + field;
-	return BlanketParams.z > 0.5 && kind == SURFACE_SNOW ? max(surface, 0.0) : surface;
+	return BlanketParams.z > 0.5 && kind == SURFACE_SNOW ? BlanketSurface(raise, field) : surface;
 }
 
 float CameraDuck(float3 cameraRelative, float displacement)

@@ -461,6 +461,7 @@ void Menu::Load(json& o_json)
 	migrateKey(o_json, "ScreenshotKey", settings.ScreenshotKey);
 	migrateKey(o_json, "Effects11ToggleKey", settings.Effects11ToggleKey);
 	migrateKey(o_json, "Effects11EditorKey", settings.Effects11EditorKey);
+	migrateKey(o_json, "FrameGenToggleKey", settings.FrameGenToggleKey);
 
 	// Helper for new smart serialization with error handling
 	auto loadComboList = [](const json& j, const char* keyName, std::vector<InputCombo>& target) {
@@ -484,6 +485,7 @@ void Menu::Load(json& o_json)
 	loadComboList(o_json, "ScreenshotKey", settings.ScreenshotKey);
 	loadComboList(o_json, "Effects11ToggleKey", settings.Effects11ToggleKey);
 	loadComboList(o_json, "Effects11EditorKey", settings.Effects11EditorKey);
+	loadComboList(o_json, "FrameGenToggleKey", settings.FrameGenToggleKey);
 
 	// Feature list filters; bits from a newer or hand-edited config that no chip uses are dropped
 	settings.FeatureListFilter = 0;
@@ -559,6 +561,7 @@ void Menu::Save(json& o_json)
 	InputCombo::ComboList::to_json(o_json["ScreenshotKey"], settings.ScreenshotKey);
 	InputCombo::ComboList::to_json(o_json["Effects11ToggleKey"], settings.Effects11ToggleKey);
 	InputCombo::ComboList::to_json(o_json["Effects11EditorKey"], settings.Effects11EditorKey);
+	InputCombo::ComboList::to_json(o_json["FrameGenToggleKey"], settings.FrameGenToggleKey);
 
 	o_json["FeatureListFilter"] = settings.FeatureListFilter;
 }
@@ -1124,7 +1127,8 @@ void Menu::DrawGeneralSettings()
 		.settingCSEditorToggleKey = settingCSEditorToggleKey,
 		.settingScreenshotKey = settingScreenshotKey,
 		.settingEffects11ToggleKey = settingEffects11ToggleKey,
-		.settingEffects11EditorKey = settingEffects11EditorKey
+		.settingEffects11EditorKey = settingEffects11EditorKey,
+		.settingFrameGenToggleKey = settingFrameGenToggleKey
 	};
 
 	// Render settings using extracted component
@@ -1317,8 +1321,8 @@ void Menu::ProcessInputEventQueue()
 					ew->AdjustFlySpeed(event.keyCode == 8 ? 1.0f : -1.0f);
 				}
 			} else if (flying) {
-				// Right-click exits free-cam / play mode (alongside the CSEditorToggleKey combo).
-				if (event.keyCode == ImGuiMouseButton_Right && event.IsPressed())
+				// Right-click exits play mode (alongside the CSEditorToggleKey combo); free camera uses it to descend.
+				if (ew->GetPreviewMode() == EditorWindow::PreviewMode::PlayMode && event.keyCode == ImGuiMouseButton_Right && event.IsPressed())
 					ew->ExitPreviewMode();
 			} else if (static_cast<int>(event.keyCode) < ImGuiMouseButton_COUNT) {
 				io.AddMouseButtonEvent(event.keyCode, event.IsPressed());
@@ -1389,6 +1393,10 @@ void Menu::ProcessInputEventQueue()
 						 if (globals::features::effects11.loaded)
 							 globals::features::effects11.ToggleEnabled();
 					 } },
+					{ settings.FrameGenToggleKey, []() {
+						 if (globals::features::upscaling.loaded)
+							 globals::features::upscaling.ToggleFrameGeneration();
+					 } },
 					{ settings.Effects11EditorKey, [&effects11EditorToggled]() {
 						 if (!SetupRenderer::ShouldShowFirstTimeSetup()) {
 							 Effects11Editor::GetSingleton().Toggle();
@@ -1432,6 +1440,7 @@ void Menu::ProcessInputEventQueue()
 					{ &settings.ScreenshotKey, &settingScreenshotKey, [this](std::vector<InputCombo> keys) { settings.ScreenshotKey = keys; settingScreenshotKey = false; } },
 					{ &settings.Effects11ToggleKey, &settingEffects11ToggleKey, [this](std::vector<InputCombo> keys) { settings.Effects11ToggleKey = keys; settingEffects11ToggleKey = false; } },
 					{ &settings.Effects11EditorKey, &settingEffects11EditorKey, [this](std::vector<InputCombo> keys) { settings.Effects11EditorKey = keys; settingEffects11EditorKey = false; } },
+					{ &settings.FrameGenToggleKey, &settingFrameGenToggleKey, [this](std::vector<InputCombo> keys) { settings.FrameGenToggleKey = keys; settingFrameGenToggleKey = false; } },
 				};
 				bool handled = false;
 				for (auto& h : hotkeyActions) {
@@ -1538,7 +1547,8 @@ void Menu::ProcessInputEventQueue()
 				&settings.CSEditorToggleKey,
 				&settings.ScreenshotKey,
 				&settings.Effects11ToggleKey,
-				&settings.Effects11EditorKey
+				&settings.Effects11EditorKey,
+				&settings.FrameGenToggleKey
 			};
 			bool isHotkey = ShouldSwallowInput() && std::any_of(std::begin(hotkeys), std::end(hotkeys),
 														[key](const auto* combo) { return InputCombo::MatchesKeyboardCombo(*combo, key); });
@@ -1602,7 +1612,7 @@ bool Menu::IsCapturingHotkeyInput() const
 {
 	return settingToggleKey || settingSkipCompilationKey || settingsEffectsToggle ||
 	       settingOverlayToggleKey || settingShaderBlockPrevKey || settingShaderBlockNextKey || settingCSEditorToggleKey || settingScreenshotKey || settingEffects11ToggleKey ||
-	       settingEffects11EditorKey;
+	       settingEffects11EditorKey || settingFrameGenToggleKey;
 }
 
 void Menu::addToEventQueue(KeyEvent e)

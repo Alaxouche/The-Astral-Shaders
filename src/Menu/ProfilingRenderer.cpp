@@ -28,6 +28,7 @@
 #include "Menu/ThemeManager.h"
 #include "State.h"
 #include "Utils/FileSystem.h"
+#include "Utils/MainThreadSampler.h"
 #include "Utils/Format.h"
 #include "Utils/UI.h"
 #include "Utils/UIAnim.h"
@@ -407,11 +408,39 @@ void ProfilingRenderer::ExportTimings()
 	}
 	for (size_t i = 0; i < state->smoothUtilityTimeByKind.size(); ++i)
 		csv += std::format("utility_kind,{}{},0,,,,{:.3f},,,{:.0f}\n", prefix, State::kUtilityKindNames[i], state->smoothUtilityTimeByKind[i], state->smoothUtilityDrawsByKind[i]);
+	// Utility draws by the innermost CPU counter scope open at the draw: shows which pass issues them
+	for (const auto& [scope, draws] : state->smoothUtilityDrawsByScope)
+		for (size_t i = 0; i < draws.size(); ++i)
+			if (draws[i] >= 0.5)
+				csv += std::format("utility_scope,{}{} / {},0,,,,,,,{:.0f}\n", prefix, scope.empty() ? std::string("(no scope)") : csvText(scope), State::kUtilityKindNames[i], draws[i]);
 	for (const auto& r : profiler.GetStatistics()) {
 		if (!r.valid)
 			continue;
 		csv += std::format("pass,{}{},{},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},\n", prefix, csvText(r.name), r.cpuOnly ? 1 : 0,
 			r.avgMs, r.p95Ms, r.p99Ms, r.cpuAvgMs, r.cpuP95Ms, r.cpuP99Ms);
+	}
+	// Main-thread samples (last ~10 s): cpu_avg_ms is the sample share times the average frame, draw_calls the sample count
+	if (const auto samples = MainThreadSampler::Snapshot(60); samples.total >= 1.0) {
+		// Per-frame ms over the sampler's own window, which can be much longer than the frame statistics'
+		const double windowFrameMs = samples.frames ? samples.seconds * 1000.0 / samples.frames : frame.avgMs;
+		const auto msOf = [&](double a_samples) { return a_samples / samples.total * windowFrameMs; };
+		csv += std::format("sampler_total,{}Main thread,0,,,,{:.3f},,,{:.0f}\n", prefix, windowFrameMs, samples.total);
+		csv += std::format("sampler_total,{}Window seconds,0,,,,{:.1f},,,{}\n", prefix, samples.seconds, samples.frames);
+		csv += std::format("sampler_total,{}Render (Main::Render on the stack),0,,,,{:.3f},,,{:.0f}\n", prefix, msOf(samples.render), samples.render);
+		csv += std::format("sampler_total,{}Game (everything else),0,,,,{:.3f},,,{:.0f}\n", prefix, msOf(samples.total - samples.render), samples.total - samples.render);
+		const auto rows = [&](std::string_view a_section, const std::vector<MainThreadSampler::Row>& a_rows) {
+			for (const auto& row : a_rows)
+				csv += std::format("{},{}{},0,,,,{:.3f},,,{:.0f}\n", a_section, prefix, csvText(row.name), msOf(row.samples), row.samples);
+		};
+		rows("sampler_phase", samples.phases);
+		rows("sampler_leaf_module", samples.leafModules);
+		rows("sampler_stack_module", samples.stackModules);
+		rows("sampler_engine_function", samples.engineFunctions);
+		rows("sampler_engine_inclusive", samples.engineInclusive);
+		rows("sampler_cs_function", samples.csFunctions);
+		rows("sampler_cs_inclusive", samples.csInclusive);
+		rows("sampler_cs_self", samples.csSelf);
+		rows("sampler_engine_self", samples.engineSelf);
 	}
 
 	if (std::ofstream latest(directory / "latest.csv", std::ios::trunc); latest)
@@ -449,6 +478,11 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle, fl
 	}
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextUnformatted(T("menu.profiling.export_tooltip", "Writes every pass's GPU and CPU timings, draw calls per shader type and the frame times to CommunityShaders/Profiling (latest.csv and a session file). Also done every 30 seconds while the profiler is shown."));
+	ImGui::SameLine();
+	if (Util::Button(T("menu.profiling.reset_sampler", "Restart main-thread sampling")))
+		MainThreadSampler::Reset();
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("menu.profiling.reset_sampler_tooltip", "Clears the main-thread sampler and starts a new capture. Its counts add up without decay while the profiler is shown, so start here, play a minute in one place, then export."));
 
 	bool cpuMode = (timingMode == TimingMode::CPU);
 	if (showModeToggle) {

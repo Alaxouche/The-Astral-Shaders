@@ -27,6 +27,11 @@ namespace LightLimitFix
 
 		float intensityFactor = saturate(distance * light.invRadius);
 		float reg = 1.0f - intensityFactor * intensityFactor;
+		// Particle lights stack many small sources over a flame: a soft (1 - d^2/r^2)^4 window keeps their sum smooth.
+		if (light.lightFlags & LightFlags::Particle) {
+			float squared = reg * reg;
+			return squared * squared * isEnabled;
+		}
 #if defined(ENABLE_LL)
 		reg = pow(reg, TransferFunctions::GAME_GAMMA);
 #endif

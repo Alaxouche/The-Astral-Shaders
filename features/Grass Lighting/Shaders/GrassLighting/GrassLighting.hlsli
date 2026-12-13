@@ -99,11 +99,21 @@ namespace GrassLighting
 		return result;
 	}
 
+	/** Canopy occlusion of ambient light toward the root of each plant, in both lighting models. */
+	float GetCanopyAmbientVisibility(float canopyHeight)
+	{
+		return 1.0 - SharedData::grassLightingSettings.CanopyOcclusion * (1.0 - saturate(canopyHeight));
+	}
+
+	/**
+	 * Canopy occlusion of direct light. The legacy model keeps its direct response (the blades above are not
+	 * modelled there) and only takes the ambient occlusion above, which keeps shaded grass from lighting up evenly.
+	 */
 	float GetCanopyVisibility(float canopyHeight)
 	{
 		if (!SharedData::grassLightingSettings.EnableNewLightingModel)
 			return 1.0;
-		return 1.0 - SharedData::grassLightingSettings.CanopyOcclusion * (1.0 - saturate(canopyHeight));
+		return GetCanopyAmbientVisibility(canopyHeight);
 	}
 
 	// Bend within the normal's tangent plane to avoid hemisphere flips and cancellation.

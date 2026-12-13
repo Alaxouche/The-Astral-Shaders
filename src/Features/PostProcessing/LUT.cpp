@@ -1,5 +1,6 @@
 #include "LUT.h"
 
+#include "Features/LinearLighting.h"
 #include "Features/PostProcessing.h"
 #include "RasterPass.h"
 #include "ShaderCache.h"
@@ -288,8 +289,11 @@ void LUT::Draw(TextureInfo& inout_tex)
 	float2 res = { (float)texOutput->desc.Width, (float)texOutput->desc.Height };
 	res = Util::ConvertToDynamic(res);
 
+	// Effects ahead of Composite run in the scene's gamut, so a 1D LUT keys on luminance in that gamut.
+	const auto inputGamut = globals::features::linearLighting.IsACEScgActive() ? PostProcessing::Gamut::ACEScg : PostProcessing::Gamut::Rec709;
 	LUTCB data = {
 		.InputMin = settings.InputMin,
+		.InputGamut = static_cast<uint>(inputGamut),
 		.InputMax = settings.InputMax,
 		.LutType = LutType
 	};

@@ -33,7 +33,9 @@ struct LandscapeSeams : Feature
 	static constexpr uint32_t NumPSTextures = 2 + MaxExtraLayers * TexturesPerExtra;
 	// Pixel shader slots of Weights, Quad, then Color/Normal/Aux/Displacement per extra layer;
 	// must match LandscapeSeams.hlsli. Upstream's contiguous t104-t121 is taken in this fork, t122/t123 are Fur Shells and t127 Night Eye.
-	static constexpr std::array<uint32_t, NumPSTextures> PSTextureSlots = { 46, 47, 48, 49, 51, 52, 16, 29, 75, 58, 59, 120, 117, 101, 118, 123, 100, 68 };
+	// Several slots are shared with resources other draws read (Snow Cover t46, Ice Cover t48/t49/t75, Skin t72),
+	// so Unbind puts the previous views back once the seam draw is done.
+	static constexpr std::array<uint32_t, NumPSTextures> PSTextureSlots = { 46, 72, 48, 49, 51, 52, 16, 29, 75, 58, 59, 120, 117, 71, 118, 123, 74, 68 };
 
 	struct Settings
 	{
@@ -118,6 +120,8 @@ struct LandscapeSeams : Feature
 	bool IsRenderable() const { return loaded && settings.Enabled; }
 	bool IsBlended(RE::BSGeometry* a_geometry);
 	void Bind(RE::BSGeometry* a_geometry);
+	/** @brief Restores the pixel shader views Bind replaced; called after each seam draw. */
+	void Unbind();
 	void TESObjectLAND_SetupMaterial(RE::TESObjectLAND* a_land);
 
 private:
@@ -130,6 +134,9 @@ private:
 	void Sweep();
 
 	std::shared_mutex mutex;
+	// Views that were bound on PSTextureSlots before Bind, held (AddRef'd by PSGetShaderResources) until Unbind.
+	std::array<ID3D11ShaderResourceView*, NumPSTextures> savedViews{};
+	bool viewsSaved = false;
 	std::unordered_map<QuadKey, Quad, QuadKeyHash> quads;
 	std::unordered_map<RE::BSGeometry*, QuadKey> loadedQuads;
 	std::vector<RE::BSGeometry*> retiredGeometry;

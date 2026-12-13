@@ -127,6 +127,8 @@ private:
 	std::vector<WindState> wind;
 	void UpdatePlume(CloudStormData& instance, WindState& motion, float2 lowWind, float2 highWind, float lowAltitude, float highAltitude, double time);
 	std::vector<RE::TESObjectREFR*> references;
+	// Bumped whenever references, replacementNodes and replacementTextures are rebuilt; keys Replaces' memo.
+	uint64_t replacementRevision = 0;
 	std::vector<RE::BSFixedString> replacementNodes;
 	std::vector<std::string> replacementTextures;
 	float2 altitude = {};

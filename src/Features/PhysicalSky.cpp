@@ -384,6 +384,12 @@ namespace
 
 	constexpr float kSunIlluminanceSpeed = 0.1f;
 	constexpr float kMoonIlluminanceSpeed = 0.001f;
+	/** @brief Floor on a moon texture channel's mean, relative to its luminance, so a channel the texture lacks cannot blow up its gain. */
+	constexpr float kMinDiscChannelShare = 0.01f;
+	/** @brief moonDiscRadiance.w modes, matching Sky.hlsl: radiance per texture colour, weather-glare tinted, or the vanilla disc. */
+	constexpr float kDiscModeLight = 0.f;
+	constexpr float kDiscModeGlare = 1.f;
+	constexpr float kDiscModeVanilla = -1.f;
 
 	/** @brief Zeroes negative or non-finite channels of a light color, since light cannot be negative. */
 	void ClampLightColor(float3& color)
@@ -421,6 +427,14 @@ namespace
 			photometry.fullMean = *full;
 			photometry.currentMean = *current;
 		}
+	}
+
+	/** @brief Solid angle of a square sky billboard whose half-width subtends the given angle. */
+	float GetBillboardSolidAngle(float halfAngle)
+	{
+		const float halfTan = std::tan(halfAngle);
+		const float halfTanSq = halfTan * halfTan;
+		return 4.f * std::asin(halfTanSq / (1.f + halfTanSq));
 	}
 
 	/** @brief Lux control that scales all channels of a light color together, preserving its chromaticity. */
@@ -725,8 +739,9 @@ void PhysicalSky::Settings::ApplyAerosolOptics()
 bool PhysicalSky::IsActive() const
 {
 	// Astral, keep on syncs: Physical Sky runs in every pipeline, Effects 11 included. Upstream #3212 limits it to
-	// Post Processing mode, which would switch the sky off under every preset.
-	return loaded && settings.enabled && !globals::features::effects11.OwnsFeature(E11Handoff::Feature::PhysicalSky);
+	// Post Processing mode, which would switch the sky off under every preset. Interiors run only when forced on.
+	return loaded && settings.enabled && !globals::features::effects11.OwnsFeature(E11Handoff::Feature::PhysicalSky) &&
+	       (settings.forceEnableAllInteriorCells || !IsCurrentCellInterior());
 }
 
 void PhysicalSky::DrawSettings()
@@ -939,7 +954,7 @@ void PhysicalSky::SettingsCelestials()
 	const auto drawMoonIlluminance = [](float3& color) {
 		DrawIlluminanceControl(T(TKEY("moon_illuminance"), "Lunar Illuminance"), color, kMoonIlluminanceSpeed);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T(TKEY("moon_illuminance_hint"), "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, never below Sky Sync's New Moon Intensity. The visible disc brightens with it, keeping the same contrast against the ground it lights. Scales all channels together, preserving the color."));
+			ImGui::TextUnformatted(T(TKEY("moon_illuminance_hint"), "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, and the visible disc is drawn to match. The light never drops below Sky Sync's New Moon Intensity. Scales all channels together, preserving the color."));
 	};
 
 	const auto moonDiskRadiusTip = [] {
@@ -949,7 +964,7 @@ void PhysicalSky::SettingsCelestials()
 	const auto drawDiscMatchLight = [](bool& matchLight) {
 		ImGui::Checkbox(T(TKEY("moon_disc_match_light"), "Disc Matches Light Color"), &matchLight);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T(TKEY("moon_disc_match_light_hint"), "Tint the visible moon with its Light Color. Off uses the weather's moon glare color instead. The weather still sets how bright it is either way, so moons fade in fog and overcast."));
+			ImGui::TextUnformatted(T(TKEY("moon_disc_match_light_hint"), "Tint the visible moon with its Light Color. Off uses the weather's moon glare color instead. Brightness follows Lunar Illuminance either way."));
 	};
 
 	ImGui::SeparatorText(T(TKEY("masser"), "Masser"));
@@ -1307,7 +1322,7 @@ void PhysicalSky::SettingsWeatherEffects()
 		ImGui::SliderFloat(T(TKEY("lightning_intensity"), "Lightning Intensity"), &settings.lightningIntensity, 0.f, 4.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		Util::HoverTip(T(TKEY("lightning_intensity_desc"), "Controls lightning, its illumination and thunder using Physical Sky weather settings, independently of vanilla weather. A nonzero value replaces vanilla flashes and thunder; zero restores them."));
 		ImGui::DragFloat(T(TKEY("lightning_rate"), "Discharge Rate"), &settings.lightning.rate, 0.1f, 0.f, 600.f, "%.1f / min", ImGuiSliderFlags_AlwaysClamp);
-		Util::HoverTip(T(TKEY("lightning_rate_desc"), "Requested average discharge rate from Physical Sky weather settings. Discharges do not overlap, and preparing a new cloud source limits the actual frequency. Zero stops automatic discharges but keeps vanilla lightning suppressed while Lightning Intensity is nonzero."));
+		Util::HoverTip(T(TKEY("lightning_rate_desc"), "Requested average discharge rate from Physical Sky weather settings, in thunderstorm weathers only (weathers with a thunder sound). Discharges do not overlap, and preparing a new cloud source limits the actual frequency. Zero stops automatic discharges but keeps vanilla lightning suppressed while Lightning Intensity is nonzero."));
 		ImGui::DragFloat2(T(TKEY("lightning_distance"), "Discharge Distance Range"), &settings.lightning.distanceRange.x, 0.05f, 0.05f, 50.f, "%.2f km", ImGuiSliderFlags_AlwaysClamp);
 		Util::HoverTip(T(TKEY("lightning_distance_desc"), "Minimum and maximum horizontal distance from the camera. A local storm uses its own footprint within this range."));
 		ImGui::DragFloat(T(TKEY("lightning_radius"), "Luminous Cloud Radius"), &settings.lightning.radius, 10.f, 10.f, 5000.f, "%.0f m", ImGuiSliderFlags_AlwaysClamp);
@@ -2196,7 +2211,7 @@ void PhysicalSky::Reset()
 
 	auto& linearLighting = globals::features::linearLighting;
 
-	bool allGood = IsActive() && ShadersOK() && skySync.loaded && skySync.settings.Enabled && skySync.active;
+	bool allGood = IsActive() && ShadersOK() && skySync.loaded && skySync.settings.Enabled;
 
 	// check worldspace
 	bool worldspaceEnabled = false;
@@ -2222,10 +2237,12 @@ void PhysicalSky::Reset()
 				zBottom = worldspaceIt->second.zBottom;
 		}
 	}
-	bool allowForcedInterior = inInterior && settings.forceEnableAllInteriorCells;
-	allGood &= (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !menuArtOpen;
+	allGood &= (inInterior || worldspaceEnabled || settings.enableAllExteriorCells) && !menuArtOpen;
+	skySync.interiorCelestialsRequested.store(allGood && inInterior, std::memory_order_relaxed);
 
-	if (!allGood) {
+	const auto* sky = globals::game::sky;
+	const auto sunDir = allGood ? skySync.GetComputedDirection(sky, SkySync::Caster::Sun) : RE::NiPoint3{};
+	if (!allGood || sunDir.SqrLength() == 0.0f) {
 		lightning.Update(*this, worldspaceID, false);
 		if (skySync.loaded && skySync.settings.Enabled)
 			skySync.workingLightColors = std::nullopt;
@@ -2241,8 +2258,6 @@ void PhysicalSky::Reset()
 	float2 dynres = Util::ConvertToDynamic(res);
 	dynres = { floor(dynres.x), floor(dynres.y) };
 
-	const auto* sky = globals::game::sky;
-	auto sunDir = skySync.GetComputedDirection(sky, SkySync::Caster::Sun);
 	auto masserDir = skySync.GetComputedDirection(sky, SkySync::Caster::Masser);
 	auto secundaDir = skySync.GetComputedDirection(sky, SkySync::Caster::Secunda);
 
@@ -2263,6 +2278,8 @@ void PhysicalSky::Reset()
 	const bool linearLightingActive = linearLighting.IsLinearLightingActive();
 	UpdateMoonPhotometry(moonPhotometry[0], sky ? sky->masser : nullptr, linearLightingActive);
 	UpdateMoonPhotometry(moonPhotometry[1], sky ? sky->secunda : nullptr, linearLightingActive);
+	// Moonlight never drops below Sky Sync's New Moon Intensity, as the vanilla moonlight it replaces does.
+	// A moon with no direction this frame (hidden) lights nothing.
 	const float newMoonFloor = std::isfinite(skySync.settings.NewMoonIntensity) ? std::clamp(skySync.settings.NewMoonIntensity, 0.f, 1.f) : 0.f;
 	const float3 masserLight = sRGBToWorkingGamut(settings.masserColor) * std::max(moonPhotometry[0].phase, newMoonFloor);
 	const float3 secundaLight = sRGBToWorkingGamut(settings.secundaColor) * std::max(moonPhotometry[1].phase, newMoonFloor);
@@ -2284,6 +2301,7 @@ void PhysicalSky::Reset()
 		.secundaDir = { secundaDir.x, secundaDir.y, secundaDir.z },
 		.secundaColor = secundaDir.SqrLength() > 0.f ? secundaLight : float3(0.f),
 		.enabled = allGood,
+		.directionalLightEnabled = skySync.active,
 		.vanillaMix = settings.vanillaMix,
 		.zBottom = zBottom,
 		.rPlanet = settings.planetRadius / Util::Units::GAME_UNIT_TO_KM,
@@ -2329,12 +2347,13 @@ void PhysicalSky::Reset()
 	cbData.lightningColorIntensity.y = lightningColor.y;
 	cbData.lightningColorIntensity.z = lightningColor.z;
 
-	if (settings.overrideDirLight) {
+	if (settings.overrideDirLight && skySync.active) {
 		const float pbrCompensationMult = linearLighting.IsLinearLightingActive() ? 1.0f : RE::NI_PI;  // Colors should match PBR values when not using linear lighting
 		auto LightConvFn = [pbrCompensationMult](float3 color) {
 			color /= pbrCompensationMult;
 			return RE::NiColor(color.x, color.y, color.z);
 		};
+		// Sky Sync fades between bodies by their own visibility, so a hidden moon keeps its colour here
 		skySync.workingLightColors = std::array{
 			LightConvFn(cbData.sunlightColor),
 			LightConvFn(masserLight),
@@ -2368,21 +2387,29 @@ void PhysicalSky::Reset()
 		0.f  // the directional light's, blended below
 	};
 	cbData.diskBillboardScale = float4(1.f);
-	// Built once: a Settings holds maps and JSON defaults, too costly to construct every frame for two colours.
-	static const Settings defaults{};
-	const auto moonDisc = [&](const float3& lightColor, const float3& defaultColor, bool matchLight) {
-		const float lightLuminance = GetWorkingLuminance(lightColor);
-		const float defaultLuminance = GetWorkingLuminance(defaultColor);
-		if (!(lightLuminance > 0.f) || !(defaultLuminance > 0.f))
-			return float4(0.f);
-		const float gain = lightLuminance / defaultLuminance;
-		if (!matchLight)
-			return float4(0.f, 0.f, 0.f, gain);
-		const float3 tint = sRGBToWorkingGamut(lightColor / lightLuminance);
-		return float4(tint.x, tint.y, tint.z, gain);
+	// The drawn phase texture integrates to the phased light, so the disc and the moonlight always match
+	const auto discRadiance = [&](const float3& lightColor, float diskRadius, const MoonPhotometry& photometry, bool matchLight) {
+		if (GetWorkingLuminance(photometry.fullMean) <= 0.f)
+			return float4(0.f, 0.f, 0.f, kDiscModeVanilla);
+		const float3 phasedLight = lightColor * std::max(photometry.phase, newMoonFloor);
+		const float currentLuminance = GetWorkingLuminance(photometry.currentMean);
+		const float lightLuminance = GetWorkingLuminance(phasedLight);
+		// A blank phase texture draws nothing to scale, and a dark light leaves nothing to draw
+		if (currentLuminance <= 0.f || lightLuminance <= 0.f)
+			return float4(0.f, 0.f, 0.f, kDiscModeLight);
+		const float solidAngle = GetBillboardSolidAngle(diskRadius);
+		const float3 meanWorking = sRGBToWorkingGamut(photometry.currentMean);
+		if (matchLight) {
+			// Divides out the texture's mean colour, as the light colour already carries the moon's
+			const float3 radiance = sRGBToWorkingGamut(phasedLight) / (float3::Max(meanWorking, float3(currentLuminance * kMinDiscChannelShare)) * solidAngle);
+			return float4(radiance.x, radiance.y, radiance.z, kDiscModeLight);
+		}
+		// The glare is only known per vertex, so the shader divides by Y(glare * this) to normalise the tinted texture
+		const float3 meanPerLight = meanWorking * (solidAngle / lightLuminance);
+		return float4(meanPerLight.x, meanPerLight.y, meanPerLight.z, kDiscModeGlare);
 	};
-	cbData.moonDisc[0] = moonDisc(settings.masserColor, defaults.masserColor, settings.masserDiscMatchLight);
-	cbData.moonDisc[1] = moonDisc(settings.secundaColor, defaults.secundaColor, settings.secundaDiscMatchLight);
+	cbData.moonDiscRadiance[0] = discRadiance(settings.masserColor, cbData.diskAngularRadius.y, moonPhotometry[0], settings.masserDiscMatchLight);
+	cbData.moonDiscRadiance[1] = discRadiance(settings.secundaColor, cbData.diskAngularRadius.z, moonPhotometry[1], settings.secundaDiscMatchLight);
 	if (sky && sky->root) {
 		const auto& viewer = sky->root->world.translate;
 		const auto sunTan = sky->sun ? Util::GetBillboardHalfTan(sky->sun->sunBase.get(), viewer, 0.f) : 0.f;
@@ -2579,8 +2606,10 @@ void PhysicalSky::Prepass()
 		// RenderVolumetricClouds already bound the reconstructed/composited result.
 		// Do not replace it with the NDF-only trace before the sky is drawn.
 		if (texVolTr && texVolLum && (!renderVolumetricClouds || globals::features::viewAtmosphere.CompositeEnabled())) {
-			std::array<ID3D11ShaderResourceView*, 3> volSrvs = { texVolTr->srv.get(), texVolLum->srv.get(), texShadowVolume ? texShadowVolume->srv.get() : nullptr };
-			globals::d3d::context->PSSetShaderResources(32, (uint)volSrvs.size(), volSrvs.data());
+			std::array<ID3D11ShaderResourceView*, 2> volSrvs = { texVolTr->srv.get(), texVolLum->srv.get() };
+			globals::d3d::context->PSSetShaderResources(100, (uint)volSrvs.size(), volSrvs.data());
+			ID3D11ShaderResourceView* shadowVolumeSrv = texShadowVolume ? texShadowVolume->srv.get() : nullptr;
+			globals::d3d::context->PSSetShaderResources(34, 1, &shadowVolumeSrv);
 		}
 		if (texVolCubeTr && texVolCubeLum) {
 			std::array<ID3D11ShaderResourceView*, 2> volCubeSrvs = { texVolCubeTr->srv.get(), texVolCubeLum->srv.get() };

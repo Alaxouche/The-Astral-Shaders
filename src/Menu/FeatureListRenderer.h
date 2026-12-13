@@ -37,6 +37,13 @@ namespace MenuPageIds
 	inline constexpr std::string_view kFeatureIssues = kIssues;
 }
 
+/** @brief Keys of the feature list's sections that are not feature categories. */
+namespace FeatureListSections
+{
+	inline constexpr std::string_view kPinned = "__Pinned";
+	inline constexpr std::string_view kNoSettings = "No Settings";
+}
+
 /**
  * @brief Filters of the main menu's feature list, stored as a bitmask in Menu::Settings::FeatureListFilter.
  *
@@ -186,8 +193,12 @@ public:
 	/** @brief Width of a pre-release stage's badge; 0 for release features. */
 	static float MeasureStageBadge(Feature::ReleaseStage stage);
 
-	/** @brief Draws a pre-release stage's badge at the cursor, centred in rowHeight; nothing for release features. */
-	static void DrawStageBadge(Feature::ReleaseStage stage, float rowHeight);
+	/**
+	 * @brief Draws a pre-release stage's badge, centred in rowHeight; nothing for release features.
+	 * @param rowTopLeft Unset: drawn at the cursor and laid out at rowHeight. Set: drawn with this row top-left
+	 *        and laid out as one text line, so a list row keeps its height.
+	 */
+	static void DrawStageBadge(Feature::ReleaseStage stage, float rowHeight, std::optional<ImVec2> rowTopLeft = std::nullopt);
 
 	/**
 	 * @brief Which filters a feature matches, as FeatureListFilter bits (kUnloaded set when it is not loaded).

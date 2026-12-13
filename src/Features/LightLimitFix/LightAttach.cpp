@@ -28,7 +28,15 @@ namespace LightAttach
 		std::atomic<bool> installed{ false };
 		std::uintptr_t plainLightVtable = 0;
 
-		/** @brief Captures what the attach walk reads from the light and its scene node. */
+		// Per-frame counts, render thread only; rolled into lastStats on the first gated call of a new frame
+		Stats frameStats;
+		Stats lastStats;
+		std::uint64_t statsFrame = 0;
+
+		// The engine's per-frame enable skips lights dimmer than this (AE ID 187053 holds 0.05); crossing it changes the walk.
+		constexpr float kEnableFade = 0.05f;
+
+		/** @brief What the attach walk needs to match exactly: the light, its flags, whether it is lit, and both portal graphs. */
 		LightAttachGate::Signature MakeSignature(RE::ShadowSceneNode& a_node, RE::BSLight& a_light)
 		{
 			LightAttachGate::Signature signature{};
@@ -42,16 +50,26 @@ namespace LightAttach
 			RE::NiLight* niLight = a_light.light.get();
 			append(niLight);
 			if (niLight) {
-				const auto& runtime = niLight->GetLightRuntimeData();
-				append(niLight->world.translate);
-				append(runtime.radius);
-				append(runtime.fade);
 				append(niLight->GetFlags());
+				const std::uint32_t lit = niLight->GetLightRuntimeData().fade >= kEnableFade ? 1u : 0u;
+				append(lit);
 			}
-			append(a_light.worldTranslate);
 			append(a_light.portalGraph);
 			append(a_node.GetRuntimeData().portalGraph);
 			return signature;
+		}
+
+		/** @brief Where the walk's sphere test puts the light: the NiLight's world position and radius. */
+		LightAttachGate::Placement MakePlacement(RE::BSLight& a_light)
+		{
+			LightAttachGate::Placement placement{};
+			if (const RE::NiLight* niLight = a_light.light.get()) {
+				placement.position[0] = niLight->world.translate.x;
+				placement.position[1] = niLight->world.translate.y;
+				placement.position[2] = niLight->world.translate.z;
+				placement.radius = niLight->GetLightRuntimeData().radius.x;
+			}
+			return placement;
 		}
 
 		struct DynamicLightEnable
@@ -89,21 +107,35 @@ namespace LightAttach
 				bool walk;
 				{
 					const auto frame = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
+					if (frame != statsFrame) {
+						lastStats = frameStats;
+						frameStats = {};
+						statsFrame = frame;
+					}
+					++frameStats.lights;
 					const auto before = MakeSignature(*a_node, *a_light);
+					const auto placement = MakePlacement(*a_light);
 					std::lock_guard lock(trackerLock);
-					walk = tracker.ShouldWalk(a_light, before, frame, kRefreshFrames);
+					walk = tracker.ShouldWalk(a_light, before, placement, frame, kRefreshFrames);
 				}
 				if (!walk) {
 					return;
 				}
 
+				++frameStats.walked;
 				func(a_node, a_light);
 				const auto after = MakeSignature(*a_node, *a_light);
+				const auto placement = MakePlacement(*a_light);
 				std::lock_guard lock(trackerLock);
-				tracker.RecordWalk(a_light, after);
+				tracker.RecordWalk(a_light, after, placement);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+	}
+
+	Stats LastFrameStats()
+	{
+		return lastStats;
 	}
 
 	bool IsSupported()

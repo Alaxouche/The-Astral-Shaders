@@ -338,6 +338,8 @@ void GrassCollision::Update()
 
 		perFrame->Update(perFrameData);
 
+		collidingThisFrame = perFrameData.BoundingBoxCount > 0;
+		frameSeconds = perFrameData.TimeDelta;
 		UpdateCollisionTexture();
 		auto [featureData, featureDataSize] = GetFeatureBufferData(globals::state->inWorld);
 		globals::state->featureDataCB->Update(featureData, featureDataSize);
@@ -412,7 +414,7 @@ void GrassCollision::SetupResources()
 			.Height = 1024,
 			.MipLevels = 1,
 			.ArraySize = 1,
-			.Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
+			.Format = DXGI_FORMAT_R32G32B32A32_FLOAT,
 			.SampleDesc = { .Count = 1 },
 			.Usage = D3D11_USAGE_DEFAULT,
 			.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS
@@ -535,6 +537,9 @@ void GrassCollision::UpdateCollisionTexture()
 	context->VSSetShaderResources(100, ARRAYSIZE(nullVertexSrvs), nullVertexSrvs);
 
 	if (!settings.EnableGrassCollision) {
+		if (clearedWhileDisabled)
+			return;
+		clearedWhileDisabled = true;
 		CS_GPU_PASS("GrassCollision::Clear");
 		const float clearColor[4] = {};
 		for (uint textureIndex = 0; textureIndex < 2; ++textureIndex) {
@@ -543,6 +548,15 @@ void GrassCollision::UpdateCollisionTexture()
 		}
 		return;
 	}
+	clearedWhileDisabled = false;
+
+	// Nobody in the grass: once the last bend and compression have died away the whole field is at rest (zero),
+	// so the update sleeps and the vertex shader keeps reading the settled textures. Compression decays by
+	// exp(-recovery * t), under 1% after 4.6 / recovery seconds; the bend springs settle within a few seconds.
+	quietSeconds = collidingThisFrame ? 0.0f : quietSeconds + frameSeconds;
+	const float recovery = std::clamp(settings.CompressionRecovery, MIN_COMPRESSION_RECOVERY, MAX_COMPRESSION_RECOVERY);
+	if (quietSeconds > std::max(4.6f / recovery, 5.0f) + 1.0f)
+		return;
 
 	{
 		const uint outputTextureIndex = currentTextureIndex ^ 1;

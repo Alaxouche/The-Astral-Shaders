@@ -12,7 +12,7 @@ struct FoliageLighting : Feature
 		uint EnableFoliageAmbientFlip = 1;
 		float FoliageAmbientAmount = 0.25f;
 		uint EnableGrassScattering = 1;
-		uint Enable = 0;
+		uint Enable = 1;
 		uint pad[2];
 	};
 	STATIC_ASSERT_ALIGNAS_16(Settings);

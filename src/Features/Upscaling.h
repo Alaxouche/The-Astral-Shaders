@@ -23,6 +23,8 @@ private:
 	static constexpr std::string_view MOD_ID = "156952";
 
 public:
+	/** @brief Highest output frame rate Dynamic Multi-Frame Generation may be asked to target. */
+	static constexpr float kDLSSGDynamicTargetFPSMax = 360.0f;
 	// Feature interface
 	virtual inline std::string GetName() override { return "Upscaling"; }
 	virtual std::string GetDisplayName() override { return T("feature.upscaling.name", "Upscaling"); }
@@ -72,13 +74,18 @@ public:
 		// Generated frames per real frame (1=2x). Clamped at apply time to the
 		// hardware-reported DLSSGState::numFramesToGenerateMax.
 		uint dlssgFramesToGenerate = 1;
+		bool dlssgDynamic = false;
+		float dlssgDynamicTargetFPS = 0.0f;  // 0 = display refresh rate
 		bool dlssgDisableVSync = true;
 		bool dlssgWorldCameraConstants = true;
 		bool dlssgHudLessCapture = false;
+		// Loads the bundled MFG Unlocker (dashdogy, MIT) before Streamline starts, so DLSS-G and Multi Frame
+		// Generation run on RTX 20/30/40 GPUs without a separate download. Read once at device creation.
+		bool dlssgUnlocker = false;
 		uint streamlineLogLevel = 0;  // 0=Off, 1=Default, 2=Verbose
-		float sharpnessFSR = 0.0f;
+		float sharpnessFSR = 0.5f;
 		bool sharpnessEnabledDLSS = false;
-		float sharpnessDLSS = 0.0f;
+		float sharpnessDLSS = 0.1f;
 		uint presetDLSS = 0;  // 0=Default, 1=J, 2=K, 3=L, 4=M
 		// DLSS Neural Rendering (NGX Feature 18). Off by default: it needs a runtime DLL the
 		// player supplies.
@@ -86,8 +93,8 @@ public:
 		// Per-situation profiles (normal, dialogue): run, material scope and region.
 		NR::Context::Profiles neuralRenderingContexts;
 		NR::Tuning neuralRenderingTuning;
-		bool reflexLowLatencyMode = false;
-		bool reflexLowLatencyBoost = false;
+		bool reflexLowLatencyMode = true;
+		bool reflexLowLatencyBoost = true;
 		bool reflexUseMarkersToOptimize = false;
 		bool reflexUseFPSLimit = false;
 		float reflexFPSLimit = 60.0f;
@@ -142,6 +149,12 @@ public:
 	bool d3d12SwapChainActive = false;
 	// Set by Main_PostProcessing when frame-generation inputs were copied; cleared after Present.
 	bool frameGenerationPrepared = false;
+	/**
+	 * @brief Turns frame generation on or off (the Frame Generation setting) and shows a HUD notification.
+	 * Live while the frame generation swap chain exists, which the game creates at startup only when frame
+	 * generation was on; turning it on from a session that started with it off still needs a restart.
+	 */
+	void ToggleFrameGeneration();
 
 	globals::FrameBufferCache worldCameraFrame{};
 	bool worldCameraFrameValid = false;
@@ -303,6 +316,24 @@ public:
 
 	// Unified interface methods - external code should use these instead of direct access
 	void LoadUpscalingSDKs();  // Loads all SDKs at once
+
+	/** @brief How the bundled MFG Unlocker ended up this session. */
+	enum class FrameGenUnlockerState
+	{
+		kNotRequested,
+		kLoaded,
+		kAlreadyInstalled,
+		kMissing,
+		kFailed
+	};
+	FrameGenUnlockerState frameGenUnlockerState = FrameGenUnlockerState::kNotRequested;
+
+	/**
+	 * @brief Loads the bundled MFG Unlocker when the player asked for it on an NVIDIA adapter.
+	 * @details Must run before Streamline loads nvngx_dlssg, so it is called just ahead of LoadUpscalingSDKs. A copy the
+	 * player installed beside SkyrimSE.exe already holds the unlocker's per-process mutex; then nothing is loaded.
+	 */
+	void LoadFrameGenUnlocker(const DXGI_ADAPTER_DESC& a_adapterDesc);
 	HANDLE GetFrameLatencyWaitableObject() const;
 
 	// Backend interface methods
@@ -334,6 +365,8 @@ private:
 	/** @brief Frame Generation tab, with its statistics. */
 	void DrawFrameGenerationSettings();
 	/** @brief NVIDIA Reflex tab; only drawn when the adapter supports Reflex. */
+	/** @brief The bundled MFG Unlocker toggle and what it did this session. */
+	void DrawFrameGenUnlockerSettings();
 	void DrawReflexSettings();
 	/** @brief Backend Diagnostics tab: Streamline logging, DLL versions and the seam probe. */
 	void DrawBackendDiagnostics();

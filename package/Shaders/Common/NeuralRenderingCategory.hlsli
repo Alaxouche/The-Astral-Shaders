@@ -38,6 +38,40 @@ namespace NeuralRenderingCategory
 	}
 
 	/**
+	 * Code units above a category's code that carry the character light share (Radiance Cascades composite).
+	 * Below kCodeTolerance, so a code with any share still decodes as its category.
+	 */
+	static const float kShareSpan = 0.08;
+
+	/**
+	 * @brief Encodes a category id and the share of the ambient that is character light into Masks2.g.
+	 * @param category One of the category ids above; an id outside the range encodes as None.
+	 * @param characterLightShare Share of the ambient term that is the character light, 0 to 1.
+	 * @return The value to write to the green channel.
+	 */
+	float Encode(uint category, float characterLightShare)
+	{
+		return (kCodes[category < Count ? category : None] + saturate(characterLightShare) * kShareSpan) / 255.0;
+	}
+
+	/**
+	 * @brief Reads back the character light share Encode packed above the category code.
+	 * @param encoded The green channel read from Masks2.
+	 * @return The share, or 0 when the value is a blend of two codes.
+	 */
+	float CharacterLightShare(float encoded)
+	{
+		const float code = encoded * 255.0;
+		[unroll] for (uint category = None; category < Count; ++category)
+		{
+			const float offset = code - float(kCodes[category]);
+			if (abs(offset) < kCodeTolerance)
+				return saturate(offset / kShareSpan);
+		}
+		return 0.0;
+	}
+
+	/**
 	 * @brief Decodes a Masks2.g value back into a category id.
 	 * @param encoded The green channel read from Masks2.
 	 * @return The category id, or None when the value is not within kCodeTolerance of a category code.

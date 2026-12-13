@@ -13,6 +13,8 @@
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/D3D.h"
+#include "Utils/DebugSection.h"
+#include "Utils/UI.h"
 
 DynamicCubemaps::Settings DynamicCubemaps::GetCommonBufferData() const
 {
@@ -357,6 +359,8 @@ void DynamicCubemaps::UpdateCubemapCapture(bool a_reflections)
 
 	ID3D11Buffer* buffer = updateCubemapCB->CB();
 	context->CSSetConstantBuffers(0, 1, &buffer);
+	// The capture reads SharedData (b5) and FeatureData (b6): bind them rather than trust the last compute pass.
+	globals::state->BindSharedDataCS(context);
 
 	context->CSSetSamplers(0, 1, &computeSampler);
 
@@ -420,6 +424,8 @@ void DynamicCubemaps::Inferrence(bool a_reflections)
 
 	context->CSSetSamplers(0, 1, &computeSampler);
 
+	// The fill reads the ambient from SharedData (b5) and FeatureData (b6).
+	globals::state->BindSharedDataCS(context);
 	context->CSSetShader(a_reflections ? (fakeReflections ? GetComputeShaderInferrenceFakeReflections() : GetComputeShaderInferrenceReflections()) : GetComputeShaderInferrence(), nullptr, 0);
 
 	globals::profiler->BeginPass(a_reflections ? "DynamicCubemaps::InferReflections" : "DynamicCubemaps::Infer");
@@ -927,4 +933,98 @@ void DynamicCubemaps::Reset()
 		fakeReflections = true;
 	}
 }
+void DynamicCubemaps::DrawDebugSection()
+{
+	Util::DebugSection section;
+	if (!section)
+		return;
+
+	bool renderExterior = WaterReflectionCubemapFix::renderExteriorEnabled;
+	if (ImGui::Checkbox(T(TKEY("render_exterior_cubemap"), "Render Exterior Reflection Cubemap"), &renderExterior))
+		WaterReflectionCubemapFix::SetRenderExterior(renderExterior);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("render_exterior_cubemap_tooltip"), "Renders the game's reflection cubemap outdoors where no water did, and fills the directions the screen capture missed with it. Off falls back to the sky-only reflections. Not saved."));
+	}
+	ImGui::Text(T(TKEY("debug_reflections_state"), "Reflections active: %s, sky-only: %s"), activeReflections ? "1" : "0", fakeReflections ? "1" : "0");  // i18n-ignore: flag values
+
+	if (!ImGui::TreeNode(T(TKEY("debug_faces"), "Cubemap Faces")))
+		return;
+
+	const char* sources[] = {
+		T(TKEY("debug_faces_env"), "Env (filtered, read by lighting)"),
+		T(TKEY("debug_faces_env_reflections"), "Env Reflections (filtered, read by lighting)"),
+		T(TKEY("debug_faces_capture"), "Env Capture (screen accumulation)"),
+		T(TKEY("debug_faces_capture_reflections"), "Env Capture Reflections (screen accumulation)"),
+		T(TKEY("debug_faces_engine"), "Game Reflection Cubemap")
+	};
+	ImGui::Combo(T(TKEY("debug_faces_source"), "Source"), &debugFaceSource, sources, IM_ARRAYSIZE(sources));
+	ImGui::SliderInt(T(TKEY("debug_faces_mip"), "Mip"), &debugFaceMip, 0, MIPLEVELS - 1);
+	ImGui::TextDisabled("%s", T(TKEY("debug_faces_order"), "+X  -X  +Y  -Y  +Z  -Z; values above 1 clip to white."));
+
+	ID3D11Resource* source = nullptr;
+	switch (debugFaceSource) {
+	case 0:
+		source = envTexture ? envTexture->resource.get() : nullptr;
+		break;
+	case 1:
+		source = envReflectionsTexture ? envReflectionsTexture->resource.get() : nullptr;
+		break;
+	case 2:
+		source = envCaptureTexture ? envCaptureTexture->resource.get() : nullptr;
+		break;
+	case 3:
+		source = envCaptureReflectionsTexture ? envCaptureReflectionsTexture->resource.get() : nullptr;
+		break;
+	default:
+		source = globals::game::renderer ? globals::game::renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].texture : nullptr;
+		break;
+	}
+	if (!source) {
+		ImGui::TreePop();
+		return;
+	}
+
+	winrt::com_ptr<ID3D11Texture2D> sourceTexture;
+	source->QueryInterface(IID_PPV_ARGS(sourceTexture.put()));
+	if (!sourceTexture) {
+		ImGui::TreePop();
+		return;
+	}
+	D3D11_TEXTURE2D_DESC sourceDesc;
+	sourceTexture->GetDesc(&sourceDesc);
+	const std::uint32_t mip = std::min<std::uint32_t>(static_cast<std::uint32_t>(debugFaceMip), sourceDesc.MipLevels - 1);
+	const std::uint32_t size = std::max(1u, sourceDesc.Width >> mip);
+
+	// One strip per format: CopySubresourceRegion needs matching formats.
+	Texture2D*& strip = sourceDesc.Format == DXGI_FORMAT_R11G11B10_FLOAT ? debugFacesSmall : debugFacesLarge;
+	if (!strip || strip->desc.Format != sourceDesc.Format || strip->desc.Height != sourceDesc.Width) {
+		delete strip;
+		D3D11_TEXTURE2D_DESC stripDesc{};
+		stripDesc.Width = sourceDesc.Width * 6;
+		stripDesc.Height = sourceDesc.Width;
+		stripDesc.MipLevels = 1;
+		stripDesc.ArraySize = 1;
+		stripDesc.Format = sourceDesc.Format;
+		stripDesc.SampleDesc.Count = 1;
+		stripDesc.Usage = D3D11_USAGE_DEFAULT;
+		stripDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		strip = new Texture2D(stripDesc, "DynamicCubemaps::DebugFaces");
+		D3D11_SHADER_RESOURCE_VIEW_DESC stripSRV{};
+		stripSRV.Format = stripDesc.Format;
+		stripSRV.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		stripSRV.Texture2D.MipLevels = 1;
+		strip->CreateSRV(stripSRV);
+	}
+
+	auto context = globals::d3d::context;
+	for (std::uint32_t face = 0; face < 6; ++face)
+		context->CopySubresourceRegion(strip->resource.get(), 0, face * size, 0, 0, source, D3D11CalcSubresource(mip, face, sourceDesc.MipLevels), nullptr);
+
+	const float width = ImGui::GetContentRegionAvail().x;
+	const float u = static_cast<float>(size * 6) / static_cast<float>(strip->desc.Width);
+	const float v = static_cast<float>(size) / static_cast<float>(strip->desc.Height);
+	ImGui::Image(strip->srv.get(), ImVec2(width, width / 6.0f), ImVec2(0.0f, 0.0f), ImVec2(u, v));
+	ImGui::TreePop();
+}
+
 #undef I18N_KEY_PREFIX

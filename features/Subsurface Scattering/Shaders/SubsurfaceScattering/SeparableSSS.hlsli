@@ -89,6 +89,7 @@
 
 //-----------------------------------------------------------------------------
 
+#include "Common/Game.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/Random.hlsli"
 
@@ -120,16 +121,10 @@ float4 SSSSBlurCS(
 	float4 colorBlurred = colorM;
 	colorBlurred.rgb *= Kernels[kernelOffset].rgb;
 
-	// World-space width
-	float distanceToProjectionWindow = 1.0 / tan(0.5 * radians(SSSS_FOVY));
-	float scale = distanceToProjectionWindow / depthM;
-
-	// Calculate the final step to fetch the surrounding pixels:
-	float2 finalStep = scale * dir;
-	finalStep *= sssAmount;
-	finalStep *= profile.x;  // Modulate it using the profile
-	// Scale the step into DR-UV space so blur width in rendered pixels stays consistent.
-	finalStep *= FrameBuffer::DynamicResolutionParams1.xy;
+	// Game units covered by one kernel offset unit. Blur Radius scales it; the mask amount fades it out.
+	const float unitsPerKernelUnit = (SSS_KERNEL_UNIT_CM / GAME_UNIT_TO_CM) * profile.x * sssAmount;
+	// World offsets become DR-space UVs per axis, so the blur stays round whatever the aspect ratio.
+	const float2 uvPerUnit = SSSUVPerGameUnit(depthM) * FrameBuffer::DynamicResolutionParams1.xy;
 
 	// Per-pixel rotation to break separable axis-aligned banding
 	float jitter = Random::InterleavedGradientNoise(texcoord * SharedData::BufferDim.xy, SharedData::FrameCount) * Math::TAU;
@@ -137,10 +132,10 @@ float4 SSSSBlurCS(
 
 	// Accumulate the other samples:
 	for (uint i = kernelOffset + 1; i < kernelOffset + SSSS_N_SAMPLES; i++) {
-		float2 offset = Kernels[i].a * finalStep;
+		const float sampleDistance = Kernels[i].a * unitsPerKernelUnit;
 
-		// Apply randomized rotation
-		offset = mul(offset, rotationMatrix);
+		// Rotate in world units, then project, so the rotation does not skew the per-axis scale.
+		float2 offset = mul(dir * sampleDistance, rotationMatrix) * uvPerUnit;
 
 		float2 sampleCoord = texcoord + offset;
 
@@ -152,8 +147,11 @@ float4 SSSSBlurCS(
 		float depth = DepthTexture.SampleLevel(PointSampler, sampleCoord, 0).r;
 		depth = SharedData::GetScreenDepth(depth);
 
-		// If the difference in depth is huge, we lerp color back to "colorM":
-		float s = saturate(profile.y * distanceToProjectionWindow * abs(depthM - depth));
+		// A depth step beyond what a surface sloped up to ~63 degrees spans over this distance is a
+		// discontinuity (ear, nose or lip edge, another object): lerp the sample back to "colorM".
+		// Thickness sharpens the cut-off; a plain depth difference would also reject sloped skin.
+		const float allowedStep = abs(sampleDistance) * 2.0 + 0.05;
+		float s = saturate(profile.y * (abs(depthM - depth) - allowedStep) / allowedStep);
 		if (SSSGetMatchingAmount(MaskTexture.SampleLevel(PointSampler, sampleCoord, 0).xy, profileIndex) <= 1e-5)
 			s = 1.0;
 		color = lerp(color, colorM.rgb, s * s);

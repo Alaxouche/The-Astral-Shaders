@@ -18,6 +18,10 @@ bool AreVanillaCloudsHidden()
 }
 #endif
 
+#if defined(ATMOSPHERIC_OPTICS)
+#	include "AtmosphericOptics/AtmosphericOptics.hlsli"
+#endif
+
 #if defined(VSHADER)
 struct VS_INPUT
 {
@@ -450,6 +454,16 @@ PS_OUTPUT main(PS_INPUT input)
 #				endif
 	psout.Color.xyz = skyGradientColor + skyScale;
 
+#				if defined(ATMOSPHERIC_OPTICS)
+	bool opticsInSky = AtmosphericOptics::Enabled();
+#					if defined(PHYSICAL_SKY)
+	// Physical Sky draws its own dome and gets its halos after it, below
+	opticsInSky = opticsInSky && !SharedData::physSkyData.enabled;
+#					endif
+	[branch] if (opticsInSky)
+		psout.Color.xyz = AtmosphericOptics::ApplySky(psout.Color.xyz, normalize(input.WorldPosition.xyz));
+#				endif
+
 #				if defined(EFFECTS11)
 	[branch] if (SharedData::enbSettings.Enable && SharedData::enbSettings.FixBlackCrush) {
 		float3 additiveDither = max(psout.Color.xyz + noiseGrad * 0.1, 0.0);
@@ -499,10 +513,12 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 vertexColor = input.Color.xyz;
 #			if defined(PHYSICAL_SKY) && defined(TEX) && !defined(DITHER) && !defined(CLOUDS) && !defined(MOONMASK)
 	if (SharedData::physSkyData.enabled && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsMoon)) {
-		const float4 disc = SharedData::physSkyData.moonDisc[(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsSecunda) ? 1 : 0];
-		if (any(disc.rgb > 0.0))
-			vertexColor = disc.rgb * Color::RGBToLuminance(vertexColor);
-		vertexColor *= disc.w;
+		const float4 discRadiance = SharedData::physSkyData.moonDiscRadiance[(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsSecunda) ? 1 : 0];
+		// Glare mode scales the glare-tinted texture so its mean integrates to the light's illuminance; a negative mode keeps the vanilla disc
+		if (discRadiance.w == 0.0)
+			vertexColor = discRadiance.rgb;
+		else if (discRadiance.w > 0.0)
+			vertexColor /= max(Color::RGBToLuminance(discRadiance.rgb * vertexColor), 1e-6);
 	}
 #			endif
 
@@ -527,6 +543,16 @@ PS_OUTPUT main(PS_INPUT input)
 			psout.Color.xyz = SkyScattering::ShadeCloud(cloudColor, cloudTextureAlpha, cloudTextureGray, cloudTextureBrightness, viewDirection, cloudScattering) + skyScale * min(SharedData::enbSettings.CloudsIntensity, 1.0);
 		}
 	}
+#			endif
+
+#			if defined(CLOUDS) && defined(ATMOSPHERIC_OPTICS)
+	bool opticsInClouds = AtmosphericOptics::Enabled();
+#				if defined(PHYSICAL_SKY)
+	// Vanilla layers Physical Sky hides draw nothing, so they get no corona
+	opticsInClouds = opticsInClouds && !AreVanillaCloudsHidden();
+#				endif
+	[branch] if (opticsInClouds)
+		psout.Color.xyz = AtmosphericOptics::ApplyClouds(psout.Color, normalize(input.WorldPosition.xyz));
 #			endif
 #		endif
 
@@ -557,6 +583,11 @@ PS_OUTPUT main(PS_INPUT input)
 		} else if (SharedData::physSkyData.enableVolumetricClouds && (inReflection || !SharedData::PostWaterComposite))
 			skyColor = inReflection ? PhysSky::CompositeVolumetricCloudsCube(physSkyColor, skyViewDir, PhysSky::SampSv) : PhysSky::CompositeVolumetricCloudsUv(physSkyColor, physSkyScreenUV, PhysSky::SampSv);
 		psout.Color = lerp(float4(skyColor, 1.0f), psout.Color, SharedData::physSkyData.vanillaMix);
+#			if defined(ATMOSPHERIC_OPTICS)
+		// Halos scale with the sky behind them, so they sit on the physical dome in its own units
+		[branch] if (AtmosphericOptics::Enabled())
+			psout.Color.xyz = AtmosphericOptics::ApplySky(psout.Color.xyz, skyViewDir, SharedData::physSkyData.sunDir);
+#			endif
 
 #		elif defined(PS_CLOUDS)
 		float apShadow = GetPhysSkyCloudShadow(viewDir, input.Position.xy);

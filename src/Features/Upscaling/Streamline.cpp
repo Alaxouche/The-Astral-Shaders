@@ -15,6 +15,7 @@
 #include "../../Utils/NvApiDrs.h"
 #include "../Upscaling.h"
 #include "CameraReprojection.h"
+#include "DLSSGDynamic.h"
 #include "DX12SwapChain.h"
 #include "Utils/Logging.h"
 
@@ -335,6 +336,7 @@ void Streamline::PostDevice()
 				else
 					logger::info("[Streamline DX12] DLSS-G is not supported on this system; its runtime controls are disabled");
 				dlssgMaxFramesToGenerate = 1;
+				dlssgDynamicSupported = false;
 			} else {
 				logger::info("[Streamline DX12] DLSS-G runtime controls are available");
 
@@ -342,8 +344,11 @@ void Streamline::PostDevice()
 				if (SL_FAILED(result, slDLSSGGetState(viewport, state, nullptr))) {
 					logger::warn("[Streamline DX12] slDLSSGGetState failed querying numFramesToGenerateMax: {}", magic_enum::enum_name(result));
 					dlssgMaxFramesToGenerate = 1;
+					dlssgDynamicSupported = false;
 				} else {
 					dlssgMaxFramesToGenerate = std::max<uint32_t>(1, state.numFramesToGenerateMax);
+					dlssgDynamicSupported = state.bIsDynamicMFGSupported == sl::Boolean::eTrue;
+					logger::info("[Streamline DX12] DLSS-G dynamic multi-frame generation {}", dlssgDynamicSupported ? "supported" : "not supported");
 					dlssgVSyncSupported = state.bIsVsyncSupportAvailable == sl::Boolean::eTrue;
 					logger::info("[Streamline DX12] DLSS-G supports up to {}x frame generation", dlssgMaxFramesToGenerate + 1);
 					logger::info("[Streamline DX12] DLSS-G V-Sync support {} available", dlssgVSyncSupported ? "is" : "is not");
@@ -580,7 +585,7 @@ void Streamline::SetDLSSOptions(sl::ViewportHandle p_viewport, uint32_t width)
 		auto renderer = globals::game::renderer;
 		auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 		D3D11_TEXTURE2D_DESC mainDesc;
-		static_cast<ID3D11Texture2D*>(main.texture)->GetDesc(&mainDesc);
+		static_cast<ID3D11Texture2D*>(REX::W32::AsReal(main.texture))->GetDesc(&mainDesc);
 		bool isHDR = mainDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM;
 		dlssOptions.colorBuffersHDR = isHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 	}
@@ -633,7 +638,7 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp,
 	ID3D11Resource* mvec, ID3D11Resource* reactiveMask, ID3D11Resource* transparencyMask,
 	const sl::Extent& extentIn, const sl::Extent& extentOut, uint32_t outputWidth)
 {
-	// Bottle: a minimized window reports tiny extents; skip DLSS (not evaluated, like the other failures).
+	// Minimizing the window shrinks the engine's targets to 8x8, which NGX rejects (eErrorNGXFailed)
 	if (extentIn.width < 16 || extentIn.height < 16 || extentOut.width < 16 || extentOut.height < 16)
 		return false;
 
@@ -724,7 +729,7 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 
 	return EvaluateDLSS(viewport,
 		a_upscalingTexture, colorOut,
-		depthTexture.texture, a_motionVectors, a_reactiveMask, a_transparencyCompositionMask,
+		REX::W32::AsReal(depthTexture.texture), a_motionVectors, a_reactiveMask, a_transparencyCompositionMask,
 		extentIn, extentOut, (uint)screenSize.x);
 }
 
@@ -846,6 +851,11 @@ void Streamline::ConfigureDLSSG(bool enabled)
 	options.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
 	options.numFramesToGenerate = std::clamp<uint32_t>(
 		globals::features::upscaling.settings.dlssgFramesToGenerate, 1, dlssgMaxFramesToGenerate);
+	const auto& upscalingSettings = globals::features::upscaling.settings;
+	if (const auto dynamic = DLSSGDynamic::Select(enabled, dlssgDynamicSupported, upscalingSettings.dlssgDynamic, upscalingSettings.dlssgDynamicTargetFPS, Upscaling::kDLSSGDynamicTargetFPSMax); dynamic.dynamic) {
+		options.mode = sl::DLSSGMode::eDynamic;
+		options.dynamicTargetFrameRate = dynamic.targetFrameRate;
+	}
 
 	if (SL_FAILED(result, slDLSSGSetOptions(viewport, options))) {
 		static bool errorLogged = false;

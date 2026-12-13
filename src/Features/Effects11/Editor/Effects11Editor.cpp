@@ -19,7 +19,7 @@
 #include "Features/Effects11/UITree.h"
 #include "Features/Effects11/WeatherManager.h"
 #include "Features/PostProcessing.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -171,7 +171,7 @@ namespace
 		if (a_category == "IMAGEBASEDLIGHTING")
 			return { T("feature.effects11.category.imagebasedlighting", "Image Based Lighting"), T("feature.effects11.category.imagebasedlighting_desc", "Strength of image based lighting.") };
 		if (a_category == "SSAO_SSIL")
-			return { T("feature.effects11.category.ssao_ssil", "Ambient Occlusion and Indirect Lighting"), T("feature.effects11.category.ssao_ssil_desc", "Drives Screen Space GI while the preset owns it: AO and IL amounts, and whether indirect lighting is on.") };
+			return { T("feature.effects11.category.ssao_ssil", "Ambient Occlusion and Indirect Lighting"), T("feature.effects11.category.ssao_ssil_desc", "Drives Radiance Cascades GI while the preset owns it: AO and IL amounts, and whether indirect lighting is on.") };
 		if (a_category == "REFLECTION")
 			return { T("feature.effects11.category.reflection", "Reflections"), T("feature.effects11.category.reflection_desc", "Drives Screen Space Reflections while the preset owns it: strength outdoors and indoors.") };
 		if (a_category == "PARTICLE")
@@ -965,25 +965,40 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 		}
 	}
 
-	// Rain is drawn by Rain Refraction, which needs a raindrop texture from the preset or its own default
-	const auto& rainRefraction = globals::features::rainRefraction;
-	const bool usable = a_category != "RAIN" || (rainRefraction.loaded && rainRefraction.GetRaindropSRV());
+	// Rain is drawn by Real Rain, which needs a raindrop texture from the preset or its own default
+	const auto& realRain = globals::features::realRain;
+	const bool usable = a_category != "RAIN" || (realRain.loaded && realRain.GetRaindropSRV());
 	if (!usable) {
-		const std::string reason = rainRefraction.loaded ? rainRefraction.defaultRaindrops.status : T(TKEY("rain_refraction_disabled"), "Rain Refraction is disabled");
+		const std::string reason = realRain.loaded ? realRain.defaultRaindrops.status : T(TKEY("real_rain_disabled"), "Real Rain is disabled");
 		const auto unavailable = I18n::GetSingleton()->Format(TKEY("rain_unavailable"), { { "reason", reason } }, "Rain is unavailable: {reason}");
 		Util::Text::WrappedWarning("%s", unavailable.c_str());
-	} else if (a_category == "RAIN" && !rainRefraction.presetRaindrops.status.empty()) {
-		const auto fallback = I18n::GetSingleton()->Format(TKEY("rain_bundled_texture"), { { "reason", rainRefraction.presetRaindrops.status } }, "Using the bundled raindrop texture: {reason}");
+	} else if (a_category == "RAIN" && !realRain.presetRaindrops.status.empty()) {
+		const auto fallback = I18n::GetSingleton()->Format(TKEY("rain_bundled_texture"), { { "reason", realRain.presetRaindrops.status } }, "Using the bundled raindrop texture: {reason}");
 		Util::Text::WrappedInfo("%s", fallback.c_str());
 	}
 
 	if (a_category == "RAIN" && usable) {
-		auto& rainSettings = globals::features::rainRefraction.settings;
-		if (ImGui::SliderFloat(T(TKEY("rain_visibility"), "Drop Visibility"), &rainSettings.Visibility, RainRefraction::kMinVisibility, RainRefraction::kMaxVisibility, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+		auto& rainSettings = globals::features::realRain.settings;
+		if (ImGui::SliderFloat(T(TKEY("rain_visibility"), "Drop Visibility"), &rainSettings.RainVisibilityFactor, RealRain::kMinRainVisibilityFactor, RealRain::kMaxRainVisibilityFactor, "%.2f", ImGuiSliderFlags_AlwaysClamp))
 			globals::menu->MarkUnsavedChanges();
 		Util::AddTooltip(T(TKEY("rain_visibility_tip"),
-			"Exaggerates how much each drop differs from the scene behind it, so rain stands out more. 1 = physically based.\n"
+			"Multiplies Real Rain's drop visibility at every time of day, so rain stands out more or less.\n"
 			"Saved with Community Shaders' Save Settings, not with the preset."));
+	}
+
+	if (a_category == "ADAPTATION") {
+		auto& e11Settings = globals::features::effects11.settings;
+		if (ImGui::Checkbox(T(TKEY("steady_exposure"), "Steady Exposure"), &e11Settings.SteadyExposure))
+			globals::menu->MarkUnsavedChanges();
+		Util::AddTooltip(T(TKEY("steady_exposure_tip"),
+			"Stops the sun, fires and lamps from darkening the whole screen when you look at them. Exposure still follows the scene from day to night and from outside to inside.\n"
+			"Saved with Community Shaders' Save Settings, not with the preset."));
+		if (e11Settings.SteadyExposure) {
+			if (ImGui::SliderFloat(T(TKEY("steady_exposure_headroom"), "Highlight Headroom"), &e11Settings.SteadyExposureHeadroom, Effects11::kMinSteadyHeadroom, Effects11::kMaxSteadyHeadroom, "%.1f", ImGuiSliderFlags_AlwaysClamp))
+				globals::menu->MarkUnsavedChanges();
+			Util::AddTooltip(T(TKEY("steady_exposure_headroom_tip"),
+				"How much brighter than the scene's typical brightness a part of the screen may count for the exposure. Lower keeps exposure steadier around bright lights."));
+		}
 	}
 
 	if (a_category == "ENVIRONMENT") {

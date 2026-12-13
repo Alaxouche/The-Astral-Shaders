@@ -199,7 +199,8 @@ WindPermutationContribution Wind::GetPermutationContribution() const
 		settings.grassWindSensitivity,
 		settings.grassWindCompressionToBend,
 		settings.grassWindFlutterStrength,
-		settings.grassWindFlutterFrequency
+		settings.grassWindFlutterFrequency,
+		settings.grassWindMinimumHeight
 	};
 }
 

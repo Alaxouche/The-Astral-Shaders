@@ -35,13 +35,14 @@ public:
 	struct Settings
 	{
 		uint EnableCharacterLighting = true;
-		float CharacterLightingStrength = 1.0f;
+		float CharacterLightingStrength = 0.15f;
 		uint CharacterLightingHumanoidOnly = true;
+		float CharacterLightingEquipment = 0.5f;
 		int SSMode = 0;
 		int ScatterMode = kPreAndPostScatter;
 		DiffusionProfile BaseProfile{ 1.0f, 1.0f, { 0.48f, 0.41f, 0.28f }, { 0.56f, 0.56f, 0.56f } };
 		DiffusionProfile HumanProfile{ 1.0f, 1.0f, { 0.48f, 0.41f, 0.28f }, { 1.0f, 0.37f, 0.3f } };
-		uint BurleySamples = 16;
+		uint BurleySamples = 17;
 		float4 MeanFreePathBase = { 0.56f, 0.56f, 0.56f, 2.67f };
 		float4 MeanFreePathHuman = { 1.0f, 0.37f, 0.3f, 2.67f };
 		uint EnableFoliageProfile = false;
@@ -65,10 +66,10 @@ public:
 		Kernel Kernels[kProfileCount];
 		float4 Profiles[kProfileCount];
 		float4 MeanFreePath[kProfileCount];
-		float SSSS_FOVY;
+		float ProjScaleX;  // projection [0][0]
 		uint BurleySamples;
 		uint ScatterMode;
-		uint pad;
+		float ProjScaleY;  // projection [1][1]
 	};
 	STATIC_ASSERT_ALIGNAS_16(BlurCB);
 
@@ -179,6 +180,15 @@ public:
 	 * @return True when "Humanoid Races Only" is on and the owning actor's race has no FaceGen head (creatures, Falmer, draugr).
 	 */
 	bool SuppressCharacterLight(RE::BSGeometry* a_geometry) const;
+
+	/**
+	 * @brief Whether geometry without the character light flag should be drawn with it.
+	 * @param a_property Lighting property of the geometry.
+	 * @param a_geometry Geometry whose owning actor is checked.
+	 * @return True for skin-shaded parts (RaceMenu overlays, face marks), which get the full share, and for armor,
+	 *         weapons and other non-decal, non-eye parts, which get the equipment share.
+	 */
+	bool AddCharacterLight(const RE::BSLightingShaderProperty* a_property, RE::BSGeometry* a_geometry) const;
 
 	struct Hooks
 	{

@@ -5,6 +5,7 @@
 #include "Effects11/ENBHelper.h"
 #include "Effects11/Editor/Effects11Editor.h"
 #include "Effects11/EffectManager.h"
+#include "Effects11/Effects/ENBAdaptation.h"
 #include "Effects11/PresetManager.h"
 #include "Effects11/SettingManager.h"
 #include "Effects11/WeatherManager.h"
@@ -331,7 +332,11 @@ Effects11::PerFrame Effects11::GetCommonBufferData()
 	data.EnableCloudsScattering = enableEffect && settingManager.GetValue<bool>("EnableCloudsScattering", "EFFECT");
 	UpdateSkyScattering(data);
 
-	data.FireIntensity = settingManager.GetInterpolatedTimeOfDayValue("Intensity", "FIRE");
+	// Steady Exposure keeps the room bright when a fire fills part of the screen; the emitters themselves are scaled back
+	// to the brightness the preset's adaptation would show, so flames and glows keep their colour instead of clipping
+	const float emitterCompensation = ENBAdaptation::GetEmitterCompensation();
+	data.LightSpriteIntensity *= emitterCompensation;
+	data.FireIntensity = settingManager.GetInterpolatedTimeOfDayValue("Intensity", "FIRE") * emitterCompensation;
 	data.FireCurve = settingManager.GetInterpolatedTimeOfDayValue("Curve", "FIRE");
 
 	const auto fogColorFilter = settingManager.GetInterpolatedColorTimeOfDayValue("ColorFilter", "VOLUMETRICFOG");
@@ -360,7 +365,9 @@ Effects11::PerFrame Effects11::GetCommonBufferData()
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Effects11::Settings,
 	IgnorePresetParticles,
-	PBRColorPowStrength)
+	PBRColorPowStrength,
+	SteadyExposure,
+	SteadyExposureHeadroom)
 
 void Effects11::DrawSettings()
 {
@@ -371,6 +378,9 @@ void Effects11::LoadSettings(json& o_json)
 {
 	settings = o_json;
 	settings.PBRColorPowStrength = std::clamp(settings.PBRColorPowStrength, 0.0f, 1.0f);
+	if (!std::isfinite(settings.SteadyExposureHeadroom))
+		settings.SteadyExposureHeadroom = Settings{}.SteadyExposureHeadroom;
+	settings.SteadyExposureHeadroom = std::clamp(settings.SteadyExposureHeadroom, kMinSteadyHeadroom, kMaxSteadyHeadroom);
 }
 
 void Effects11::SaveSettings(json& o_json)

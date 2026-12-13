@@ -126,6 +126,12 @@ public:
 	Texture2D* deformationTextures[2] = {};
 	Texture2D* velocityTextures[2] = {};
 	uint currentTextureIndex = 0;
+	// the collision textures already hold zeros while collision is off, so they are cleared once rather than every frame
+	bool clearedWhileDisabled = false;
+	// Rest detection: seconds without any actor in the grass, and this frame's inputs, so the field sleeps once settled
+	float quietSeconds = 0.0f;
+	float frameSeconds = 0.0f;
+	bool collidingThisFrame = false;
 	winrt::com_ptr<ID3D11SamplerState> deformationSampler;
 
 	struct CapsuleHistory

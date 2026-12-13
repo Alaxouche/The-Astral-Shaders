@@ -29,7 +29,7 @@ struct LUT : PostProcessFeature
 	struct alignas(16) LUTCB
 	{
 		float3 InputMin;
-		float pad;
+		uint InputGamut;
 		float3 InputMax;
 		int LutType;
 	};

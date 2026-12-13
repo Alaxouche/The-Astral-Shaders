@@ -379,6 +379,21 @@ HRESULT DX12SwapChain::ResizeBuffers(UINT bufferCount, UINT width, UINT height, 
 		}
 	}
 
+	// Streamline uses the resize arguments verbatim when allocating its proxy textures.
+	if (useDLSSG && (!width || !height)) {
+		HWND hwnd{};
+		const HRESULT hr = swapChain->GetHwnd(&hwnd);
+		if (FAILED(hr))
+			return hr;
+		RECT client{};
+		if (!GetClientRect(hwnd, &client))
+			return HRESULT_FROM_WIN32(GetLastError());
+		if (!width)
+			width = static_cast<UINT>(std::max(1L, client.right));
+		if (!height)
+			height = static_cast<UINT>(std::max(1L, client.bottom));
+	}
+
 	// These references are to FidelityFX replacement buffers. They must not keep
 	// the old generation alive across the provider's resize, and must be refreshed
 	// before CS records another copy.
@@ -427,6 +442,18 @@ template <bool WithAntiLag2>
 HRESULT DX12SwapChain::PresentImpl(UINT SyncInterval, UINT Flags)
 {
 	auto& upscaling = globals::features::upscaling;
+	auto* ui = globals::game::ui;
+	const bool presenting = !(Flags & DXGI_PRESENT_TEST);
+	const bool worldRendered = globals::state->worldRenderedThisFrame;
+	const bool loadingScreen = presenting && !worldRendered && ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+	if (presenting && lastPresentWasLoadingScreen && worldRendered && ui) {
+		const auto fader = ui->GetMenu<RE::FaderMenu>();
+		if (fader && fader->GetRuntimeData().isActive) {
+			constexpr float black[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+			d3d11Context->ClearRenderTargetView(swapChainBufferWrapped->rtv, black);
+			upscaling.frameGenerationPrepared = false;
+		}
+	}
 
 	// Scale UI brightness BEFORE fence sync so the D3D11 UIBrightnessCS dispatch
 	// is covered by the D3D11→D3D12 fence. Without this, FidelityFX may read
@@ -561,6 +588,8 @@ HRESULT DX12SwapChain::PresentImpl(UINT SyncInterval, UINT Flags)
 		presentResult = swapChain->Present(presentSyncInterval, presentFlags);
 	}
 	DX::ThrowIfFailed(presentResult);
+	if (presenting)
+		lastPresentWasLoadingScreen = loadingScreen;
 	const double presentMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - presentStart).count();
 
 	if (useDLSSG) {

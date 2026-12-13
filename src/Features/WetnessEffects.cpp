@@ -1,4 +1,5 @@
 #include "WetnessEffects.h"
+#include "CharacterRainSurfaces.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -49,7 +50,45 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableWallRain,
 	WallRainTrailLength,
 	GrassWetnessDarkening,
-	GrassWetnessRoughness)
+	GrassWetnessRoughness,
+	EnableCharacterRainSpots,
+	CharacterSpotDensity,
+	CharacterSpotRadius,
+	CharacterSpotStrength,
+	CharacterSpotRoughness,
+	CharacterSpotNormalStrength,
+	CharacterSpotDebug,
+	CharacterCoatIntensity,
+	CharacterWetSheen,
+	CharacterRainActivityMultiplier,
+	CharacterDryTime,
+	EnableWeaponRainDrops)
+
+namespace
+{
+	/** @brief Slider and upload bounds for the character rain settings (mirrors Open Shaders). */
+	struct CharacterRainSettingLimits
+	{
+		static constexpr float kMinimumDensity = 0.0f;
+		static constexpr float kMaximumDensity = 1.0f;
+		static constexpr float kMinimumRadius = 0.2f;
+		static constexpr float kMaximumRadius = 3.0f;
+		static constexpr float kMinimumStrength = 0.0f;
+		static constexpr float kMaximumStrength = 1.0f;
+		static constexpr float kMinimumRoughness = 0.08f;
+		static constexpr float kMaximumRoughness = 0.6f;
+		static constexpr float kMinimumNormalStrength = 0.0f;
+		static constexpr float kMaximumNormalStrength = 1.0f;
+		static constexpr float kMinimumCoatIntensity = 0.0f;
+		static constexpr float kMaximumCoatIntensity = 8.0f;
+		static constexpr float kMinimumWetSheen = 0.0f;
+		static constexpr float kMaximumWetSheen = 1.0f;
+		static constexpr float kMinimumActivity = 0.25f;
+		static constexpr float kMaximumActivity = 8.0f;
+		static constexpr float kMinimumDryTime = 2.0f;
+		static constexpr float kMaximumDryTime = 60.0f;
+	};
+}
 
 bool WetnessEffects::IsRainFlowCompiled()
 {
@@ -436,6 +475,7 @@ namespace Ripples
 
 void WetnessEffects::PostPostLoad()
 {
+	CharacterRainSurfaces::Install();
 	splashesOfStormsLoaded = static_cast<bool>(GetModuleHandle(L"po3_SplashesOfStorms.dll"));
 	if (splashesOfStormsLoaded) {
 		logger::info("[{}] Splashes of Storms detected, compatibility enabled", GetName());
@@ -444,6 +484,18 @@ void WetnessEffects::PostPostLoad()
 
 	// Only hook if SoS is not loaded
 	Ripples::Install();
+}
+
+void WetnessEffects::DataLoaded()
+{
+	CharacterRainSurfaces::RegisterEvents();
+}
+
+void WetnessEffects::GameLoaded()
+{
+	characterSurfaceWetness = 0.0f;
+	characterWetnessFrame.Reset();
+	CharacterRainSurfaces::QueueLoadedActors();
 }
 
 void WetnessEffects::DrawSettings()
@@ -677,6 +729,11 @@ void WetnessEffects::DrawSettings()
 	ImGui::Spacing();
 	ImGui::Spacing();
 
+	if (ImGui::TreeNodeEx(T(TKEY("character_wetness"), "Characters"), ImGuiTreeNodeFlags_DefaultOpen)) {
+		DrawCharacterRainSettings();
+		ImGui::TreePop();
+	}
+
 	if (ImGui::TreeNodeEx(T(TKEY("advanced"), "Advanced"), ImGuiTreeNodeFlags_DefaultOpen)) {
 		ImGui::SliderFloat(T(TKEY("weather_transition_speed"), "Weather transition speed"), &settings.WeatherTransitionSpeed, 0.2f, 8.0f);
 		if (ImGui::IsItemDeactivatedAfterEdit())
@@ -690,10 +747,6 @@ void WetnessEffects::DrawSettings()
 			ImGui::Text("%s", T(TKEY("min_rain_wetness_tooltip"), "The minimum amount an object gets wet from rain."));
 		}
 
-		ImGui::SliderFloat(T(TKEY("skin_wetness"), "Skin Wetness"), &settings.SkinWetness, 0.0f, 1.0f);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("skin_wetness_tooltip"), "How wet character skin and hair get during rain."));
-		}
 		ImGui::SliderInt(T(TKEY("shore_range"), "Shore Range"), (int*)&settings.ShoreRange, 1, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			auto meters = Util::Units::GameUnitsToMeters(static_cast<float>(settings.ShoreRange));
@@ -760,6 +813,20 @@ void WetnessEffects::DrawDebugSection()
 	if (debugSettings.EnableRainOverride) {
 		ImGui::SliderFloat2(T(TKEY("rain_in_exterior"), "Rain In/Exterior"), &debugSettings.RainOverride.x, 0.0f, 1.0f);
 	}
+
+	ImGui::BeginDisabled(!settings.EnableWetnessEffects || !settings.EnableCharacterRainSpots);
+	const char* debugModes[] = {
+		T(TKEY("character_debug_shading"), "Water Shading"),
+		T(TKEY("character_debug_combined"), "Combined Coverage"),
+		T(TKEY("character_debug_static"), "Settled Beads Only"),
+		T(TKEY("character_debug_impacts"), "Arriving Drops Only"),
+		T(TKEY("character_debug_flow"), "Flowing Rivulets Only"),
+		T(TKEY("character_debug_surfaces"), "Eligible Character Surfaces"),
+		T(TKEY("character_debug_weapons"), "Held Weapon Classification")
+	};
+	static_assert(std::size(debugModes) == static_cast<std::size_t>(CharacterDebugMode::Count));
+	Util::Combo(T(TKEY("character_spot_debug"), "Water Layer Debug"), &settings.CharacterSpotDebug, debugModes);
+	ImGui::EndDisabled();
 }
 
 // =====================
@@ -1058,9 +1125,148 @@ WetnessEffects::PerFrame WetnessEffects::GetCommonBufferData() const
 	data.settings.SplashesLifetime = positive(settings.SplashesLifetime, defaults.SplashesLifetime);
 	data.settings.PuddleRadius = positive(settings.PuddleRadius, defaults.PuddleRadius);
 	data.settings.PuddleMaxAngle = positive(settings.PuddleMaxAngle, defaults.PuddleMaxAngle);
+	UpdateCharacterRainData(data);
 
 	lastPerFrame = data;
 	return data;
+}
+
+void WetnessEffects::UpdateCharacterRainData(PerFrame& a_data) const
+{
+	static constexpr auto kMaximumCharacterRainDebugMode =
+		static_cast<std::uint32_t>(CharacterDebugMode::Count) - 1u;
+	static constexpr float kMaximumCharacterFrameDeltaSeconds = 0.25f;
+
+	struct SettingRange
+	{
+		float Settings::* member;
+		float minimum;
+		float maximum;
+	};
+	static constexpr std::array<SettingRange, 9> characterRainSettingRanges{ {
+		{ &Settings::CharacterSpotDensity, CharacterRainSettingLimits::kMinimumDensity, CharacterRainSettingLimits::kMaximumDensity },
+		{ &Settings::CharacterSpotRadius, CharacterRainSettingLimits::kMinimumRadius, CharacterRainSettingLimits::kMaximumRadius },
+		{ &Settings::CharacterSpotStrength, CharacterRainSettingLimits::kMinimumStrength, CharacterRainSettingLimits::kMaximumStrength },
+		{ &Settings::CharacterSpotRoughness, CharacterRainSettingLimits::kMinimumRoughness, CharacterRainSettingLimits::kMaximumRoughness },
+		{ &Settings::CharacterSpotNormalStrength, CharacterRainSettingLimits::kMinimumNormalStrength, CharacterRainSettingLimits::kMaximumNormalStrength },
+		{ &Settings::CharacterCoatIntensity, CharacterRainSettingLimits::kMinimumCoatIntensity, CharacterRainSettingLimits::kMaximumCoatIntensity },
+		{ &Settings::CharacterWetSheen, CharacterRainSettingLimits::kMinimumWetSheen, CharacterRainSettingLimits::kMaximumWetSheen },
+		{ &Settings::CharacterRainActivityMultiplier, CharacterRainSettingLimits::kMinimumActivity, CharacterRainSettingLimits::kMaximumActivity },
+		{ &Settings::CharacterDryTime, CharacterRainSettingLimits::kMinimumDryTime, CharacterRainSettingLimits::kMaximumDryTime },
+	} };
+	const Settings defaults{};
+	for (const auto& range : characterRainSettingRanges) {
+		auto& value = a_data.settings.*range.member;
+		value = std::clamp(std::isfinite(value) ? value : defaults.*range.member, range.minimum, range.maximum);
+	}
+	a_data.settings.EnableCharacterRainSpots = settings.EnableWetnessEffects && settings.EnableCharacterRainSpots;
+	a_data.settings.EnableWeaponRainDrops = a_data.settings.EnableCharacterRainSpots && settings.EnableWeaponRainDrops;
+	a_data.settings.CharacterSpotDebug = a_data.settings.EnableCharacterRainSpots ?
+	                                         std::min(settings.CharacterSpotDebug, kMaximumCharacterRainDebugMode) :
+	                                         0u;
+	// Drops follow global wetness, not rain-particle visibility; sqrt lifts light rain so drops show early.
+	float weatherIntensity = std::sqrt(std::clamp(a_data.Wetness, 0.0f, 1.0f));
+	if (!std::isfinite(weatherIntensity))
+		weatherIntensity = 0.0f;
+
+	// The feature buffer is rebuilt several times per frame, so the retained wetness advances once per frame.
+	const std::uint32_t currentFrame = globals::state ? globals::state->frameCount : 0u;
+	const bool updateState = characterWetnessFrame.TryAdvance(currentFrame);
+
+	if (updateState && !a_data.settings.EnableCharacterRainSpots) {
+		characterSurfaceWetness = 0.0f;
+	} else if (updateState && weatherIntensity >= characterSurfaceWetness) {
+		characterSurfaceWetness = weatherIntensity;
+	} else if (updateState && (!globals::game::ui || !globals::game::ui->GameIsPaused())) {
+		const float deltaSeconds = std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, kMaximumCharacterFrameDeltaSeconds);
+		const float dryRate = 1.0f / a_data.settings.CharacterDryTime;
+		characterSurfaceWetness = std::max(weatherIntensity, characterSurfaceWetness - deltaSeconds * dryRate);
+	}
+
+	a_data.CharacterImpactIntensity = weatherIntensity;
+	a_data.CharacterRetainedWetness = characterSurfaceWetness;
+	classifyCharacterRainSurfaces = a_data.settings.EnableCharacterRainSpots && (characterSurfaceWetness > 0.0f || a_data.settings.CharacterSpotDebug);
+}
+
+void WetnessEffects::DrawCharacterRainSettings()
+{
+	ImGui::BeginDisabled(!settings.EnableWetnessEffects);
+	Util::CheckboxFlag(T(TKEY("enable_character_rain_spots"), "Enable Character Wet Drops"), settings.EnableCharacterRainSpots);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("character_rain_spots_tooltip"), "Three reflective water layers on compatible opaque skin, clothing and armor: tiny settled beads, fresh arriving drops, and long flowing rivulets. Activity follows Wetness rather than rain-particle visibility. Equipped weapons use stationary beads and a wet sheen instead of trails. All patterns remain attached to their model and require Enable Wetness."));
+	ImGui::EndDisabled();
+
+	const bool characterEffectsDisabled = !settings.EnableWetnessEffects || !settings.EnableCharacterRainSpots;
+	ImGui::BeginDisabled(characterEffectsDisabled);
+	ImGui::SliderFloat(T(TKEY("character_rain_activity"), "Drop Activity"), &settings.CharacterRainActivityMultiplier,
+		CharacterRainSettingLimits::kMinimumActivity, CharacterRainSettingLimits::kMaximumActivity, "%.2fx");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("character_rain_activity_tooltip"), "Multiplier for character-drop density and arrival rate. Reduce it for low wetness or raise it for saturated surfaces."));
+	ImGui::SliderFloat(T(TKEY("character_dry_time"), "Character Dry Time"), &settings.CharacterDryTime,
+		CharacterRainSettingLimits::kMinimumDryTime, CharacterRainSettingLimits::kMaximumDryTime, "%.0f sec");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("character_dry_time_tooltip"), "How long broad retained character sheen takes to fade after global weather wetness falls. Cover immediately suppresses localized beads, impacts, and rivulets."));
+	ImGui::EndDisabled();
+
+	ImGui::SeparatorText(T(TKEY("character_drops_trails"), "Drops & Trails"));
+	ImGui::BeginDisabled(characterEffectsDisabled);
+	ImGui::SliderFloat(T(TKEY("character_spot_density"), "Drop Density"), &settings.CharacterSpotDensity,
+		CharacterRainSettingLimits::kMinimumDensity, CharacterRainSettingLimits::kMaximumDensity, "%.2f");
+	ImGui::SliderFloat(T(TKEY("character_spot_radius"), "Drop Size"), &settings.CharacterSpotRadius,
+		CharacterRainSettingLimits::kMinimumRadius, CharacterRainSettingLimits::kMaximumRadius, "%.2f units");
+	ImGui::SliderFloat(T(TKEY("character_spot_strength"), "Drop & Trail Strength"), &settings.CharacterSpotStrength,
+		CharacterRainSettingLimits::kMinimumStrength, CharacterRainSettingLimits::kMaximumStrength, "%.2f");
+	ImGui::EndDisabled();
+
+	ImGui::SeparatorText(T(TKEY("character_surface_lighting"), "Wet Surface Lighting"));
+	ImGui::BeginDisabled(!settings.EnableWetnessEffects);
+	ImGui::SliderFloat(T(TKEY("skin_wetness"), "Skin Wetness"), &settings.SkinWetness, 0.0f, 1.0f);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("skin_wetness_tooltip"), "How wet character skin and hair get during rain."));
+	ImGui::EndDisabled();
+	ImGui::BeginDisabled(characterEffectsDisabled);
+	ImGui::SliderFloat(T(TKEY("character_coat_intensity"), "Droplet Coat / Highlight Intensity"), &settings.CharacterCoatIntensity,
+		CharacterRainSettingLimits::kMinimumCoatIntensity, CharacterRainSettingLimits::kMaximumCoatIntensity, "%.2fx");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("character_coat_intensity_tooltip"), "Controls the independent water-reflection strength on skin, clothing and armor. Dynamic Cubemaps supplies environmental reflections; direct lights and the ambient fallback work without it."));
+	ImGui::SliderFloat(T(TKEY("character_wet_sheen"), "Character Surface Wet Sheen"), &settings.CharacterWetSheen,
+		CharacterRainSettingLimits::kMinimumWetSheen, CharacterRainSettingLimits::kMaximumWetSheen, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("character_wet_sheen_tooltip"), "Adds a clear wet sheen to eligible skin, clothing and armor from retained surface water; localized beads and rivulets remain stronger."));
+	ImGui::SliderFloat(T(TKEY("character_spot_roughness"), "Water Roughness"), &settings.CharacterSpotRoughness,
+		CharacterRainSettingLimits::kMinimumRoughness, CharacterRainSettingLimits::kMaximumRoughness, "%.2f");
+	ImGui::SliderFloat(T(TKEY("character_spot_normal"), "Droplet Normal Strength"), &settings.CharacterSpotNormalStrength,
+		CharacterRainSettingLimits::kMinimumNormalStrength, CharacterRainSettingLimits::kMaximumNormalStrength, "%.2f");
+	ImGui::EndDisabled();
+
+	ImGui::SeparatorText(T(TKEY("character_equipped_weapons"), "Equipped Weapons"));
+	ImGui::BeginDisabled(characterEffectsDisabled);
+	Util::CheckboxFlag(T(TKEY("enable_weapon_rain_drops"), "Stationary Water Beads"), settings.EnableWeaponRainDrops);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("weapon_rain_drops_tooltip"), "Adds model-attached droplets and a thin wet sheen to equipped weapons. Weapon droplets never slide or form vertical trails, so bows, staves and drawn weapons remain stable at any orientation."));
+	ImGui::EndDisabled();
+
+	ImGui::Spacing();
+	if (Util::Button(T(TKEY("character_restore_defaults"), "Restore Character Wet Defaults")))
+		RestoreCharacterRainDefaults();
+}
+
+void WetnessEffects::RestoreCharacterRainDefaults()
+{
+	const Settings defaults{};
+	settings.SkinWetness = defaults.SkinWetness;
+	settings.EnableCharacterRainSpots = defaults.EnableCharacterRainSpots;
+	settings.CharacterSpotDensity = defaults.CharacterSpotDensity;
+	settings.CharacterSpotRadius = defaults.CharacterSpotRadius;
+	settings.CharacterSpotStrength = defaults.CharacterSpotStrength;
+	settings.CharacterSpotRoughness = defaults.CharacterSpotRoughness;
+	settings.CharacterSpotNormalStrength = defaults.CharacterSpotNormalStrength;
+	settings.CharacterSpotDebug = defaults.CharacterSpotDebug;
+	settings.CharacterCoatIntensity = defaults.CharacterCoatIntensity;
+	settings.CharacterWetSheen = defaults.CharacterWetSheen;
+	settings.CharacterRainActivityMultiplier = defaults.CharacterRainActivityMultiplier;
+	settings.CharacterDryTime = defaults.CharacterDryTime;
+	settings.EnableWeaponRainDrops = defaults.EnableWeaponRainDrops;
 }
 
 bool WetnessEffects::IsDry(RE::BSRenderPass* a_pass, uint32_t a_descriptor) const
@@ -1138,6 +1344,8 @@ void WetnessEffects::SaveSettings(json& o_json)
 void WetnessEffects::RestoreDefaultSettings()
 {
 	settings = {};
+	characterSurfaceWetness = 0.0f;
+	characterWetnessFrame.Reset();
 	climatePreset = defaultPreset;
 
 	// Apply the default climate preset to ensure settings reflect the preset values

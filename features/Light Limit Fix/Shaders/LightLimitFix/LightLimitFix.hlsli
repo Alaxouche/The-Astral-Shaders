@@ -141,9 +141,43 @@ namespace LightLimitFix
 		return shadow;
 	}
 
+	// Blocker search radius and widest penumbra, in paraboloid UV (about a quarter of the angle in radians).
+	static const float LocalShadowSoftSearchRadius = 0.012;
+	static const float LocalShadowSoftMaxRadius = 0.03;
+	static const float LocalShadowParaboloidUVPerRadian = 0.25;
+
+	// PCF radius for a contact-hardened paraboloid shadow edge: the stock radius at the caster, wider the farther the
+	// receiver lies behind the average blocker, in proportion to the light's source radius (sourceRadiusNorm, a fraction
+	// of the shadow range). Falls back to the stock radius when the search finds no blocker. Mirrors open-shaders'
+	// GetParaboloidSoftRadius on the cached slice layout.
+	float GetLocalShadowSoftRadius(Texture2DArray<float> shadowMaps, SamplerState samp, uint slice, float2 uv, float receiverDepth, float2x2 rotationMatrix, float2 clampMin, float2 clampMax,
+		float sourceRadiusNorm, float radiusUV, bool omni, bool lowerHalf, float rimRadius)
+	{
+		float blockerSum = 0.0;
+		float blockerCount = 0.0;
+		[loop] for (uint i = 0; i < 8; i++)
+		{
+			float2 tapUV = ClampToParaboloidRim(uv + mul(Random::SpiralSampleOffsets8[i], rotationMatrix) * LocalShadowSoftSearchRadius, omni, lowerHalf, rimRadius);
+			float4 depths = shadowMaps.GatherRed(samp, float3(clamp(tapUV, clampMin, clampMax), slice));
+			float4 blocks = float4(depths < receiverDepth);
+			blockerSum += dot(depths, blocks);
+			blockerCount += dot(blocks, 1.0);
+		}
+		float radius = radiusUV;
+		[branch] if (blockerCount >= 1.0)
+		{
+			const float blockerDepth = max(blockerSum / blockerCount, 1e-4);
+			const float penumbraAngle = SharedData::lightLimitFixSettings.LocalShadowSoftness * sourceRadiusNorm * (receiverDepth - blockerDepth) / (blockerDepth * max(receiverDepth, 1e-4));
+			radius = clamp(penumbraAngle * LocalShadowParaboloidUVPerRadian, radiusUV, max(LocalShadowSoftMaxRadius, radiusUV));
+		}
+		return radius;
+	}
+
 	// position is relative to eyePosition; each cached projection is relative to its own Origin.
 	// Shadow behind a hemisphere light; Skyrim's vanilla mask leaves it lit.
-	float GetLocalShadow(Texture2DArray<float> shadowMaps, SamplerState samp, LocalShadowData data, uint slice, float3 position, float3 eyePosition, float3 towardLight, bool skinnedReceiver, float noise, float texel, uint sampleCount, float radiusUV, float backHalfShadow = 1.0)
+	// sourceRadius is the light's source radius in game units; above 0 it widens the paraboloid filter with the
+	// receiver-to-blocker distance (see GetLocalShadowSoftRadius). Spot shadows keep the fixed radius.
+	float GetLocalShadow(Texture2DArray<float> shadowMaps, SamplerState samp, LocalShadowData data, uint slice, float3 position, float3 eyePosition, float3 towardLight, bool skinnedReceiver, float noise, float texel, uint sampleCount, float radiusUV, float backHalfShadow = 1.0, float sourceRadius = 0.0)
 	{
 		float rawShadow = 1.0;
 		float fade = 0.0;
@@ -193,7 +227,11 @@ namespace LightLimitFix
 					}
 
 					float receiverDepth = saturate(length(positionLS.xyz) / data.Params.y) - data.Params.z;
-					rawShadow = SampleLocalShadowPCF(shadowMaps, samp, slice, uv, receiverDepth, noise, clampMin, clampMax, texel, sampleCount, radiusUV, true, omni, lowerHalf);
+					float filterRadius = radiusUV;
+					[branch] if (sourceRadius > 0.0 && SharedData::lightLimitFixSettings.LocalShadowSoftness > 0.0 && sampleCount > 1)
+						filterRadius = GetLocalShadowSoftRadius(shadowMaps, samp, slice, uv, receiverDepth, GetShadowRotationMatrix(noise), clampMin, clampMax,
+							sourceRadius / data.Params.y, radiusUV, omni, lowerHalf, 1.0 - (omni ? 4.0 : 2.0) * texel);
+					rawShadow = SampleLocalShadowPCF(shadowMaps, samp, slice, uv, receiverDepth, noise, clampMin, clampMax, texel, sampleCount, filterRadius, true, omni, lowerHalf);
 				}
 				else
 				{
@@ -205,10 +243,10 @@ namespace LightLimitFix
 		return lerp(1.0, rawShadow, fade);
 	}
 
-	float GetLocalShadow(SamplerState samp, uint slice, float3 position, float3 eyePosition, float3 towardLight, bool skinnedReceiver, float noise, float backHalfShadow = 1.0)
+	float GetLocalShadow(SamplerState samp, uint slice, float3 position, float3 eyePosition, float3 towardLight, bool skinnedReceiver, float noise, float backHalfShadow = 1.0, float sourceRadius = 0.0)
 	{
 		return GetLocalShadow(LocalShadowMaps, samp, LocalShadows[slice], slice, position, eyePosition, towardLight, skinnedReceiver, noise,
-			SharedData::lightLimitFixSettings.LocalShadowTexelSize, SharedData::lightLimitFixSettings.LocalShadowSamples, SharedData::lightLimitFixSettings.LocalShadowFilterRadius, backHalfShadow);
+			SharedData::lightLimitFixSettings.LocalShadowTexelSize, SharedData::lightLimitFixSettings.LocalShadowSamples, SharedData::lightLimitFixSettings.LocalShadowFilterRadius, backHalfShadow, sourceRadius);
 	}
 
 	// The first-person viewmodel renders in a compressed depth range below this linearized

@@ -121,6 +121,8 @@ namespace ProfilerCpu
 			std::mutex mutex;
 			std::array<Slot, kMaxCounters> slots;
 			std::atomic<uint32_t> count{ 0 };
+			// Per-scope draw tallies; the last row holds draws made outside every scope. Render thread only.
+			std::array<std::array<uint32_t, kMaxDrawKinds>, kMaxCounters + 1> draws{};
 		};
 
 		Registry& GetRegistry()
@@ -175,6 +177,32 @@ namespace ProfilerCpu
 	{
 		auto* profiler = globals::profiler;
 		return profiler && profiler->IsActive();
+	}
+
+	void NoteDraw(uint32_t a_kind)
+	{
+		if (a_kind >= kMaxDrawKinds)
+			return;
+		const uint32_t row = innermost ? innermost->id : kMaxCounters;
+		GetRegistry().draws[row][a_kind]++;
+	}
+
+	void DrainDraws(const std::function<void(std::string_view, uint32_t, uint32_t)>& a_visit)
+	{
+		auto& registry = GetRegistry();
+		const uint32_t count = registry.count.load(std::memory_order_acquire);
+		for (uint32_t row = 0; row <= kMaxCounters; row++) {
+			if (row >= count && row != kMaxCounters)
+				continue;
+			const std::string_view name = row == kMaxCounters ? std::string_view{} : std::string_view(registry.slots[row].name);
+			for (uint32_t kind = 0; kind < kMaxDrawKinds; kind++) {
+				auto& draws = registry.draws[row][kind];
+				if (draws) {
+					a_visit(name, kind, draws);
+					draws = 0;
+				}
+			}
+		}
 	}
 
 	void NoteChildTicks(int64_t ticks)

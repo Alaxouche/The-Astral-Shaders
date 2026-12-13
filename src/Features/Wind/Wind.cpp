@@ -35,28 +35,62 @@ namespace
 
 	constexpr auto kTreeBendDescriptor = static_cast<uint32_t>(State::ExtraShaderDescriptors::TreeBend);
 
-	bool IsExplicitTrunkGeometry(const RE::BSGeometry* a_geometry)
-	{
-		if (!a_geometry)
-			return false;
+	// PerShader values in force before the current bending tree draw (render thread), restored by EndTreeBend
+	State::PermutationCB treeBendSaved{};
 
-		const char* geometryName = a_geometry->name.c_str();
-		return geometryName && (std::strcmp(geometryName, "trunk") == 0 || std::strncmp(geometryName, "OS_TRUNK", 8) == 0);
+	enum class TreeName : uint8_t
+	{
+		None,
+		Trunk,
+		Leaves
+	};
+
+	TreeName ClassifyTreeName(const char* a_name)
+	{
+		if (std::strcmp(a_name, "trunk") == 0 || std::strncmp(a_name, "OS_TRUNK", 8) == 0)
+			return TreeName::Trunk;
+		if (std::strcmp(a_name, "leaves") == 0)
+			return TreeName::Leaves;
+		return TreeName::None;
 	}
 
-	bool IsExplicitTreeLeavesGeometry(const RE::BSGeometry* a_geometry)
-	{
-		if (!a_geometry)
-			return false;
-
-		const char* geometryName = a_geometry->name.c_str();
-		return geometryName && std::strcmp(geometryName, "leaves") == 0 &&
-		       netimmerse_cast<RE::BSLeafAnimNode*>(a_geometry->parent);
-	}
-
+	/**
+	 * Trunks are named "trunk" or "OS_TRUNK*", leaves "leaves" under a BSLeafAnimNode. Runs on every
+	 * Lighting and Utility draw, where reading the name string is usually a cache miss: geometry names
+	 * are interned BSFixedStrings, so the class is memoised per string pointer on each thread and the
+	 * memo cleared every frame, before a released pool entry could be reused for another name.
+	 */
 	bool IsTreeGeometry(const RE::BSGeometry* a_geometry)
 	{
-		return IsExplicitTrunkGeometry(a_geometry) || IsExplicitTreeLeavesGeometry(a_geometry);
+		if (!a_geometry)
+			return false;
+		const char* name = a_geometry->name.c_str();
+		if (!name)
+			return false;
+
+		struct NameMemo
+		{
+			uint32_t frame = ~0u;
+			ankerl::unordered_dense::map<const char*, TreeName> names;
+		};
+		thread_local NameMemo memo;
+		const uint32_t frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0u;
+		if (memo.frame != frame) {
+			memo.frame = frame;
+			memo.names.clear();
+		}
+		auto [entry, inserted] = memo.names.try_emplace(name, TreeName::None);
+		if (inserted)
+			entry->second = ClassifyTreeName(name);
+
+		switch (entry->second) {
+		case TreeName::Trunk:
+			return true;
+		case TreeName::Leaves:
+			return netimmerse_cast<RE::BSLeafAnimNode*>(a_geometry->parent) != nullptr;
+		default:
+			return false;
+		}
 	}
 
 	bool SupportsTreeBend(const RE::BSShader& a_shader, uint32_t a_vertexDescriptor)
@@ -77,16 +111,6 @@ namespace
 		if (a_pass.shader && a_pass.shader->shaderType == RE::BSShader::Type::Lighting && a_pass.passEnum >= kLightingTechniqueStart)
 			return a_pass.passEnum - kLightingTechniqueStart;
 		return a_pass.passEnum;
-	}
-
-	bool IsTreeRenderPass(const RE::BSRenderPass* a_pass)
-	{
-		if (!a_pass || !a_pass->shader || !a_pass->geometry)
-			return false;
-
-		const auto shaderType = a_pass->shader->shaderType.get();
-		return (shaderType == RE::BSShader::Type::Lighting || shaderType == RE::BSShader::Type::Utility) &&
-		       IsTreeGeometry(a_pass->geometry);
 	}
 }
 
@@ -212,7 +236,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	grassWindFlutterFrequency,
 	grassWindFlutterGustInfluence,
 	grassWindFlutterWaveScale,
-	grassWindFlutterAmplitudeResponse)
+	grassWindFlutterAmplitudeResponse,
+	grassWindMinimumHeight)
 
 void Wind::SetTreeWindTestEnabled(bool a_enabled)
 {
@@ -314,25 +339,28 @@ void Wind::SetupResources()
 
 bool Wind::IsTreeBendRenderPass(const RE::BSRenderPass* a_pass) const
 {
-	if (!loaded || !settings.enableTrunkBend || !IsTreeRenderPass(a_pass) ||
+	// Runs on every Lighting and Utility draw: the shader and technique tests read the pass itself, so they go
+	// before the geometry name, whose string is usually a cache miss. SupportsTreeBend admits only Lighting
+	// and Utility shaders.
+	if (!loaded || !settings.enableTrunkBend || !a_pass || !a_pass->shader || !a_pass->geometry ||
 		!SupportsTreeBend(*a_pass->shader, GetRenderPassVertexDescriptor(*a_pass)))
 		return false;
 
-	return true;
+	return IsTreeGeometry(a_pass->geometry);
 }
 
-std::function<void()> Wind::OnRenderPassBegin(const RE::BSRenderPass* a_pass)
+bool Wind::BeginTreeBend(const RE::BSRenderPass* a_pass)
 {
 	auto* state = globals::state;
 	if (!state || !IsTreeBendRenderPass(a_pass))
-		return nullptr;
+		return false;
 
 	auto& permutationData = state->permutationData;
-	const auto previous = permutationData;
+	treeBendSaved = permutationData;
 
 	const auto sensitivities = TreeWindPatcher::GetSensitivities(a_pass->geometry);
 	if (!sensitivities.bendEnabled)
-		return nullptr;
+		return false;
 	permutationData.ExtraShaderDescriptor |= kTreeBendDescriptor;
 	permutationData.TreeBendModelSensitivity = sensitivities.bend;
 	permutationData.TreeLeafModelSensitivity = sensitivities.leafAmbient;
@@ -360,24 +388,31 @@ std::function<void()> Wind::OnRenderPassBegin(const RE::BSRenderPass* a_pass)
 	state->UpdatePermutationBuffer();
 	state->BindVertexPermutationData(a_pass->shader);
 
-	return [state, previous]() {
-		state->permutationData.ExtraShaderDescriptor = previous.ExtraShaderDescriptor;
-		state->permutationData.TreeBendModelSensitivity = previous.TreeBendModelSensitivity;
-		state->permutationData.TreeLeafModelSensitivity = previous.TreeLeafModelSensitivity;
-		state->permutationData.TreeWindUpperBendRange = previous.TreeWindUpperBendRange;
-		state->permutationData.TreeWindMaximumDisplacementPercent = previous.TreeWindMaximumDisplacementPercent;
-		state->permutationData.TreeWindBoundsBase = previous.TreeWindBoundsBase;
-		state->permutationData.TreeWindBoundsHeight = previous.TreeWindBoundsHeight;
-		state->permutationData.TreeWindProbeBase = previous.TreeWindProbeBase;
-		state->permutationData.TreeWindProbeTop = previous.TreeWindProbeTop;
-		state->permutationData.TreeWindTrunkGustInfluence = previous.TreeWindTrunkGustInfluence;
-		state->permutationData.TreeLeafGustInfluence = previous.TreeLeafGustInfluence;
-		state->permutationData.TreeTransientWindInfluence = previous.TreeTransientWindInfluence;
-		state->permutationData.TreeLeafTransientWindInfluence = previous.TreeLeafTransientWindInfluence;
-		state->permutationData.TreeLeafTransientFlutterMaximum = previous.TreeLeafTransientFlutterMaximum;
-		state->permutationData.TreeTransientMaximumBendMultiplier = previous.TreeTransientMaximumBendMultiplier;
-		state->UpdatePermutationBuffer();
-	};
+	return true;
+}
+
+void Wind::EndTreeBend()
+{
+	auto* state = globals::state;
+	if (!state)
+		return;
+	const auto& previous = treeBendSaved;
+	state->permutationData.ExtraShaderDescriptor = previous.ExtraShaderDescriptor;
+	state->permutationData.TreeBendModelSensitivity = previous.TreeBendModelSensitivity;
+	state->permutationData.TreeLeafModelSensitivity = previous.TreeLeafModelSensitivity;
+	state->permutationData.TreeWindUpperBendRange = previous.TreeWindUpperBendRange;
+	state->permutationData.TreeWindMaximumDisplacementPercent = previous.TreeWindMaximumDisplacementPercent;
+	state->permutationData.TreeWindBoundsBase = previous.TreeWindBoundsBase;
+	state->permutationData.TreeWindBoundsHeight = previous.TreeWindBoundsHeight;
+	state->permutationData.TreeWindProbeBase = previous.TreeWindProbeBase;
+	state->permutationData.TreeWindProbeTop = previous.TreeWindProbeTop;
+	state->permutationData.TreeWindTrunkGustInfluence = previous.TreeWindTrunkGustInfluence;
+	state->permutationData.TreeLeafGustInfluence = previous.TreeLeafGustInfluence;
+	state->permutationData.TreeTransientWindInfluence = previous.TreeTransientWindInfluence;
+	state->permutationData.TreeLeafTransientWindInfluence = previous.TreeLeafTransientWindInfluence;
+	state->permutationData.TreeLeafTransientFlutterMaximum = previous.TreeLeafTransientFlutterMaximum;
+	state->permutationData.TreeTransientMaximumBendMultiplier = previous.TreeTransientMaximumBendMultiplier;
+	state->UpdatePermutationBuffer();
 }
 
 Wind::PerFrameData Wind::GetCommonBufferData() const
@@ -391,9 +426,9 @@ Wind::PerFrameData Wind::GetCommonBufferData() const
 
 namespace
 {
-	// Open Shaders runs OnRenderPassBegin from its render pass hook; here BSLightingShader and BSUtilityShader
+	// Open Shaders sets the tree bend from its render pass hook; here BSLightingShader and BSUtilityShader
 	// SetupGeometry start the bend and RestoreGeometry ends it, around the same draw.
-	std::function<void()> pendingTreeBendRestore;
+	bool treeBendPending = false;
 
 	template <RE::BSShader::Type Type>
 	struct TreeBend_SetupGeometry
@@ -401,9 +436,9 @@ namespace
 		static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, uint32_t a_renderFlags)
 		{
 			func(a_shader, a_pass, a_renderFlags);
-			if (pendingTreeBendRestore)
-				std::exchange(pendingTreeBendRestore, nullptr)();
-			pendingTreeBendRestore = globals::features::wind.OnRenderPassBegin(a_pass);
+			if (std::exchange(treeBendPending, false))
+				globals::features::wind.EndTreeBend();
+			treeBendPending = globals::features::wind.BeginTreeBend(a_pass);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -413,8 +448,8 @@ namespace
 	{
 		static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, uint32_t a_renderFlags)
 		{
-			if (pendingTreeBendRestore)
-				std::exchange(pendingTreeBendRestore, nullptr)();
+			if (std::exchange(treeBendPending, false))
+				globals::features::wind.EndTreeBend();
 			func(a_shader, a_pass, a_renderFlags);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Utils/FrameLatch.h"
+
 #include "Buffer.h"
 
 #pragma warning(push)
@@ -82,6 +84,33 @@ public:
 		float GrassWetnessDarkening = 0.3f;
 		// Roughness rain pulls grass towards (Open Shaders grass wet roughness).
 		float GrassWetnessRoughness = 0.12f;
+
+		// Character rain spots (Open Shaders): water beads, fresh drops and rivulets on actors and held weapons.
+		uint EnableCharacterRainSpots = true;
+		float CharacterSpotDensity = 1.0f;
+		float CharacterSpotRadius = 0.75f;
+		float CharacterSpotStrength = 1.0f;
+		float CharacterSpotRoughness = 0.1f;
+		float CharacterSpotNormalStrength = 0.75f;
+		uint CharacterSpotDebug = 0;
+		float CharacterCoatIntensity = 5.0f;
+		float CharacterWetSheen = 0.55f;
+		float CharacterRainActivityMultiplier = 2.5f;
+		float CharacterDryTime = 10.0f;
+		uint EnableWeaponRainDrops = true;
+	};
+
+	/** @brief Stable debug-mode ordering shared by the character-rain UI and frame upload. */
+	enum class CharacterDebugMode : std::uint32_t
+	{
+		Shading,
+		Combined,
+		Settled,
+		Impacts,
+		Flow,
+		Surfaces,
+		Weapons,
+		Count
 	};
 
 	struct alignas(16) PerFrame
@@ -92,14 +121,16 @@ public:
 		float Wetness;
 		float PuddleWetness;
 		Settings settings;
-		uint pad0;
+		float CharacterImpactIntensity;
+		float CharacterRetainedWetness;
+		float TailPadding[3]{};
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 	bool rainFlowLatched = false;
 	bool rainFlowAtBoot = false;
-	static_assert(sizeof(Settings) == 156);
+	static_assert(sizeof(Settings) == 204);
 	static_assert(offsetof(PerFrame, settings) == 80);
-	static_assert(sizeof(PerFrame) == 240);
+	static_assert(sizeof(PerFrame) == 304);
 
 	struct DebugSettings
 	{
@@ -148,6 +179,10 @@ public:
 	virtual void Prepass() override;
 	/** @brief Detects Splashes of Storms mod presence for compatibility handling. */
 	virtual void PostPostLoad() override;
+	/** @brief Registers the actor events that tag character rain surfaces. */
+	virtual void DataLoaded() override;
+	/** @brief Clears retained character wetness and queues the loaded actors for tagging. */
+	virtual void GameLoaded() override;
 
 	/** @brief Draws the ImGui settings panel for wetness effects configuration. */
 	virtual void DrawSettings() override;
@@ -205,9 +240,27 @@ public:
 	bool DoesCurrentSettingsMatchPreset(ClimatePreset preset) const;
 	/** @brief Detects which climate preset matches the current settings, if any. */
 	void DetectCurrentPreset();
+	/** @brief Returns whether render-pass geometry needs character rain surface classification. */
+	bool ShouldClassifyCharacterRainSurfaces() const
+	{
+		return loaded && classifyCharacterRainSurfaces;
+	}
 
 private:
 	void DrawWeatherAnalysis() const;
+
+	/** @brief Draws the character rain spot and wetness settings. */
+	void DrawCharacterRainSettings();
+
+	/** @brief Restores character rain settings to their default values. */
+	void RestoreCharacterRainDefaults();
+
+	/** @brief Updates character rain parameters for the current frame. */
+	void UpdateCharacterRainData(PerFrame& a_data) const;
+
+	mutable float characterSurfaceWetness = 0.0f;
+	mutable bool classifyCharacterRainSurfaces = false;
+	mutable Util::FrameLatch characterWetnessFrame;
 
 	size_t rainTimer = 0;  // microseconds; size_t for precision
 	bool splashesOfStormsLoaded = false;

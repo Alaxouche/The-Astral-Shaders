@@ -20,8 +20,10 @@
 
 #include "Features/DetailMaps.h"
 #include "Features/DynamicCubemaps.h"
+#include "Features/EyeShading.h"
 #include "Features/LandscapeSeams.h"
 #include "Features/LightLimitFix.h"
+#include "Features/MeshQuality.h"
 #include "Features/RenderDoc.h"
 #include "Features/RemoteControl.h"
 #include "Features/ReverseZ.h"
@@ -204,7 +206,9 @@ namespace SIE
 				}
 			}
 			if ((descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::LandscapeSeams)) != 0) {
-				defines[lastIndex++] = { "LANDSCAPE_SEAMS", nullptr };
+				const auto technique = ShaderCache::GetLightingTechnique(descriptor);
+				const bool eye = technique == ShaderCache::LightingShaderTechniques::Envmap || technique == ShaderCache::LightingShaderTechniques::Eye;
+				defines[lastIndex++] = { eye ? "EYE_SHADING" : "LANDSCAPE_SEAMS", nullptr };
 			}
 			if ((descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::Reflections)) != 0) {
 				defines[lastIndex++] = { "CUBEMAP_REFLECTIONS", nullptr };
@@ -673,6 +677,10 @@ namespace SIE
 			}
 			if (descriptor & static_cast<uint32_t>(AlphaTest)) {
 				defines[lastIndex++] = { "ALPHA_TEST", nullptr };
+				auto& meshQuality = globals::features::meshQuality;
+				if (meshQuality.loaded) {
+					defines[lastIndex++] = { meshQuality.GetShaderDefineName().data(), nullptr };
+				}
 			}
 
 			if (descriptor & static_cast<uint32_t>(LodLandscape)) {
@@ -1418,7 +1426,7 @@ namespace SIE
 							GetVariableIndex(shaderClass, shader, varDesc.Name);
 						const bool variableFound = variableIndex != -1;
 						if (variableFound) {
-							constantOffsets[variableIndex] = (int8_t)(varDesc.StartOffset / 4);
+							constantOffsets[variableIndex] = static_cast<int8_t>(varDesc.StartOffset / 4);
 						} else {
 							logger::trace("Unknown variable name {} in {} shader {}::{:X}",
 								varDesc.Name, magic_enum::enum_name(shaderClass),
@@ -1593,7 +1601,7 @@ namespace SIE
 
 			// compile shaders — match Utils/D3D.cpp CompileShader flag policy (strictness, optional toggles, validation).
 			winrt::com_ptr<ID3DBlob> errorBlob;
-			uint32_t flags = !debugCompile ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : D3DCOMPILE_DEBUG;
+			uint32_t flags = !debugCompile ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : Util::ShaderCompileFlags::kDebugCompile;
 			if (globals::state->enablePartialPrecision.load(std::memory_order_relaxed)) {
 				flags |= D3DCOMPILE_PARTIAL_PRECISION;
 			}
@@ -1601,7 +1609,8 @@ namespace SIE
 				flags |= D3DCOMPILE_AVOID_FLOW_CONTROL;
 			}
 			if (Util::ShaderCompileFlags::SkipsOptimization(
-					shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Lighting, debugCompile,
+					shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Lighting,
+					shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Effect, debugCompile,
 					(flags & D3DCOMPILE_PARTIAL_PRECISION) != 0, (flags & D3DCOMPILE_AVOID_FLOW_CONTROL) != 0)) {
 				flags = (flags & ~D3DCOMPILE_OPTIMIZATION_LEVEL3) | D3DCOMPILE_SKIP_OPTIMIZATION;
 			}
@@ -1621,6 +1630,11 @@ namespace SIE
 					logger::debug("Loaded shader from {}", Util::WStringToString(diskEntry->GetPath()));
 					cache.AddCompletedShader(shaderClass, shader, descriptor, diskBlob, /*fromDisk=*/true, diskEntry->GetPath());
 					return diskBlob;
+				}
+				if (auto sameBlob = diskEntry->LoadSameSource()) {
+					logger::debug("Shared the compile of an identical permutation for {}", Util::WStringToString(diskEntry->GetPath()));
+					cache.AddCompletedShader(shaderClass, shader, descriptor, sameBlob, /*fromDisk=*/true, diskEntry->GetPath());
+					return sameBlob;
 				}
 			}
 			logger::debug("Compiling {} {}:{}:{:X} to {}", pathString, magic_enum::enum_name(type), magic_enum::enum_name(shaderClass), descriptor, MergeDefinesString(defines));
@@ -1722,7 +1736,7 @@ namespace SIE
 					descriptor);
 			} else {
 				std::array<size_t, 3> bufferSizes = { 0, 0, 0 };
-				std::fill(newShader->constantTable.begin(), newShader->constantTable.end(), static_cast<uint8_t>(0));
+				std::fill(newShader->constantTable.begin(), newShader->constantTable.end(), static_cast<int8_t>(0));
 				ReflectConstantBuffers(*reflector.get(), bufferSizes, newShader->constantTable, newShader->vertexDesc,
 					ShaderClass::Vertex, descriptor, shader);
 				if (bufferSizes[0] != 0) {
@@ -1773,7 +1787,7 @@ namespace SIE
 					descriptor);
 			} else {
 				std::array<size_t, 3> bufferSizes = { 0, 0, 0 };
-				std::ranges::fill(newShader->constantTable, (int8_t)0);
+				std::ranges::fill(newShader->constantTable, int8_t{ 0 });
 				uint64_t dummy;
 				ReflectConstantBuffers(*reflector.get(), bufferSizes, newShader->constantTable,
 					dummy,
@@ -2707,7 +2721,7 @@ namespace SIE
 				macros.push_back({ "DX11", "" });
 				macros.push_back({ nullptr, nullptr });
 
-				uint32_t flags = !debugCompile ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : D3DCOMPILE_DEBUG;
+				uint32_t flags = !debugCompile ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : Util::ShaderCompileFlags::kDebugCompile;
 				if (state->enablePartialPrecision.load(std::memory_order_relaxed))
 					flags |= D3DCOMPILE_PARTIAL_PRECISION;
 				if (state->enableAvoidFlowControl.load(std::memory_order_relaxed))
@@ -2755,6 +2769,11 @@ namespace SIE
 							logger::warn("Failed to create {} shader from cached blob for {}:{}", stageName, srcPathStr, entryPoint);
 						}
 					}
+				}
+
+				if (!shader && diskEntry) {
+					if (auto blob = diskEntry->LoadSameSource(); blob && SUCCEEDED(createShader(blob.get())))
+						Util::SetResourceName(shader, "%s:%s", srcPathStr.c_str(), entryPoint.c_str());
 				}
 
 				if (!shader) {
@@ -3007,6 +3026,13 @@ namespace SIE
 		if ((descriptor & derived) != 0)
 			return;
 
+		const auto technique = static_cast<Techniques>(0x3F & (descriptor >> 24));
+		constexpr uint32_t seams = static_cast<uint32_t>(Flags::LandscapeSeams);
+		if ((descriptor & seams) != 0 && (technique == Techniques::Envmap || technique == Techniques::Eye))
+			return;
+
+		if (globals::features::eyeShading.ShouldPrecompile(descriptor))
+			std::ignore = GetPixelShader(shader, descriptor | static_cast<uint32_t>(Flags::EyeShading), true);
 		if (const auto lite = GetLiteLightingDescriptor(descriptor))
 			std::ignore = GetPixelShader(shader, lite, true);
 		if (globals::features::detailMaps.ShouldPrecompile(descriptor))
@@ -3014,8 +3040,6 @@ namespace SIE
 		if (IsReflectionsCandidate(descriptor))
 			std::ignore = GetPixelShader(shader, descriptor | static_cast<uint32_t>(Flags::Reflections), true);
 
-		constexpr uint32_t seams = static_cast<uint32_t>(Flags::LandscapeSeams);
-		const auto technique = static_cast<Techniques>(0x3F & (descriptor >> 24));
 		if ((descriptor & seams) == 0 && (descriptor & static_cast<uint32_t>(Flags::Deferred)) != 0 && globals::features::landscapeSeams.IsRenderable() &&
 			(technique == Techniques::MTLand || technique == Techniques::MTLandLODBlend))
 			std::ignore = GetPixelShader(shader, descriptor | seams, true);
@@ -4234,6 +4258,11 @@ namespace SIE
 		std::string lowerExtension = extension;
 		std::transform(lowerExtension.begin(), lowerExtension.end(), lowerExtension.begin(),
 			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		if (lowerExtension == ".hlsl" || lowerExtension == ".hlsli") {
+			for (auto* feature : Feature::GetFeatureList())
+				if (feature->loaded)
+					feature->OnShaderSourceChanged(filePath);
+		}
 		if (!std::filesystem::is_directory(filePath) && lowerExtension == ".hlsl") {
 			ShaderDDC::InvalidateSources();
 			// Update cache with the modified shader

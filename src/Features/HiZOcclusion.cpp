@@ -21,7 +21,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	enableHiZCulling,
 	sunShadowCulling,
 	staggeredSunShadows,
-	lampShadowReuse)
+	lampShadowReuse,
+	sunSmallCasterTexels)
 
 #define I18N_KEY_PREFIX "feature.hiz_occlusion."
 
@@ -249,6 +250,15 @@ void HiZOcclusion::DrawSettings()
 		ImGui::TextDisabled("%s", T(TKEY("lamp_shadow_reuse_unavailable"), "Not available while another mod caches lamp shadows."));
 	}
 
+	ImGui::SliderFloat(T(TKEY("sun_small_casters"), "Skip Tiny Sun Shadow Casters"), &settings.sunSmallCasterTexels, 0.0f, 4.0f, T(TKEY("sun_small_casters_format"), "%.1f texels"));
+	settings.sunSmallCasterTexels = std::clamp(std::isfinite(settings.sunSmallCasterTexels) ? settings.sunSmallCasterTexels : 0.0f, 0.0f, 4.0f);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("sun_small_casters_tooltip"), "Objects whose shadow would cover fewer sun shadow map texels than this are left out of the sun shadow cascades.\nNear the player a texel is a few units, so only distant clutter is skipped. Characters always cast shadows. 0 draws every caster."));
+	}
+	if (!SunCascades::Installed()) {
+		ImGui::TextDisabled("%s", T(TKEY("sun_cascades_unavailable"), "Not available on this game version."));
+	}
+
 	ImGui::Spacing();
 	ImGui::Text("%s %s", T(TKEY("status"), "Status:"), HiZStatusToString(status));
 	if (!statusMessage.empty()) {
@@ -262,6 +272,8 @@ void HiZOcclusion::DrawDebugSection()
 		Util::DebugSection section;
 		if (section) {
 			const auto& theme = Menu::GetSingleton()->GetTheme();
+
+			ImGui::Text("%s", I18n::GetSingleton()->Format(TKEY("sun_small_casters_stats"), { { "count", std::to_string(SunCascades::SmallCastersSkipped()) } }, "Tiny sun shadow casters skipped last frame: {count}").c_str());
 
 			ImGui::SeparatorText(T(TKEY("visualization"), "Visualization"));
 			ImGui::Checkbox(T(TKEY("debug_mode"), "Debug mode"), &settings.debugMode);
@@ -405,6 +417,9 @@ bool HiZOcclusion::IsOverlayVisible() const
 void HiZOcclusion::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	if (!std::isfinite(settings.sunSmallCasterTexels))
+		settings.sunSmallCasterTexels = Settings{}.sunSmallCasterTexels;
+	settings.sunSmallCasterTexels = std::clamp(settings.sunSmallCasterTexels, 0.0f, 4.0f);
 }
 
 void HiZOcclusion::SaveSettings(json& o_json)
@@ -2086,13 +2101,35 @@ namespace
 	// view aligned box of the sphere, as the gpu test
 	void ExtendRect(const HiZOcclusion::ViewBasis& a_basis, const RE::NiPoint3& a_center, float a_radius, float& a_uMin, float& a_vMin, float& a_uMax, float& a_vMax)
 	{
+		// Project's clip x, y and w are linear in the point, so each corner's are the centre's plus signed
+		// multiples of the three axes' (rows without translation): one matrix product per axis, not per corner.
+		const auto& m = a_basis.worldToCam;
+		const auto rowDot = [](const float (&a_row)[4], const RE::NiPoint3& a_v) {
+			return a_row[0] * a_v.x + a_row[1] * a_v.y + a_row[2] * a_v.z;
+		};
+		const float cx = rowDot(m[0], a_center) + m[0][3];
+		const float cy = rowDot(m[1], a_center) + m[1][3];
+		const float cw = rowDot(m[3], a_center) + m[3][3];
+		const RE::NiPoint3* axes[3] = { &a_basis.right, &a_basis.up, &a_basis.forward };
+		float ax[3], ay[3], aw[3];
+		for (uint32_t k = 0; k < 3; ++k) {
+			ax[k] = rowDot(m[0], *axes[k]) * a_radius;
+			ay[k] = rowDot(m[1], *axes[k]) * a_radius;
+			aw[k] = rowDot(m[3], *axes[k]) * a_radius;
+		}
 		for (uint32_t i = 0; i < 8; ++i) {
-			const auto corner = a_center + a_basis.right * ((i & 1) ? a_radius : -a_radius) + a_basis.up * ((i & 2) ? a_radius : -a_radius) + a_basis.forward * ((i & 4) ? a_radius : -a_radius);
-			const auto projected = Project(a_basis, corner);
-			a_uMin = std::min(a_uMin, projected.u);
-			a_vMin = std::min(a_vMin, projected.v);
-			a_uMax = std::max(a_uMax, projected.u);
-			a_vMax = std::max(a_vMax, projected.v);
+			const float sr = (i & 1) ? 1.0f : -1.0f;
+			const float su = (i & 2) ? 1.0f : -1.0f;
+			const float sf = (i & 4) ? 1.0f : -1.0f;
+			const float x = cx + sr * ax[0] + su * ax[1] + sf * ax[2];
+			const float y = cy + sr * ay[0] + su * ay[1] + sf * ay[2];
+			const float w = std::abs(cw + sr * aw[0] + su * aw[1] + sf * aw[2]);
+			const float u = 0.5f * x / w + 0.5f;
+			const float v = 0.5f - 0.5f * y / w;
+			a_uMin = std::min(a_uMin, u);
+			a_vMin = std::min(a_vMin, v);
+			a_uMax = std::max(a_uMax, u);
+			a_vMax = std::max(a_vMax, v);
 		}
 	}
 }

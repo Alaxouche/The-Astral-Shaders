@@ -43,6 +43,8 @@ UNCATALOGED_PERSISTED_AGGREGATE_TYPES = {
     "PostProcessing::Settings",
     # Astral: Physical Sky's weather-driven clouds follow the live weather themselves; scenes must not blend them.
     "PhysicalSky::WeatherCloudSettings",
+    # World-map fog: scene layers never resolve while the map is open.
+    "ExponentialHeightFog::MapFogSettings",
 }
 
 PRIMITIVE_TYPES = {

@@ -51,6 +51,11 @@ public:
 	Texture2D* envTexture = nullptr;
 	Texture2D* envReflectionsTexture = nullptr;
 	Texture2D* envFilteredTexture = nullptr;
+	/** @brief Debug strips of the six faces of one cubemap mip (+X -X +Y -Y +Z -Z), filled only while the Debug viewer is open; one per source format. */
+	Texture2D* debugFacesSmall = nullptr;
+	Texture2D* debugFacesLarge = nullptr;
+	int debugFaceSource = 1;
+	int debugFaceMip = 0;
 	ID3D11UnorderedAccessView* uavArray[8];
 
 	// Reflection capture
@@ -198,6 +203,8 @@ public:
 	virtual void LoadSettings(json&) override;
 	virtual void RestoreDefaultSettings() override;
 	virtual void DrawSettings() override;
+	virtual bool HasDebugSection() const override { return true; }
+	virtual void DrawDebugSection() override;
 	virtual void DataLoaded() override;
 	virtual void PostPostLoad() override;
 

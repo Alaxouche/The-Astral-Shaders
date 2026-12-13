@@ -1,6 +1,5 @@
 #include "Deferred.h"
 #include "PluginBuildInfo.h"
-#include "Features/BloodAndDirt.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
 #include "Globals.h"
@@ -13,8 +12,6 @@
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/EditorIDCache.h"
-
-#define DLLEXPORT __declspec(dllexport)
 
 std::list<std::string> errors;
 
@@ -76,7 +73,7 @@ void InitializeLog([[maybe_unused]] spdlog::level::level_enum a_level = spdlog::
 	spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [%t] [%s:%#] %v");
 }
 
-extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_skse)
+SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 {
 #ifndef NDEBUG
 	while (!REX::W32::IsDebuggerPresent()) {};
@@ -92,18 +89,12 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 		Plugin::BUILD_DESCRIBE,
 		Plugin::BUILD_HASH.empty() ? "unknown" : Plugin::BUILD_HASH,
 		Plugin::BUILD_DIRTY ? " (dirty)" : "");
-	// 14 bytes per hooked call: the features' hooks fill nearly all of 1 KiB, and running out is fatal at launch.
-	SKSE::AllocTrampoline(1 << 11);
-	if (auto serialization = SKSE::GetSerializationInterface()) {
-		serialization->SetUniqueID('BSBD');
-		serialization->SetSaveCallback(BloodAndDirt::OnGameSaved);
-		serialization->SetLoadCallback(BloodAndDirt::OnGameLoaded);
-		serialization->SetRevertCallback(BloodAndDirt::OnRevert);
-	}
+	// 14 bytes per hooked call: the features' hooks passed 1 KiB long ago, and running out is fatal at launch, so keep ample headroom.
+	SKSE::AllocTrampoline(1 << 12);
 	return Load();
 }
 
-extern "C" DLLEXPORT constinit auto SKSEPlugin_Version = []() noexcept {
+SKSE_PLUGIN_VERSION = []() noexcept {
 	SKSE::PluginVersionData v;
 	v.PluginName(Plugin::NAME.data());
 	v.PluginVersion(Plugin::VERSION);
@@ -112,7 +103,7 @@ extern "C" DLLEXPORT constinit auto SKSEPlugin_Version = []() noexcept {
 	return v;
 }();
 
-extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Query(const SKSE::QueryInterface*, SKSE::PluginInfo* pluginInfo)
+SKSE_EXPORT bool SKSEPlugin_Query(const SKSE::QueryInterface*, SKSE::PluginInfo* pluginInfo)
 {
 	pluginInfo->name = SKSEPlugin_Version.pluginName;
 	pluginInfo->infoVersion = SKSE::PluginInfo::kVersion;

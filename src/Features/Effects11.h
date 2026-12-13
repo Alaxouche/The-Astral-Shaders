@@ -179,7 +179,14 @@ public:
 	{
 		bool IgnorePresetParticles = true;
 		float PBRColorPowStrength = 0.0f;
+		/** @brief Caps bright screen areas before the preset's adaptation sees them, so the sun or a fire does not darken the frame. */
+		bool SteadyExposure = true;
+		/** @brief Brightest a 16x16 adaptation cell may count, as a multiple of the frame's geometric mean luminance. */
+		float SteadyExposureHeadroom = 2.0f;
 	} settings;
+
+	static constexpr float kMinSteadyHeadroom = 1.0f;
+	static constexpr float kMaxSteadyHeadroom = 16.0f;
 
 	bool enableEffect = false;
 

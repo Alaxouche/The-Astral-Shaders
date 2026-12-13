@@ -43,7 +43,7 @@ public:
 
 	struct alignas(16) Settings
 	{
-		uint enabled = 0;
+		uint enabled = 1;
 		uint useDynamicCubemaps = 1;
 		float startDistance = 0.0f;
 		float fogHeight = 0.0f;
@@ -58,11 +58,11 @@ public:
 		float4 inscatteringTint = { 1.0f, 1.0f, 1.0f, 1.0f };
 		float cubemapMipLevel = 8.0f;
 		float sunlightAttenuationAmount = 1.0f;
-		uint respectVanillaFogFade = 1;
+		uint respectVanillaFogFade = 0;
 		uint disableVanillaFog = 1;
 		float4 fogInscatteringColor = { 0.0f, 0.0f, 0.0f, 1.0f };
 		float originalFogColorAmount = 0.0f;
-		uint volumetricFogEnabled = 0;
+		uint volumetricFogEnabled = 1;
 		float volumetricFogStartDistance = 0.0f;
 		float volumetricFogNearFadeInDistance = 1000.0f;
 		float4 volumetricFogAlbedo = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -83,7 +83,7 @@ public:
 		float vanillaFogNear = 0.0f;
 		float vanillaFogFar = 40960.0f;
 		float vanillaFogPower = 1.0f;
-		float vanillaFogStrength = 1.25f;
+		float vanillaFogStrength = 0.5f;
 		float pad4 = 0.0f;
 		float4 vanillaFogNearColor = {};
 		float4 vanillaFogFarColor = {};
@@ -93,7 +93,7 @@ public:
 		float distanceHazeFadeDistance = 60000.0f;
 
 		// Nearby volumetric mists (Open Shaders #959): wind-driven 3D pockets on the volumetric grid.
-		uint mistsEnabled = 0;
+		uint mistsEnabled = 1;
 		float mistStrength = 0.1f;
 		float mistRange = 8192.0f;
 		float mistSize = 4096.0f;
@@ -128,7 +128,24 @@ public:
 	/** @brief Initial pattern angle (radians), the heading of the manual drift direction (0.8, 0.6). */
 	static constexpr double kMistInitialShapeAngle = 0.6435011088;
 
+	struct MapFogSettings
+	{
+		bool enabled = true;
+		float strength = 1.0f;
+		float weatherInfluence = 1.0f;
+		float hazeHeight = -14000.0f;
+		float mistHeight = -9000.0f;
+		float mistAmount = 0.5f;
+		float sunScattering = 1.0f;
+		float horizonHaze = 0.3f;
+		float brightness = 1.0f;
+		float weatherDesaturation = 0.4f;
+		float weatherTint = 0.2f;
+		float weatherDarkening = 0.15f;
+	} mapFog;
+
 	Settings GetCommonBufferData() const;
+	void GradeMapWeather(RE::RENDER_TARGET a_target);
 	/** @brief Reports whether height fog contributes in the current scene. */
 	bool IsActive() const { return loaded && settings.enabled && !IsSuppressed(); }
 
@@ -136,6 +153,7 @@ private:
 	void DrawHeightFogSettings();
 	void DrawVolumetricSettings();
 	void DrawMistSettings();
+	void DrawMapFogSettings();
 
 	Settings previousFogSettings = {};
 	double previousMistTime = 0.0;
@@ -176,8 +194,10 @@ private:
 	};
 	STATIC_ASSERT_ALIGNAS_16(VolumetricFogCB);
 
-	/** @brief Shaders see height fog as disabled while the map is open. */
+	/** @brief Shaders see height fog as disabled while the map is open with World Map fog off. */
 	bool IsSuppressed() const;
+	/** @brief Follow Vanilla Fog applies outdoors only; interiors always use the manual height fog. */
+	bool FollowsVanillaFog() const;
 	void EnsureVolumetricResources();
 	void ReleaseVolumetricResources();
 	void BindIntegratedLightScattering();
@@ -191,6 +211,14 @@ private:
 	ID3D11ComputeShader* GetFarIntegrationCS();
 	ID3D11ComputeShader* GetFogIBLColorCS();
 	void UpdateFogIBLColor();
+	ID3D11ComputeShader* GetMapGradeCS();
+
+	struct alignas(16) MapGradeCB
+	{
+		float4 tintColor = {};
+		float4 gradeParams = {};
+	};
+	STATIC_ASSERT_ALIGNAS_16(MapGradeCB);
 
 	std::unique_ptr<Texture3D> vBufferA;
 	std::unique_ptr<Texture3D> vBufferAFar;
@@ -218,6 +246,10 @@ private:
 	ID3D11ComputeShader* integrationCS = nullptr;
 	ID3D11ComputeShader* farIntegrationCS = nullptr;
 	ID3D11ComputeShader* fogIBLColorCS = nullptr;
+	ID3D11ComputeShader* mapGradeCS = nullptr;
+	std::unique_ptr<Texture2D> mapGradeCopy;
+	std::unique_ptr<ConstantBuffer> mapGradeCB;
+	uint32_t lastMapGradeFrame = UINT32_MAX;
 	std::unique_ptr<Texture2D> fogIBLColor;
 	DirectX::XMUINT4 currentGridSize = {};
 	DirectX::XMUINT4 currentFarGridSize = {};

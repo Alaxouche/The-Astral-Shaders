@@ -1,12 +1,15 @@
 #include "ShaderDDC.h"
 
+#include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 
 #include <bcrypt.h>
 #include <winrt/base.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <cwctype>
 #include <fstream>
@@ -34,6 +37,10 @@ namespace ShaderDDC
 		constexpr LONGLONG kMaxEntryBytes = 64ll << 20;
 		constexpr std::chrono::hours kMaxUnusedAge{ 24 * 120 };
 		constexpr std::chrono::hours kStaleTempAge{ 1 };
+		// Blobs keyed by preprocessed text live apart from the per-recipe keys: DDC/_content/<group>/<key><ext>
+		constexpr std::wstring_view kContentDir = L"_content";
+		// A thread waiting on another's compile of the same text gives up after this and compiles itself.
+		constexpr std::chrono::seconds kSameSourceWait{ 180 };
 
 		BCRYPT_ALG_HANDLE GetSha256Algorithm()
 		{
@@ -242,14 +249,155 @@ namespace ShaderDDC
 			std::memcpy(&declaredSize, static_cast<const uint8_t*>(a_data) + 24, sizeof(declaredSize));
 			return declaredSize == a_size;
 		}
+
+		winrt::com_ptr<ID3DBlob> ReadBlob(const std::wstring& a_path)
+		{
+			constexpr DWORD kShare = FILE_SHARE_READ | FILE_SHARE_DELETE;
+			winrt::file_handle file{ CreateFileW(a_path.c_str(), GENERIC_READ | FILE_WRITE_ATTRIBUTES, kShare, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) };
+			if (!file) {
+				const DWORD error = GetLastError();
+				if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+					return nullptr;
+				file.attach(CreateFileW(a_path.c_str(), GENERIC_READ, kShare, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+				if (!file)
+					return nullptr;
+			}
+
+			LARGE_INTEGER size{};
+			if (!GetFileSizeEx(file.get(), &size) || size.QuadPart > kMaxEntryBytes)
+				return nullptr;
+			const auto bytes = static_cast<DWORD>(size.QuadPart);
+
+			winrt::com_ptr<ID3DBlob> blob;
+			DWORD read = 0;
+			if (FAILED(D3DCreateBlob(bytes, blob.put())) || !ReadFile(file.get(), blob->GetBufferPointer(), bytes, &read, nullptr) || read != bytes)
+				return nullptr;
+
+			if (!IsValidDxbc(blob->GetBufferPointer(), blob->GetBufferSize())) {
+				logger::warn("[DDC] Discarding corrupt entry {}", Util::WStringToString(a_path));
+				file.close();
+				DeleteFileW(a_path.c_str());
+				return nullptr;
+			}
+
+			FILETIME now{};
+			GetSystemTimeAsFileTime(&now);
+			SetFileTime(file.get(), nullptr, nullptr, &now);
+			return blob;
+		}
+
+		bool WriteBlob(const std::wstring& a_path, ID3DBlob* a_blob)
+		{
+			std::error_code ec;
+			std::filesystem::create_directories(std::filesystem::path{ a_path }.parent_path(), ec);
+
+			const auto temp = std::format(L"{}.{}.tmp", a_path, GetCurrentThreadId());
+			const auto size = static_cast<DWORD>(a_blob->GetBufferSize());
+			bool written = false;
+			{
+				winrt::file_handle file{ CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr) };
+				DWORD count = 0;
+				written = file && WriteFile(file.get(), a_blob->GetBufferPointer(), size, &count, nullptr) && count == size;
+			}
+			if (written && MoveFileExW(temp.c_str(), a_path.c_str(), MOVEFILE_REPLACE_EXISTING))
+				return true;
+
+			const DWORD error = GetLastError();
+			DeleteFileW(temp.c_str());
+			if (written && GetFileAttributesW(a_path.c_str()) != INVALID_FILE_ATTRIBUTES)
+				return true;
+			logger::warn("[DDC] Failed to save {} (error {})", Util::WStringToString(a_path), error);
+			return false;
+		}
+
+		/// Resolves includes the way the game's compiles do: always under one root, never next to the includer.
+		class RootInclude final : public ID3DInclude
+		{
+		public:
+			explicit RootInclude(std::filesystem::path a_root) :
+				root(std::move(a_root)) {}
+
+			HRESULT STDMETHODCALLTYPE Open(D3D_INCLUDE_TYPE, LPCSTR a_fileName, LPCVOID, LPCVOID* a_data, UINT* a_bytes) override
+			{
+				std::vector<char> contents;
+				if (!a_fileName || Util::FileHelpers::ReadWholeFile(root / a_fileName, contents) != 0)
+					return E_FAIL;
+				buffers.push_back(std::move(contents));
+				*a_data = buffers.back().empty() ? nullptr : buffers.back().data();
+				*a_bytes = static_cast<UINT>(buffers.back().size());
+				return S_OK;
+			}
+
+			HRESULT STDMETHODCALLTYPE Close(LPCVOID) override { return S_OK; }
+
+		private:
+			std::filesystem::path root;
+			std::vector<std::vector<char>> buffers;
+		};
+
+		/**
+		 * Preprocessed text with the #line directives dropped and every whitespace run folded into one space,
+		 * so permutations that expand to the same tokens hash the same. Mirrored by .astral/precompile_ddc.py
+		 * (normalize_preprocessed): keep the two identical or the offline tool only loses sharing.
+		 */
+		std::string NormalizePreprocessed(std::string_view a_text)
+		{
+			std::string out;
+			out.reserve(a_text.size());
+			bool pendingSpace = false;
+			size_t lineStart = 0;
+			while (lineStart < a_text.size()) {
+				const size_t lineEnd = std::min(a_text.find('\n', lineStart), a_text.size());
+				const auto line = a_text.substr(lineStart, lineEnd - lineStart);
+				lineStart = lineEnd + 1;
+				const auto first = line.find_first_not_of(" \t");
+				if (first == std::string_view::npos || line.substr(first, 5) != "#line") {
+					for (const char c : line) {
+						if (std::isspace(static_cast<unsigned char>(c))) {
+							pendingSpace = true;
+						} else {
+							if (pendingSpace && !out.empty())
+								out += ' ';
+							pendingSpace = false;
+							out += c;
+						}
+					}
+				}
+				pendingSpace = true;  // the newline
+			}
+			return out;
+		}
+	}
+
+	struct InFlight
+	{
+		std::mutex mutex;
+		std::condition_variable ready;
+		bool done = false;
+		winrt::com_ptr<ID3DBlob> blob;
+	};
+
+	namespace
+	{
+		std::mutex inFlightMutex;
+		std::unordered_map<std::wstring, std::shared_ptr<InFlight>> inFlight;
 	}
 
 	Entry::Entry(std::filesystem::path a_source, std::filesystem::path a_includeRoot, std::wstring_view a_group,
 		const D3D_SHADER_MACRO* a_macros, std::string_view a_entryPoint, std::string_view a_profile,
 		uint32_t a_flags, uint32_t a_stripFlags, std::wstring_view a_extension) :
 		source(std::move(a_source)),
-		includeRoot(std::move(a_includeRoot))
+		includeRoot(std::move(a_includeRoot)),
+		group(a_group),
+		extension(a_extension),
+		entryPoint(a_entryPoint),
+		profile(a_profile),
+		flags(a_flags),
+		stripFlags(a_stripFlags)
 	{
+		for (auto macro = a_macros; macro && macro->Name; ++macro)
+			macros.emplace_back(macro->Name, macro->Definition ? std::optional<std::string>(macro->Definition) : std::nullopt);
+
 		const auto digest = GetSourceDigest(source, includeRoot);
 		if (!digest)
 			return;
@@ -277,76 +425,115 @@ namespace ShaderDDC
 		path = std::format(L"{}/{}/{}{}", kRoot, a_group, ToHex(std::span<const uint8_t>(keyDigest->data(), 16)), a_extension);
 	}
 
+	Entry::~Entry()
+	{
+		Publish(nullptr);
+	}
+
 	winrt::com_ptr<ID3DBlob> Entry::Load() const
 	{
 		if (path.empty())
 			return nullptr;
-
-		constexpr DWORD kShare = FILE_SHARE_READ | FILE_SHARE_DELETE;
-		winrt::file_handle file{ CreateFileW(path.c_str(), GENERIC_READ | FILE_WRITE_ATTRIBUTES, kShare, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) };
-		if (!file) {
-			const DWORD error = GetLastError();
-			if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-				return nullptr;
-			file.attach(CreateFileW(path.c_str(), GENERIC_READ, kShare, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-			if (!file)
-				return nullptr;
-		}
-
-		LARGE_INTEGER size{};
-		if (!GetFileSizeEx(file.get(), &size) || size.QuadPart > kMaxEntryBytes)
-			return nullptr;
-		const auto bytes = static_cast<DWORD>(size.QuadPart);
-
-		winrt::com_ptr<ID3DBlob> blob;
-		DWORD read = 0;
-		if (FAILED(D3DCreateBlob(bytes, blob.put())) || !ReadFile(file.get(), blob->GetBufferPointer(), bytes, &read, nullptr) || read != bytes)
-			return nullptr;
-
-		if (!IsValidDxbc(blob->GetBufferPointer(), blob->GetBufferSize())) {
-			logger::warn("[DDC] Discarding corrupt entry {}", Util::WStringToString(path));
-			file.close();
-			DeleteFileW(path.c_str());
-			return nullptr;
-		}
-
-		FILETIME now{};
-		GetSystemTimeAsFileTime(&now);
-		SetFileTime(file.get(), nullptr, nullptr, &now);
-		return blob;
+		return ReadBlob(path);
 	}
 
-	bool Entry::Store(ID3DBlob* a_blob) const
+	winrt::com_ptr<ID3DBlob> Entry::LoadSameSource()
 	{
-		if (path.empty() || !a_blob)
+		if (path.empty() || (flags & D3DCOMPILE_DEBUG) || owned)
+			return nullptr;
+
+		std::vector<char> text;
+		if (Util::FileHelpers::ReadWholeFile(source, text) != 0)
+			return nullptr;
+		std::vector<D3D_SHADER_MACRO> defines;
+		defines.reserve(macros.size() + 1);
+		for (const auto& [name, definition] : macros)
+			defines.push_back({ name.c_str(), definition ? definition->c_str() : nullptr });
+		defines.push_back({ nullptr, nullptr });
+
+		RootInclude include(includeRoot);
+		winrt::com_ptr<ID3DBlob> preprocessed;
+		winrt::com_ptr<ID3DBlob> errors;
+		const auto sourceName = Util::WStringToString(source.wstring());
+		if (FAILED(D3DPreprocess(text.data(), text.size(), sourceName.c_str(), defines.data(), &include, preprocessed.put(), errors.put())) || !preprocessed)
+			return nullptr;
+		const auto normalized = NormalizePreprocessed({ static_cast<const char*>(preprocessed->GetBufferPointer()),
+			strnlen(static_cast<const char*>(preprocessed->GetBufferPointer()), preprocessed->GetBufferSize()) });
+
+		Sha256 key;
+		key.UpdateValue(kFormatVersion);
+		key.UpdateText("content");
+		key.UpdateText(profile);
+		key.UpdateText(entryPoint);
+		key.UpdateValue(flags);
+		key.UpdateValue(stripFlags);
+		key.UpdateText(normalized);
+		const auto keyDigest = key.Finish();
+		if (!keyDigest)
+			return nullptr;
+		contentPath = std::format(L"{}/{}/{}/{}{}", kRoot, kContentDir, group, ToHex(std::span<const uint8_t>(keyDigest->data(), 16)), extension);
+
+		if (auto blob = ReadBlob(contentPath)) {
+			WriteBlob(path, blob.get());
+			return blob;
+		}
+
+		std::shared_ptr<InFlight> other;
+		{
+			std::scoped_lock lock(inFlightMutex);
+			if (const auto it = inFlight.find(contentPath); it != inFlight.end()) {
+				other = it->second;
+			} else {
+				owned = std::make_shared<InFlight>();
+				inFlight.emplace(contentPath, owned);
+				return nullptr;
+			}
+		}
+
+		std::unique_lock lock(other->mutex);
+		if (!other->ready.wait_for(lock, kSameSourceWait, [&] { return other->done; }) || !other->blob)
+			return nullptr;
+		WriteBlob(path, other->blob.get());
+		return other->blob;
+	}
+
+	void Entry::Publish(ID3DBlob* a_blob)
+	{
+		if (!owned)
+			return;
+		{
+			std::scoped_lock lock(owned->mutex);
+			owned->blob.copy_from(a_blob);
+			owned->done = true;
+		}
+		owned->ready.notify_all();
+		{
+			std::scoped_lock lock(inFlightMutex);
+			if (const auto it = inFlight.find(contentPath); it != inFlight.end() && it->second == owned)
+				inFlight.erase(it);
+		}
+		owned.reset();
+	}
+
+	bool Entry::Store(ID3DBlob* a_blob)
+	{
+		if (path.empty() || !a_blob) {
+			Publish(nullptr);
 			return false;
+		}
 
 		if (ComputeSourceDigest(source, includeRoot, false) != sourceDigest) {
 			logger::debug("[DDC] {} changed while compiling; not caching", Util::WStringToString(source.wstring()));
 			InvalidateSources();
+			Publish(nullptr);
 			return false;
 		}
 
-		std::error_code ec;
-		std::filesystem::create_directories(std::filesystem::path{ path }.parent_path(), ec);
-
-		const auto temp = std::format(L"{}.{}.tmp", path, GetCurrentThreadId());
-		const auto size = static_cast<DWORD>(a_blob->GetBufferSize());
-		bool written = false;
-		{
-			winrt::file_handle file{ CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr) };
-			DWORD count = 0;
-			written = file && WriteFile(file.get(), a_blob->GetBufferPointer(), size, &count, nullptr) && count == size;
-		}
-		if (written && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
-			return true;
-
-		const DWORD error = GetLastError();
-		DeleteFileW(temp.c_str());
-		if (written && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
-			return true;
-		logger::warn("[DDC] Failed to save {} (error {})", Util::WStringToString(path), error);
-		return false;
+		const bool stored = WriteBlob(path, a_blob);
+		if (!contentPath.empty())
+			WriteBlob(contentPath, a_blob);
+		Publish(a_blob);
+		return stored;
 	}
 
 	void InvalidateSources()

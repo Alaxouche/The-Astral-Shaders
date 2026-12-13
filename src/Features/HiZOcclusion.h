@@ -128,8 +128,10 @@ struct HiZOcclusion : OverlayFeature
 		bool sunShadowCulling = false;  // shadow mask and sun cascade passes
 		// Astral: off by default. Skipping engine cascade renders froze the game once in this fork (see memory),
 		// and lamp shadow reuse hooks the same renders the Light Limit Fix scheduler throttles. Opt in to test.
-		bool staggeredSunShadows = false;
-		bool lampShadowReuse = false;
+		bool staggeredSunShadows = true;
+		bool lampShadowReuse = true;
+		// Sun cascade casters whose bounding diameter covers fewer shadow map texels than this are not drawn; 0 draws all
+		float sunSmallCasterTexels = 0.0f;
 
 		// debug section, not saved
 		bool enableHiZViewer = false;

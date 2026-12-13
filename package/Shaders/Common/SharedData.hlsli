@@ -172,7 +172,9 @@ namespace SharedData
 		float LocalShadowFilterRadius;
 		float LocalShadowTexelSize;
 		uint ContactShadowSubSamples;
-		float pad1;
+		uint SunLitHair;  // 1: the forward hair pass reuses the directional shadow the deferred hair pass stored
+		float LocalShadowSoftness;  // penumbra scale of point-light shadows by source radius, 0 = fixed filter radius
+		float3 pad1;
 	};
 
 	struct WetnessEffectsSettings
@@ -232,7 +234,22 @@ namespace SharedData
 		float WallRainTrailLength;
 		float GrassWetnessDarkening;
 		float GrassWetnessRoughness;
-		float WallRainPad;
+		uint EnableCharacterRainSpots;
+		float CharacterSpotDensity;
+		float CharacterSpotRadius;
+		float CharacterSpotStrength;
+		float CharacterSpotRoughness;
+		float CharacterSpotNormalStrength;
+		uint CharacterSpotDebug;
+		float CharacterCoatIntensity;
+		float CharacterWetSheen;
+		float CharacterRainActivityMultiplier;
+		float CharacterDryTime;
+		uint EnableWeaponRainDrops;
+
+		float CharacterImpactIntensity;
+		float CharacterRetainedWetness;
+		float3 CharacterTailPadding;
 	};
 
 	struct SkylightingSettings
@@ -314,13 +331,13 @@ namespace SharedData
 		float EnvIBLSaturation;
 		float SkyIBLSaturation;
 		float FogAmount;
-		uint DALCMode;       // 0: Luminance Ratio, 1: Color Ratio, 2: DALC + Sky
+		uint DALCMode;       // 0: Luminance Ratio, 1: Color Ratio, 2: DALC + Sky, 3: DALC + Sky (Directional)
 		uint ENBSkyFalloff;  // Effects 11 owns IBL: darken sky irradiance from below
 		float SkySpecularIBLScale;
-		uint SkylightingAffectsEnv;
 		uint EnableReflectionFallback;
 		float ReflectionFallbackDistance;
 		float pad0;
+		float pad1;
 	};
 
 	struct ExtendedTranslucencySettings
@@ -352,7 +369,7 @@ namespace SharedData
 		float diffuseCurve;
 		float diffuseWhiteReflectance;
 		float waterGamma;
-		float pad;
+		float foliageLightBalance;  // 0-1 blend toward vanilla's gamma-space light mix on vegetation
 	};
 
 	struct ENBSettings
@@ -486,24 +503,6 @@ namespace SharedData
 	{
 		uint Enabled;
 		uint3 _padding;
-	};
-
-	struct SSGISettings
-	{
-		uint Enabled;
-		uint EnableIL;
-		uint ReplaceAmbient;
-		float AOPower;
-		float ILSaturation;
-		float3 pad0;
-	};
-
-	struct SSRSettings
-	{
-		uint Enabled;
-		float SpecularMult;
-		float SpecCubemapMult;
-		uint pad0;
 	};
 
 	struct FireColorSettings
@@ -692,6 +691,9 @@ namespace SharedData
 		float FireMeltRadiusScale;
 		uint pad3;
 		float4 FireMeltSpheres[8];
+		int2 LandscapeGridOrigin;
+		uint LandscapeGridWidth;
+		uint LandscapeMaterialMode;
 	};
 
 	struct LivingWindowsSettings
@@ -748,24 +750,45 @@ namespace SharedData
 		float4 Direction;  // xyz: unit vector toward the flashing bolts; w: share lit from the cloud deck overhead
 	};
 
-	// Ice Cover (fork, from Luma Shaders' Winter Cover); mirrors IceCover::PerFrame.
-	struct IceCoverSettings
+	// LOD Shadows (Open Shaders port); mirrors LODShadows::MapData. parameters: x depth slice, y valid, z depth bias,
+	// w (map 0) valid map count, (map 1) terrain shadows replaced, (map 2) native shadow end distance.
+	// filter: x texel size in uv, y texel size in units, z history depth bias, w (map 0) receiver mask ready,
+	// (maps 1 and 2) mask width and height. history: x slice, y blend toward this map, z history valid, w flags.
+	struct LODShadowMapData
 	{
-		uint LakeCount;
-		float Hours;
-		float RefreezeHours;
-		float Opacity;
+		row_major float4x4 worldToClip;
+		float4 parameters;
+		float4 filter;
+		row_major float4x4 historyWorldToClip;
+		float4 history;
+	};
 
-		int2 Origin;
-		int2 LandOrigin;
+	struct LODShadowsData
+	{
+		LODShadowMapData Maps[3];
+	};
 
-		uint LandSize;
-		float3 pad;
+	// Atmospheric Optics (PR #3303); mirrors AtmosphericOptics::CommonBufferData.
+	struct AtmosphericOpticsSettings
+	{
+		float4 Crystals;  // x: ring, y: plates, z: columns, w: parhelic band, each 0..1
+		float4 Look;      // x: washout, y: plate wobble, z: strength (0 = off), w: sun halo brightness
+		float Time;
+		uint Enabled;
+		float2 MoonLight;  // x: Masser, y: Secunda, phase and fade
+		float4 Moons;      // x: droplet size in micrometres, y: corona strength, z: pillar brightness, w: moon halo brightness
+	};
 
-		float4 LakeBounds[16];
-		float4 LakeHeights[4];
-		// river shelf depth, below zero a still lake that freezes over
-		float4 LakeShelves[4];
+	// Rain Runoff (fork); mirrors RainRunoff::GPUSettings.
+	struct RainRunoffSettings
+	{
+		int2 Origin;  // world texel of the simulated window's low corner, 32 units per texel
+		uint Enabled;
+		float DepthStart;  // water depth, in units, where standing water starts to show
+		float DepthFull;   // depth at which it covers the ground
+		float DampStrength;
+		float FlowStrength;
+		float pad;
 	};
 
 	struct VolumetricLightingSettings
@@ -818,7 +841,7 @@ namespace SharedData
 
 		// GENERAL
 		uint enabled;  //
-		float pad;
+		uint directionalLightEnabled;
 		float vanillaMix;
 
 		// WORLD
@@ -878,22 +901,41 @@ namespace SharedData
 		uint dirLightDiskIndex;
 		float4 dirLightDisc;
 		float4 diskBillboardScale;
-		float4 moonDisc[2];  // Masser, Secunda; rgb = light hue at luminance 1 replacing the glare hue (0 keeps the glare), w = gain from Lunar Illuminance
+		float4 moonDiscRadiance[2];  // Masser, Secunda; w = 0: rgb is radiance per texture colour, 1: rgb is mean * solid angle / light Y for the glare tint, -1: vanilla
 	};
 
-	struct RainRefractionSettings
+	struct RealRainSettings
 	{
 		uint Enable;
 		float MotionStretch;
 		float MotionTransparency;
-		uint ScreenRefraction;
-		float RefractionFactor;
-		float MotionBluriness;
-		float Brightness;
-		float Visibility;
+		float FallPhase;
 		float4 TextureBounds;
 		float2 TextureRadiusScale;
-		float2 pad0;
+		float RainVisibility;
+		float ShellVisibility;
+		float4 DropVelocity;
+		float RainRate;
+		float ShellDensity;
+		float Storminess;
+		float CurtainChance;      // Share of gust squares whose sheet is a curtain
+		float4 Gust;              // xy: air drift with the wind, m; z: gust time, s; w: gust strength
+		float4 Wind;              // xy: direction the wind blows towards; z: speed, m/s; w: gust at the camera
+		float4 GustPush;          // xy: drop push so far, game units; zw: its velocity, game units/s
+		float4 WindSwing;         // xy: mean wind direction; z: storm swing amplitude, radians; w: unused
+		float4 CameraVelocity;    // xy: eased horizontal camera velocity, game units per real second; zw: unused
+		float4 MotionHistory;     // x: real s since the newest history sample; y: samples per real s; z: samples filled; w: unused
+		float4 SkyUpper;          // rgb: weather's upper sky colour, scene space; w: 1 when set (exteriors)
+		float4 SkyHorizon;        // rgb: weather's horizon colour, scene space; w: unused
+		float4 CloudColor;        // rgb: vanilla cloud layers' mean colour, scene space; w: their cover, 0-1
+		uint LightCount;          // Lights in LightPosition and LightColor
+		float CurtainStrength;    // Times the weather's rain a curtain's core holds
+		float ShellOverlap;       // Streaks a near shell pixel tests per drop size; the far shell tests one fewer
+		float RainContrast;       // Contrast between the ground and sky a near drop shows; 1 is physical
+		float4 ShellClasses[3];   // Rain shells' drop size classes: x: fall speed scale; y: cross-section, m^2/m^3; z: drops per m^3; w: diameter span
+		float4 ShellRain;         // x: drop size distribution slope, 1/mm; y: all shell classes' cross-section, m^2/m^3; zw: unused
+		float4 LightPosition[8];  // xyz: world position, game units; w: falloff softening, game units^2
+		float4 LightColor[8];     // rgb: colour, scene space; w: fade
 	};
 
 	struct ProceduralNightSkySettings
@@ -919,6 +961,9 @@ namespace SharedData
 
 		float3 shootingStarTail;
 		float shootingStarWidth;
+
+		uint galaxyStyle;
+		float3 galaxyPad;
 	};
 
 	struct NightEyeSettings
@@ -946,7 +991,67 @@ namespace SharedData
 		float CausticsDispersion;
 		float ParallaxStrength;
 		uint ParallaxQuality;
-		float2 pad0;
+		uint TracedReflections;
+		float pad0;
+	};
+
+	struct EyeShadingSettings
+	{
+		float CorneaRoughness;
+		float CorneaReflectance;
+		float IrisDepth;
+		float ScleraOcclusion;
+	};
+
+	struct IceCoverSettings
+	{
+		uint LakeCount;
+		float Hours;
+		float RefreezeHours;
+		float Opacity;
+
+		int2 Origin;
+		int2 LandOrigin;
+
+		uint LandSize;
+		uint FarIce;
+		float SeaHeight;
+		float IceAltitude;
+
+		uint4 ValidBlocks[2];
+
+		float4 LakeBounds[16];
+		float4 LakeHeights[4];
+		float4 LakeShelves[4];
+		float4 LakeLevels[4];
+	};
+
+	struct WaterEffectsSettings
+	{
+		uint Underwater;
+		float Clarity;
+		float ColorShift;
+		float DepthDarkening;
+		float ShaftIntensity;
+		float ShaftLength;
+		uint ShaftSteps;
+		float SurfaceHeight;
+		float4 EyePosition;
+		row_major float4x4 ViewProjInverse;
+	};
+
+	struct MeshQualitySettings
+	{
+		float AlphaCoverageStrength;
+		float ShadowTerminatorStrength;
+		float2 pad;
+	};
+
+	struct RadianceCascadesSettings
+	{
+		uint ReplaceAmbient;
+		float AmbientKept;
+		float2 pad;
 	};
 
 	cbuffer FeatureData : register(b6)
@@ -975,22 +1080,27 @@ namespace SharedData
 		VolumetricLightingSettings volumetricLightingSettings;
 		HorizonFixSettings horizonFixSettings;
 		HairBacklightingSettings hairBacklightingSettings;
-		RainRefractionSettings rainRefractionSettings;
+		RealRainSettings realRainSettings;
 		NightEyeSettings nightEyeSettings;
 		ProceduralNightSkySettings proceduralNightSkySettings;
-		SSGISettings ssgiSettings;
-		SSRSettings ssrSettings;
 		FireColorSettings fireColorSettings;
 		PhysSkyData physSkyData;
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		WaterCustomizationSettings waterCustomizationSettings;
-		LivingWindowsSettings livingWindowsSettings;  // fork: Living Windows, Seasons, the lightning flash, then Ice Cover, last, as in FeatureBuffer.cpp
+		LivingWindowsSettings livingWindowsSettings;  // fork: Living Windows, Seasons, the lightning flash, then Ice Cover, as in FeatureBuffer.cpp
 		SeasonsSettings seasonsSettings;
 		LightningFlashSettings lightningFlashSettings;
 		IceCoverSettings iceCoverSettings;
 		WindSettings windSettings;  // Open Shaders foliage group, after the fork tail, as in FeatureBuffer.cpp
 		GrassCollisionData grassCollisionData;
 		FoliageLightingSettings foliageLightingSettings;
+		RainRunoffSettings rainRunoffSettings;  // fork: Rain Runoff, as in FeatureBuffer.cpp
+		EyeShadingSettings eyeShadingSettings;  // Bottle's Eye Shading, Water Effects and Radiance Cascades, last, as in FeatureBuffer.cpp
+		WaterEffectsSettings waterEffectsSettings;
+		MeshQualitySettings meshQualitySettings;
+		RadianceCascadesSettings radianceCascadesSettings;
+		LODShadowsData lodShadowsData;  // fork: LOD Shadows, as in FeatureBuffer.cpp
+		AtmosphericOpticsSettings atmosphericOpticsSettings;  // PR #3303 Atmospheric Optics, last, as in FeatureBuffer.cpp
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);

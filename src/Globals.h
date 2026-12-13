@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <d3d11.h>
 
 struct CloudShadows;
 struct DynamicCubemaps;
@@ -14,6 +15,7 @@ struct HairSpecular;
 struct HiZOcclusion;
 struct HorizonFix;
 struct IBL;
+struct LightBleedFix;
 struct LightLimitFix;
 struct LinearLighting;
 struct LODBlending;
@@ -21,13 +23,12 @@ struct InteriorSun;
 struct LivingWindows;
 struct Seasons;
 struct Wind;
-struct ActorSnow;
+struct GpuDrivenStatics;
 struct MotionBlur;
 struct PhysicalSky;
-struct RainRefraction;
-struct NRD;
-struct ScreenSpaceGI;
-struct ScreenSpaceReflections;
+struct RealRain;
+struct RadianceCascades;
+struct RadianceReflections;
 struct ScreenSpaceShadows;
 struct Skylighting;
 struct TerrainVariation;
@@ -45,6 +46,7 @@ struct WaterEffects;
 struct PerformanceOverlay;
 struct WetnessEffects;
 struct WaterCustomization;
+struct EyeShading;
 struct ExtendedTranslucency;
 struct ReverseZ;
 struct Upscaling;
@@ -58,10 +60,12 @@ struct ScreenshotFeature;
 struct Skin;
 struct SnowCover;
 struct ParticleSim;
-struct BloodAndDirt;
 struct ProceduralLightning;
+struct AtmosphericOptics;
 struct ProceduralNightSky;
 struct HeatHaze;
+struct RainRunoff;
+struct LODShadows;
 struct Rainbows;
 struct CameraFX;
 struct CapsuleShadows;
@@ -69,6 +73,7 @@ struct HairBacklighting;
 struct NightEye;
 struct FurShells;
 struct DetailMaps;
+struct MeshQuality;
 struct LandscapeSeams;
 struct SnowDeformation;
 struct CausticLight;
@@ -82,6 +87,7 @@ class RenderDoc;
 class RemoteControl;
 class Menu;
 class SceneSettingsManager;
+class TerrainHeightMap;
 class HiZPyramid;
 
 namespace SIE
@@ -138,6 +144,7 @@ namespace globals
 		extern HiZOcclusion hiZOcclusion;
 		extern HorizonFix horizonFix;
 		extern IBL ibl;
+		extern LightBleedFix lightBleedFix;
 		extern LightLimitFix lightLimitFix;
 		extern LinearLighting linearLighting;
 		extern LODBlending lodBlending;
@@ -145,13 +152,12 @@ namespace globals
 		extern LivingWindows livingWindows;
 		extern Seasons seasons;
 		extern Wind wind;
-		extern ActorSnow actorSnow;
+		extern GpuDrivenStatics gpuDrivenStatics;
 		extern MotionBlur motionBlur;
 		extern PhysicalSky physicalSky;
-		extern RainRefraction rainRefraction;
-		extern NRD nrd;
-		extern ScreenSpaceGI screenSpaceGI;
-		extern ScreenSpaceReflections screenSpaceReflections;
+		extern RealRain realRain;
+		extern RadianceCascades radianceCascades;
+		extern RadianceReflections radianceReflections;
 		extern ScreenSpaceShadows screenSpaceShadows;
 		extern Skylighting skylighting;
 		extern TerrainVariation terrainVariation;
@@ -166,6 +172,7 @@ namespace globals
 		extern VolumetricLighting volumetricLighting;
 		extern ViewAtmosphere viewAtmosphere;
 		extern WaterCustomization waterCustomization;
+		extern EyeShading eyeShading;
 		extern WaterEffects waterEffects;
 		extern PerformanceOverlay performanceOverlay;
 		extern WetnessEffects wetnessEffects;
@@ -186,10 +193,12 @@ namespace globals
 		extern Skin skin;
 		extern SnowCover snowCover;
 		extern ParticleSim particleSim;
-		extern BloodAndDirt bloodAndDirt;
 		extern ProceduralLightning proceduralLightning;
+		extern AtmosphericOptics atmosphericOptics;
 		extern ProceduralNightSky proceduralNightSky;
 		extern HeatHaze heatHaze;
+		extern RainRunoff rainRunoff;
+		extern LODShadows lodShadows;
 		extern Rainbows rainbows;
 		extern CameraFX cameraFX;
 		extern CapsuleShadows capsuleShadows;
@@ -197,6 +206,7 @@ namespace globals
 		extern NightEye nightEye;
 		extern FurShells furShells;
 		extern DetailMaps detailMaps;
+		extern MeshQuality meshQuality;
 		extern LandscapeSeams landscapeSeams;
 		extern SnowDeformation snowDeformation;
 		extern CausticLight causticLight;
@@ -277,6 +287,7 @@ namespace globals
 		extern float* deltaTime;
 		extern RE::BSUtilityShader* utilityShader;
 		extern RE::PlayerCharacter* player;
+		extern RE::BGSGrassManager* grassManager;
 		extern RE::Sky* sky;
 		extern RE::UI* ui;
 		extern RE::Calendar* calendar;
@@ -286,7 +297,7 @@ namespace globals
 
 		extern RE::BSGraphics::PixelShader** currentPixelShader;
 		extern RE::BSGraphics::VertexShader** currentVertexShader;
-		extern REX::EnumSet<RE::BSGraphics::ShaderFlags, uint32_t>* stateUpdateFlags;
+		extern REX::TEnumSet<RE::BSGraphics::ShaderFlags, uint32_t>* stateUpdateFlags;
 
 		extern RE::Setting* bEnableLandFade;
 		extern RE::Setting* bShadowsOnGrass;
@@ -317,6 +328,7 @@ namespace globals
 	extern Menu* menu;
 	extern SIE::ShaderCache* shaderCache;
 	extern Profiler* profiler;
+	extern TerrainHeightMap* terrainHeightMap;
 	extern HiZPyramid* hiZPyramid;
 	extern SceneSettingsManager* sceneSettingsManager;
 

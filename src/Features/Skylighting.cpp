@@ -11,6 +11,7 @@
 #include "Utils/VersionedRelocation.h"
 
 #include <numbers>
+#include "Utils/Game.h"
 
 #define I18N_KEY_PREFIX "feature.skylighting."
 
@@ -275,7 +276,8 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 			((int)cellID.z - probeArrayDims[2] / 2) % probeArrayDims[2] },
 		.ValidMargin = { (int)cellIDDiff.x, (int)cellIDDiff.y, (int)cellIDDiff.z },
 		.ZenithOffset = eyePos - zenithEyePos,
-		.ZenithValid = zenithValid,
+		// False once Skylighting is switched off live: its capture is no longer bound for the shaders that read it
+		.ZenithValid = loaded && zenithValid,
 		.MinDiffuseVisibility = settings.MinDiffuseVisibility,
 		.MinSpecularVisibility = settings.MinSpecularVisibility,
 		.AccumulateOcclusion = !zenithFrame,
@@ -496,7 +498,7 @@ RE::BSShaderProperty::RenderPassArray* Skylighting::BSLightingShaderProperty_Get
 		if (geometry->worldBound.center.z + geometry->worldBound.radius < skylighting.probeGridBottomZ - OCCLUSION_BELOW_GRID_MARGIN)
 			return precipitationOcclusionMapRenderPassList;
 
-		if (auto userData = geometry->GetUserData()) {
+		if (auto userData = Util::GetOwnerReference(geometry)) {
 			RE::BSFadeNode* fadeNode = nullptr;
 
 			RE::NiNode* parent = geometry->parent;

@@ -225,8 +225,18 @@ void LandscapeSeams::Bind(RE::BSGeometry* a_geometry)
 		}
 	}
 
-	// Bind each run of consecutive slots with one call.
+	// Save what the slots held, then bind each run of consecutive slots with one call.
 	auto* context = globals::d3d::context;
+	if (!viewsSaved) {
+		for (uint32_t first = 0; first < NumPSTextures;) {
+			uint32_t count = 1;
+			while (first + count < NumPSTextures && PSTextureSlots[first + count] == PSTextureSlots[first] + count)
+				++count;
+			context->PSGetShaderResources(PSTextureSlots[first], count, savedViews.data() + first);
+			first += count;
+		}
+		viewsSaved = true;
+	}
 	for (uint32_t first = 0; first < NumPSTextures;) {
 		uint32_t count = 1;
 		while (first + count < NumPSTextures && PSTextureSlots[first + count] == PSTextureSlots[first] + count)
@@ -234,6 +244,26 @@ void LandscapeSeams::Bind(RE::BSGeometry* a_geometry)
 		context->PSSetShaderResources(PSTextureSlots[first], count, views.data() + first);
 		first += count;
 	}
+}
+
+void LandscapeSeams::Unbind()
+{
+	if (!viewsSaved)
+		return;
+	auto* context = globals::d3d::context;
+	for (uint32_t first = 0; first < NumPSTextures;) {
+		uint32_t count = 1;
+		while (first + count < NumPSTextures && PSTextureSlots[first + count] == PSTextureSlots[first] + count)
+			++count;
+		context->PSSetShaderResources(PSTextureSlots[first], count, savedViews.data() + first);
+		first += count;
+	}
+	for (auto*& view : savedViews) {
+		if (view)
+			view->Release();
+		view = nullptr;
+	}
+	viewsSaved = false;
 }
 
 void LandscapeSeams::Heal(const QuadKey& a_key, const Quad& a_quad, Healed& a_out, bool a_extrasOnly) const
@@ -906,11 +936,23 @@ struct LandscapeSeams::Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	struct BSLightingShader_RestoreGeometry
+	{
+		static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, uint32_t a_renderFlags)
+		{
+			if (a_pass != nullptr && ((a_pass->passEnum - SIE::ShaderCache::LightingTechniqueStart) & SeamsFlag) != 0)
+				globals::features::landscapeSeams.Unbind();
+			func(a_shader, a_pass, a_renderFlags);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	static void Install()
 	{
 		stl::detour_thunk<TESObjectLAND_SetupMaterial>(REL::RelocationID(18368, 18791));
 		stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
 		stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
+		stl::write_vfunc<0x7, BSLightingShader_RestoreGeometry>(RE::VTABLE_BSLightingShader[0]);
 	}
 };
 

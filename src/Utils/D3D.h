@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdint>
 #include <d3d11.h>
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -10,9 +11,24 @@
 #include <winrt/base.h>
 
 #include "Utils/FileSystem.h"
+class Texture2D;
 
 namespace Util
 {
+	class HeightMap;
+	/** @brief Releases a COM reference and sets the pointer to null. */
+	template <class T>
+	void ReleaseAndNull(T*& resource)
+	{
+		if (resource) {
+			resource->Release();
+			resource = nullptr;
+		}
+	}
+
+	/** @brief Creates a single-mip square texture with an SRV and optional UAV. The caller owns the result. */
+	Texture2D* CreateSquareTexture(uint32_t dim, DXGI_FORMAT format, bool unorderedAccess, const char* name);
+
 	/**
 	 * @brief ID3DInclude handler resolving #include paths under Data\Shaders,
 	 *        shared by every HLSL compile call site in this codebase.
@@ -182,6 +198,9 @@ namespace Util
 	 * @return S_OK on success, or an error HRESULT.
 	 */
 	HRESULT LoadTextureFromFile(ID3D11Device* device, const std::filesystem::path& path, ID3D11Texture2D** outTex, ID3D11ShaderResourceView** outSRV);
+
+	bool LoadR8HeightMapFromDDS(const std::filesystem::path& path, HeightMap& map);
+	winrt::com_ptr<ID3D11ShaderResourceView> CreateConstantFloatTexture(ID3D11Device* device, float value, const char* name);
 
 	/**
 	 * @brief Get the current scene depth SRV, preferring terrain-blended depth when active.

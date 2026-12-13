@@ -615,6 +615,35 @@ namespace WetnessEffects
 		return sampleOffset;
 	}
 
+	// Gradient of one value-noise octave, by central differences.
+	float2 GetNoiseGradient(float2 position, float offset)
+	{
+		const float step = 0.05;
+		const float3 p = float3(position, offset);
+		return float2(Random::perlinNoise(p + float3(step, 0, 0)) - Random::perlinNoise(p - float3(step, 0, 0)),
+				   Random::perlinNoise(p + float3(0, step, 0)) - Random::perlinNoise(p - float3(0, step, 0))) /
+		       (2.0 * step);
+	}
+
+	// Ripples running downstream on flowing water: two noise layers advected along the flow and cross-faded half
+	// a cycle apart, so the pattern moves with the water without stretching.
+	float2 GetFlowRipples(float2 position, float2 velocity, float time)
+	{
+		static const float Scale = 1.0 / 24.0;  // ripple size, about two thirds of a texel of runoff
+		static const float Cycle = 1.5;         // seconds before a layer resets
+		const float phase0 = frac(time / Cycle);
+		const float phase1 = frac(time / Cycle + 0.5);
+		const float2 p = position * Scale;
+		const float2 travel = velocity * Cycle * Scale;
+		const float2 g0 = GetNoiseGradient(p - travel * phase0, 0.0);
+		const float2 g1 = GetNoiseGradient(p - travel * phase1 + 0.37, 7.0);
+		return lerp(g0, g1, abs(phase0 * 2.0 - 1.0));
+	}
+
+	/**
+	 * @param runoff Rain Runoff on this surface (RainRunoff::Sample): x standing water 0 to 1, y wetness of the
+	 * ground (running film, recent water, soaked soil) 0 to 1, zw flow in units per second. Zero off the landscape.
+	 */
 	SurfaceWetnessState GetSurfaceWetnessState(
 		float3 worldPosition,
 		float3 ripplePosition,
@@ -630,7 +659,8 @@ namespace WetnessEffects
 		bool enableRainFlowEffects,
 		bool attachToModel = false,
 		float2 parallaxOffset = float2(0.0, 0.0),
-		float2 surfaceHeight = float2(0.5, 0.0))
+		float2 surfaceHeight = float2(0.5, 0.0),
+		float4 runoff = 0.0)
 	{
 		SurfaceWetnessState state = InitSurfaceWetnessState(shadingNormal, 1.0);
 		float3 positionDx = 0.0;
@@ -668,6 +698,8 @@ namespace WetnessEffects
 		float minWetnessValue = SharedData::wetnessEffectsSettings.MinRainWetness;
 		float minWetnessAngle = saturate(max(minWetnessValue, vertexNormal.z));
 		float flatnessAmount = smoothstep(SharedData::wetnessEffectsSettings.PuddleMaxAngle, 1.0, minWetnessAngle);
+		// water the runoff gathered lies flat whatever the slope of the texture under it
+		flatnessAmount = max(flatnessAmount, runoff.x);
 
 		float4 raindropInfo = float4(0, 0, 1, 0);
 		bool calculateRipples = enablePuddleEffects && SharedData::wetnessEffectsSettings.EnableRipples;
@@ -700,7 +732,7 @@ namespace WetnessEffects
 		rainWetness += rainWetnessAdd;
 
 		float shoreWetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
-		float wetness = max(shoreWetness, rainWetness);
+		float wetness = max(max(shoreWetness, rainWetness), runoff.y);
 
 		float puddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
 		float puddle = wetness;
@@ -713,6 +745,11 @@ namespace WetnessEffects
 		}
 
 		puddle *= saturate(wetnessOcclusion * 2.0) * nearFactor;
+		// runoff carries water under cover too, so it is not masked by the sky occlusion
+		puddle = max(puddle, max(runoff.x, runoff.y * 0.6) * nearFactor);
+		// a film running down a slope reads as a glossy sheet of water, not only as darker ground
+		const float runoffFilm = saturate(length(runoff.zw) / 20.0) * saturate(runoff.y * 2.0) * nearFactor;
+		puddle = max(puddle, runoffFilm * 0.95);
 
 		state.glossinessAlbedo = max(puddle, shoreFactorAlbedo * SharedData::wetnessEffectsSettings.MaxShoreWetness);
 		state.glossinessAlbedo *= state.glossinessAlbedo;
@@ -739,6 +776,15 @@ namespace WetnessEffects
 		float beadCoverage = (1.0 - impactSurfaceCoverage) * (1.0 - smoothstep(0.0, 0.02, standingWater));
 		float3 rippleNormal = normalize(lerp(float3(0, 0, 1), raindropInfo.xyz, lerp(flatnessAmount, 1.0, 0.5)));
 		state.normal = normalize(lerp(shadingNormal, rippleNormal, puddleCoverage));
+
+		// running water: the film on slopes (y) as well as the streams through the puddles (x)
+		const float runoffSpeed = length(runoff.zw);
+		[branch] if (max(runoff.x, runoff.y) > 0.01 && runoffSpeed > 1.0)
+		{
+			const float flowStrength = saturate(runoffSpeed / 40.0) * saturate(max(runoff.x, runoff.y) * 3.0) * nearFactor;
+			const float2 ripples = GetFlowRipples(puddlePosition.xy, runoff.zw, SharedData::wetnessEffectsSettings.Time);
+			state.normal = normalize(state.normal - float3(ripples * 0.6 * flowStrength, 0.0));
+		}
 
 		if (enableRainFlowEffects) {
 			float flowRange = max(SharedData::wetnessEffectsSettings.RaindropFxRange, 1.0);

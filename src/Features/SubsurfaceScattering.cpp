@@ -5,6 +5,7 @@
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/MathUtils.h"
+#include "Utils/Game.h"
 
 #define I18N_KEY_PREFIX "feature.sss."
 
@@ -16,6 +17,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableCharacterLighting,
 	CharacterLightingStrength,
 	CharacterLightingHumanoidOnly,
+	CharacterLightingEquipment,
 	SSMode,
 	ScatterMode,
 	BaseProfile,
@@ -45,6 +47,10 @@ void SubsurfaceScattering::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("character_lighting_humanoid_only_tooltip"), "Applies character lighting only to human, elf and beast races. Creatures such as Falmer and draugr stop glowing."));
 		}
+		ImGui::SliderFloat(T(TKEY("character_lighting_equipment"), "Armor and Weapons"), &settings.CharacterLightingEquipment, 0.0f, 1.0f, "%.2f");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("character_lighting_equipment_tooltip"), "Share of the character light that worn armor and held weapons get, including a soft sheen on metal. 0 leaves it on skin and hair only."));
+		}
 	}
 
 	ImGui::RadioButton(T(TKEY("separable_sss"), "Separable SSS"), &settings.SSMode, 0);
@@ -73,14 +79,14 @@ void SubsurfaceScattering::DrawSettings()
 	if (settings.SSMode == 0) {
 		ImGui::SeparatorText(T(TKEY("base_profile"), "Base Profile"));
 		ImGui::PushID("BaseProfile");
-		ImGui::SliderFloat(T(TKEY("blur_radius"), "Blur Radius"), &settings.BaseProfile.BlurRadius, 0, 3, "%.2f");
+		ImGui::SliderFloat(T(TKEY("blur_radius"), "Blur Radius"), &settings.BaseProfile.BlurRadius, 0, 5, "%.2f");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("blur_radius_tooltip"), "Blur radius."));
+			ImGui::Text("%s", T(TKEY("blur_radius_tooltip"), "Scattering distance. 1 spreads light about 1.2 cm under the surface, like real skin."));
 		}
 
 		ImGui::SliderFloat(T(TKEY("thickness"), "Thickness"), &settings.BaseProfile.Thickness, 0, 3, "%.2f");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("thickness_tooltip"), "Blur radius relative to depth."));
+			ImGui::Text("%s", T(TKEY("thickness_tooltip"), "How sharply depth steps (ear, nose and lip edges, other objects) stop the scattering. Sloped skin still scatters."));
 		}
 
 		updateKernels |= ImGui::ColorEdit3(T(TKEY("strength"), "Strength"), (float*)&settings.BaseProfile.Strength);
@@ -89,14 +95,14 @@ void SubsurfaceScattering::DrawSettings()
 
 		ImGui::SeparatorText(T(TKEY("human_profile"), "Human Profile"));
 		ImGui::PushID("HumanProfile");
-		ImGui::SliderFloat(T(TKEY("blur_radius"), "Blur Radius"), &settings.HumanProfile.BlurRadius, 0, 3, "%.2f");
+		ImGui::SliderFloat(T(TKEY("blur_radius"), "Blur Radius"), &settings.HumanProfile.BlurRadius, 0, 5, "%.2f");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("blur_radius_tooltip"), "Blur radius."));
+			ImGui::Text("%s", T(TKEY("blur_radius_tooltip"), "Scattering distance. 1 spreads light about 1.2 cm under the surface, like real skin."));
 		}
 
 		ImGui::SliderFloat(T(TKEY("thickness"), "Thickness"), &settings.HumanProfile.Thickness, 0, 3, "%.2f");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("thickness_tooltip"), "Blur radius relative to depth."));
+			ImGui::Text("%s", T(TKEY("thickness_tooltip"), "How sharply depth steps (ear, nose and lip edges, other objects) stop the scattering. Sloped skin still scatters."));
 		}
 
 		updateKernels |= ImGui::ColorEdit3(T(TKEY("strength"), "Strength"), (float*)&settings.HumanProfile.Strength);
@@ -143,7 +149,7 @@ void SubsurfaceScattering::DrawSettings()
 		if (!a_enabled || !ImGui::TreeNodeEx(a_label))
 			return;
 		if (settings.SSMode == 0) {
-			ImGui::SliderFloat(T(TKEY("blur_radius"), "Blur Radius"), &a_profile.BlurRadius, 0, 3, "%.2f");
+			ImGui::SliderFloat(T(TKEY("blur_radius"), "Blur Radius"), &a_profile.BlurRadius, 0, 5, "%.2f");
 			ImGui::SliderFloat(T(TKEY("thickness"), "Thickness"), &a_profile.Thickness, 0, 3, "%.2f");
 			updateKernels |= ImGui::ColorEdit3(T(TKEY("strength"), "Strength"), (float*)&a_profile.Strength);
 			updateKernels |= ImGui::ColorEdit3(T(TKEY("falloff"), "Falloff"), (float*)&a_profile.Falloff);
@@ -271,7 +277,8 @@ void SubsurfaceScattering::DrawSSS()
 	{
 		auto cameraData = globals::game::shadowState->GetRuntimeData().cameraData.getEye();
 
-		blurCBData.SSSS_FOVY = atan(1.0f / cameraData.projMat.m[0][0]) * 2.0f * (180.0f / 3.14159265359f);
+		blurCBData.ProjScaleX = std::abs(cameraData.projMat.m[0][0]);
+		blurCBData.ProjScaleY = std::abs(cameraData.projMat.m[1][1]);
 
 		auto profileData = [](const DiffusionProfile& a_profile, bool a_enabled) {
 			return float4{ a_profile.BlurRadius, a_profile.Thickness, a_enabled ? 1.0f : 0.0f, 0.0f };
@@ -301,7 +308,7 @@ void SubsurfaceScattering::DrawSSS()
 		context->CSSetConstantBuffers(1, 1, buffer);
 		context->CSSetSamplers(0, 1, &globals::deferred->pointSampler);
 
-		// Consume the same active forward color target that SSGI composites into.
+		// Consume the same active forward color target the deferred composite writes.
 		auto main = renderer->GetRuntimeData().renderTargets[globals::deferred->forwardRenderTargets[0]];
 
 		auto mask = renderer->GetRuntimeData().renderTargets[MASKS];
@@ -457,8 +464,10 @@ void SubsurfaceScattering::Reset()
 	auto shaderManager = globals::game::smState;
 	auto shaderCache = globals::shaderCache;
 	shaderManager->characterLightEnabled = shaderCache->IsEnabled() ? settings.EnableCharacterLighting : true;
-	if (shaderCache->IsEnabled())
+	if (shaderCache->IsEnabled()) {
 		shaderManager->characterLightParams[2] = settings.CharacterLightingStrength;
+		shaderManager->characterLightParams[3] = settings.CharacterLightingEquipment;
+	}
 
 	if (updateKernels) {
 		updateKernels = false;
@@ -489,6 +498,7 @@ void SubsurfaceScattering::LoadSettings(json& o_json)
 	settings.BurleySamples = std::clamp(settings.BurleySamples, 1u, 64u);
 	const Settings defaults{};
 	settings.CharacterLightingStrength = Util::ClampFinite(settings.CharacterLightingStrength, defaults.CharacterLightingStrength, 0.0f, 3.0f);
+	settings.CharacterLightingEquipment = Util::ClampFinite(settings.CharacterLightingEquipment, defaults.CharacterLightingEquipment, 0.0f, 1.0f);
 	settings.MeanFreePathBase.w = Util::ClampFinite(settings.MeanFreePathBase.w, defaults.MeanFreePathBase.w, 0.01f, 10.0f);
 	settings.MeanFreePathHuman.w = Util::ClampFinite(settings.MeanFreePathHuman.w, defaults.MeanFreePathHuman.w, 0.01f, 10.0f);
 	settings.MeanFreePathFoliage.w = Util::ClampFinite(settings.MeanFreePathFoliage.w, defaults.MeanFreePathFoliage.w, 0.01f, 10.0f);
@@ -584,21 +594,57 @@ bool SubsurfaceScattering::SuppressCharacterLight(RE::BSGeometry* a_geometry) co
 {
 	if (!loaded || !settings.EnableCharacterLighting || !settings.CharacterLightingHumanoidOnly || !a_geometry)
 		return false;
-	auto* ref = a_geometry->GetUserData();
+	auto* ref = Util::GetOwnerReference(a_geometry);
 	auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
 	auto* race = actor ? actor->GetRace() : nullptr;
 	return race && !race->data.flags.any(RE::RACE_DATA::Flag::kFaceGenHead);
 }
 
+namespace
+{
+	bool IsSkinShaded(const RE::BSShaderProperty* a_property)
+	{
+		return a_property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kFace, RE::BSShaderProperty::EShaderPropertyFlag::kFaceGenRGBTint);
+	}
+}
+
+bool SubsurfaceScattering::AddCharacterLight(const RE::BSLightingShaderProperty* a_property, RE::BSGeometry* a_geometry) const
+{
+	using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+	const bool skin = IsSkinShaded(a_property);
+	if (!loaded || !settings.EnableCharacterLighting || (!skin && settings.CharacterLightingEquipment <= 0.0f) || !a_geometry)
+		return false;
+	if (!globals::shaderCache->IsEnabled() || !globals::state->ShaderEnabled(RE::BSShader::Type::Lighting))
+		return false;
+	if (a_property->flags.any(Flag::kLODObjects, Flag::kLODLandscape, Flag::kHDLODObjects))
+		return false;
+	if (!skin && a_property->flags.any(Flag::kDecal, Flag::kDynamicDecal))
+		return false;
+	if (a_property->material && a_property->material->GetFeature() == RE::BSShaderMaterial::Feature::kEye)
+		return false;
+	auto* ref = Util::GetOwnerReference(a_geometry);
+	auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
+	auto* race = actor ? actor->GetRace() : nullptr;
+	return race && (!settings.CharacterLightingHumanoidOnly || race->data.flags.any(RE::RACE_DATA::Flag::kFaceGenHead));
+}
+
 RE::BSShaderProperty::RenderPassArray* SubsurfaceScattering::Hooks::BSLightingShaderProperty_GetRenderPasses::thunk(RE::BSLightingShaderProperty* a_property, RE::BSGeometry* a_geometry, std::uint32_t a_renderFlags, RE::BSShaderAccumulator* a_accumulator)
 {
 	constexpr auto kCharacterLighting = RE::BSShaderProperty::EShaderPropertyFlag::kCharacterLighting;
-	if (!a_property->flags.any(kCharacterLighting) || !globals::features::subsurfaceScattering.SuppressCharacterLight(a_geometry))
+	const auto& feature = globals::features::subsurfaceScattering;
+	const bool flagged = a_property->flags.any(kCharacterLighting);
+	if (flagged ? !feature.SuppressCharacterLight(a_geometry) : !feature.AddCharacterLight(a_property, a_geometry))
 		return func(a_property, a_geometry, a_renderFlags, a_accumulator);
 
-	a_property->flags.reset(kCharacterLighting);
+	if (flagged)
+		a_property->flags.reset(kCharacterLighting);
+	else
+		a_property->flags.set(kCharacterLighting);
 	auto* renderPasses = func(a_property, a_geometry, a_renderFlags, a_accumulator);
-	a_property->flags.set(kCharacterLighting);
+	if (flagged)
+		a_property->flags.set(kCharacterLighting);
+	else
+		a_property->flags.reset(kCharacterLighting);
 	return renderPasses;
 }
 
@@ -631,6 +677,12 @@ void SubsurfaceScattering::BSLightingShader_SetupSkin(RE::BSRenderPass* a_pass)
 void SubsurfaceScattering::Hooks::BSLightingShader_SetupGeometry::thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 {
 	globals::features::subsurfaceScattering.BSLightingShader_SetupSkin(Pass);
+	// A non-skin pass drawn with the character light whose property does not carry the flag got it from GetRenderPasses.
+	constexpr auto equipment = static_cast<uint>(State::ExtraShaderDescriptors::CharacterLightEquipment);
+	auto& descriptor = globals::state->permutationData.ExtraShaderDescriptor;
+	const auto* property = Pass->shaderProperty;
+	const bool fullShare = property && (property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kCharacterLighting) || IsSkinShaded(property));
+	descriptor = fullShare ? descriptor & ~equipment : descriptor | equipment;
 	func(This, Pass, RenderFlags);
 }
 

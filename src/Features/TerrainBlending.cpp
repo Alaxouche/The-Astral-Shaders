@@ -66,6 +66,49 @@ ID3D11ComputeShader* TerrainBlending::GetDepthBlendShader()
 	return depthBlendShader;
 }
 
+ID3D11ComputeShader* TerrainBlending::GetMergeDepthShader()
+{
+	if (!mergeDepthShader) {
+		logger::debug("Compiling DepthBlend.hlsl MERGE");
+		mergeDepthShader = (ID3D11ComputeShader*)Util::CompileShader(L"Data\\Shaders\\TerrainBlending\\DepthBlend.hlsl", { { "MERGE", "" } }, "cs_5_0");
+	}
+	return mergeDepthShader;
+}
+
+void TerrainBlending::MergeSceneDepthIntoBlend()
+{
+	if (!settings.Enabled || !blendedDepthTexture || !blendedDepthTexture16 || !depthSRVBackup)
+		return;
+
+	auto* shader = GetMergeDepthShader();
+	if (!shader)
+		return;
+
+	auto context = globals::d3d::context;
+
+	// Main depth must be unbound as a DSV before reading it as an SRV.
+	context->OMSetRenderTargets(0, nullptr, nullptr);
+	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
+
+	// The backup SRV still views main depth, including late writes.
+	ID3D11ShaderResourceView* views[1] = { depthSRVBackup };
+	context->CSSetShaderResources(0, 1, views);
+
+	ID3D11UnorderedAccessView* uavs[2] = { blendedDepthTexture->uav.get(), blendedDepthTexture16->uav.get() };
+	context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
+
+	context->CSSetShader(shader, nullptr, 0);
+
+	auto dispatchCount = Util::GetScreenDispatchCount();
+	context->Dispatch(dispatchCount.x, dispatchCount.y, 1);
+
+	ID3D11ShaderResourceView* nullViews[1] = { nullptr };
+	context->CSSetShaderResources(0, 1, nullViews);
+	ID3D11UnorderedAccessView* nullUavs[2] = { nullptr, nullptr };
+	context->CSSetUnorderedAccessViews(0, ARRAYSIZE(nullUavs), nullUavs, nullptr);
+	context->CSSetShader(nullptr, nullptr, 0);
+}
+
 void TerrainBlending::SetupResources()
 {
 	auto renderer = globals::game::renderer;
@@ -75,38 +118,38 @@ void TerrainBlending::SetupResources()
 		auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 
 		D3D11_TEXTURE2D_DESC texDesc;
-		mainDepth.texture->GetDesc(&texDesc);
-		DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, NULL, &terrainDepth.texture));
-		Util::SetResourceName(terrainDepth.texture, "TerrainBlending::TerrainDepth");
+		REX::W32::AsReal(mainDepth.texture)->GetDesc(&texDesc);
+		DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, NULL, REX::W32::AsReal(&terrainDepth.texture)));
+		Util::SetResourceName(REX::W32::AsReal(terrainDepth.texture), "TerrainBlending::TerrainDepth");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc;
-		mainDepth.depthSRV->GetDesc(&srvDesc);
-		DX::ThrowIfFailed(device->CreateShaderResourceView(terrainDepth.texture, &srvDesc, &terrainDepth.depthSRV));
-		Util::SetResourceName(terrainDepth.depthSRV, "TerrainBlending::TerrainDepth SRV");
+		REX::W32::AsReal(mainDepth.depthSRV)->GetDesc(&srvDesc);
+		DX::ThrowIfFailed(device->CreateShaderResourceView(REX::W32::AsReal(terrainDepth.texture), &srvDesc, REX::W32::AsReal(&terrainDepth.depthSRV)));
+		Util::SetResourceName(REX::W32::AsReal(terrainDepth.depthSRV), "TerrainBlending::TerrainDepth SRV");
 
 		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc;
-		mainDepth.views[0]->GetDesc(&dsvDesc);
-		DX::ThrowIfFailed(device->CreateDepthStencilView(terrainDepth.texture, &dsvDesc, &terrainDepth.views[0]));
-		Util::SetResourceName(terrainDepth.views[0], "TerrainBlending::TerrainDepth DSV");
+		REX::W32::AsReal(mainDepth.views[0])->GetDesc(&dsvDesc);
+		DX::ThrowIfFailed(device->CreateDepthStencilView(REX::W32::AsReal(terrainDepth.texture), &dsvDesc, REX::W32::CastTo<::ID3D11DepthStencilView*>(&terrainDepth.views[0])));
+		Util::SetResourceName(REX::W32::AsReal(terrainDepth.views[0]), "TerrainBlending::TerrainDepth DSV");
 	}
 
 	{
 		auto main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 
 		D3D11_TEXTURE2D_DESC texDesc{};
-		main.texture->GetDesc(&texDesc);
+		REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
 		texDesc.Format = DXGI_FORMAT_R32_FLOAT;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
 		blendedDepthTexture = new Texture2D(texDesc, "TerrainBlending::BlendedDepth");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-		main.SRV->GetDesc(&srvDesc);
+		REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
 		srvDesc.Format = texDesc.Format;
 		blendedDepthTexture->CreateSRV(srvDesc);
 
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
-		main.UAV->GetDesc(&uavDesc);
+		REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 		uavDesc.Format = texDesc.Format;
 		blendedDepthTexture->CreateUAV(uavDesc);
 
@@ -121,10 +164,10 @@ void TerrainBlending::SetupResources()
 		}
 
 		auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-		depthSRVBackup = mainDepth.depthSRV;
+		depthSRVBackup = REX::W32::AsReal(mainDepth.depthSRV);
 
 		auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-		prepassSRVBackup = zPrepassCopy.depthSRV;
+		prepassSRVBackup = REX::W32::AsReal(zPrepassCopy.depthSRV);
 	}
 
 	{
@@ -140,6 +183,14 @@ void TerrainBlending::SetupResources()
 
 void TerrainBlending::PostPostLoad()
 {
+	// NMN_DeformableTerrain tessellates terrain from clip depth and cannot undo the depth offset this feature
+	// adds, so its terrain is displaced wrongly.
+	if (GetModuleHandleW(L"NMN_DeformableTerrain.dll")) {
+		failedLoadedMessage = "Disabled as Dynamic Terrain Deformation (NMN_DeformableTerrain.dll) is installed: its tessellated terrain cannot take this feature's depth offset";
+		loaded = false;
+		logger::warn("[TerrainBlending] {}", failedLoadedMessage);
+		return;
+	}
 	Hooks::Install();
 }
 
@@ -162,11 +213,11 @@ void TerrainBlending::TerrainShaderHacks()
 		auto renderer = globals::game::renderer;
 		auto context = globals::d3d::context;
 		if (renderAltTerrain) {
-			auto dsv = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0];
+			auto dsv = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
 			context->OMSetRenderTargets(0, nullptr, dsv);
 			context->VSSetShader(GetTerrainOffsetVertexShader(), NULL, NULL);
 		} else {
-			auto dsv = terrainDepth.views[0];
+			auto dsv = REX::W32::AsReal(terrainDepth.views[0]);
 			context->OMSetRenderTargets(0, nullptr, dsv);
 			auto shadowState = globals::game::shadowState;
 			auto& currentVertexShader = shadowState->GetRuntimeData().currentVertexShader;
@@ -181,7 +232,7 @@ void TerrainBlending::ResetDepth()
 	TracyD3D11Zone(globals::state->tracyCtx, "Terrain Blending - Reset Depth");
 	auto context = globals::d3d::context;
 
-	auto dsv = terrainDepth.views[0];
+	auto dsv = REX::W32::AsReal(terrainDepth.views[0]);
 	globals::profiler->BeginPass("TerrainBlending::ClearDepth");
 	context->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, 1.0f, 0u);
 	globals::profiler->EndPass();
@@ -234,7 +285,7 @@ void TerrainBlending::BlendPrepassDepths()
 	{
 		TracyD3D11Zone(globals::state->tracyCtx, "Terrain Blending - Depth Blend CS");
 
-		ID3D11ShaderResourceView* views[2] = { depthSRVBackup, terrainDepth.depthSRV };
+		ID3D11ShaderResourceView* views[2] = { depthSRVBackup, REX::W32::AsReal(terrainDepth.depthSRV) };
 		context->CSSetShaderResources(0, ARRAYSIZE(views), views);
 
 		ID3D11UnorderedAccessView* uavs[2] = { blendedDepthTexture->uav.get(), blendedDepthTexture16 ? blendedDepthTexture16->uav.get() : nullptr };
@@ -263,7 +314,7 @@ void TerrainBlending::BlendPrepassDepths()
 	auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 
 	globals::profiler->BeginPass("TerrainBlending::CopyDepth");
-	context->CopyResource(terrainDepth.texture, mainDepth.texture);
+	context->CopyResource(REX::W32::AsReal(terrainDepth.texture), REX::W32::AsReal(mainDepth.texture));
 	globals::profiler->EndPass();
 
 	if (globals::state->frameAnnotations)
@@ -284,6 +335,7 @@ void TerrainBlending::ClearShaderCache()
 		depthBlendShader->Release();
 		depthBlendShader = nullptr;
 	}
+	Util::ReleaseAndNull(mergeDepthShader);
 }
 
 namespace
@@ -379,8 +431,8 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 	singleton.eyePosition = Util::GetEyePosition();
 
 	if (shaderCache->IsEnabled() && singleton.settings.Enabled) {
-		mainDepth.depthSRV = singleton.blendedDepthTexture->srv.get();
-		zPrepassCopy.depthSRV = singleton.blendedDepthTexture->srv.get();
+		mainDepth.depthSRV = REX::W32::AsW32(singleton.blendedDepthTexture->srv.get());
+		zPrepassCopy.depthSRV = REX::W32::AsW32(singleton.blendedDepthTexture->srv.get());
 
 		singleton.renderDepth = true;
 		singleton.ResetDepth();
@@ -399,8 +451,8 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 
 		singleton.BlendPrepassDepths();
 	} else {
-		mainDepth.depthSRV = singleton.depthSRVBackup;
-		zPrepassCopy.depthSRV = singleton.prepassSRVBackup;
+		mainDepth.depthSRV = REX::W32::AsW32(singleton.depthSRVBackup);
+		zPrepassCopy.depthSRV = REX::W32::AsW32(singleton.prepassSRVBackup);
 
 		{
 			ZoneScopedN("Terrain Depth - Game Render");
@@ -420,7 +472,10 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 			bool inTerrain = a_pass->shaderProperty && a_pass->shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape);
 
 			if (inTerrain && a_pass->geometry) {
-				if ((a_pass->geometry->worldBound.center.GetDistance(singleton.eyePosition) - a_pass->geometry->worldBound.radius) > 1024.0f) {
+				// Nearest bound point beyond 1024 units, compared squared: distance > radius + 1024, both non-negative
+				const auto& bound = a_pass->geometry->worldBound;
+				const float reach = bound.radius + 1024.0f;
+				if (bound.center.GetSquaredDistance(singleton.eyePosition) > reach * reach) {
 					inTerrain = false;
 				}
 			}
@@ -471,8 +526,8 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 		auto renderer = globals::game::renderer;
 		auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-		mainDepth.depthSRV = depthSRVBackup;
-		zPrepassCopy.depthSRV = prepassSRVBackup;
+		mainDepth.depthSRV = REX::W32::AsW32(depthSRVBackup);
+		zPrepassCopy.depthSRV = REX::W32::AsW32(prepassSRVBackup);
 		return;
 	}
 
@@ -481,7 +536,7 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 	auto shadowState = globals::game::shadowState;
 	auto stateUpdateFlags = globals::game::stateUpdateFlags;
 
-	context->PSSetShaderResources(55, 1, &terrainDepth.depthSRV);
+	context->PSSetShaderResources(55, 1, REX::W32::AsReal(&terrainDepth.depthSRV));
 
 	const uint64_t terrainPassCount = static_cast<uint64_t>(terrainRenderPasses.size());
 	const uint64_t noBlendPassCount = static_cast<uint64_t>(renderPasses.size());
@@ -530,10 +585,10 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 	}
 
 	auto& mainDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-	mainDepth.depthSRV = depthSRVBackup;
+	mainDepth.depthSRV = REX::W32::AsW32(depthSRVBackup);
 	// Point the prepass copy back at its own texture: Deferred copies the final depth into it,
 	// and everything after this pass (water included) should read that rather than blended prepass depth.
 	auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-	zPrepassCopy.depthSRV = prepassSRVBackup;
+	zPrepassCopy.depthSRV = REX::W32::AsW32(prepassSRVBackup);
 }
 #undef I18N_KEY_PREFIX

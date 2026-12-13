@@ -9,6 +9,7 @@
 
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "I18n/I18n.h"
+#include "State.h"
 #include "Util.h"
 #include "Utils/Form.h"
 
@@ -110,6 +111,7 @@ void CloudStormManager::CompileShaders(Util::AsyncShaderSet& a_shaders)
 	activeIds.clear();
 	wind.clear();
 	references.clear();
+	++replacementRevision;
 	replacementNodes.clear();
 	replacementTextures.clear();
 	a_shaders.Add(program, L"Data\\Shaders\\PhysicalSky\\StormNdf.cs.hlsl");
@@ -125,6 +127,7 @@ void CloudStormManager::Update(TextureManager& textures, ID3D11ShaderResourceVie
 		activeWorldspace.clear();
 		wind.clear();
 		references.clear();
+		++replacementRevision;
 		replacementNodes.clear();
 		replacementTextures.clear();
 		key.reset();
@@ -169,6 +172,7 @@ void CloudStormManager::Update(TextureManager& textures, ID3D11ShaderResourceVie
 	const auto previousStorms = std::exchange(active, {});
 	const auto previousWind = std::exchange(wind, {});
 	references.clear();
+	++replacementRevision;
 	replacementNodes.clear();
 	replacementTextures.clear();
 	altitude = { FLT_MAX, -FLT_MAX };
@@ -488,25 +492,78 @@ bool CloudStormManager::Replaces(const RE::BSGeometry* geometry) const
 	// Runs for every culled geometry while a storm is active: nothing configured means nothing to replace.
 	if (!geometry || active.empty() || (replacementNodes.empty() && references.empty() && replacementTextures.empty()))
 		return false;
-	for (const RE::NiAVObject* node = geometry; node; node = node->parent) {
-		if (std::ranges::find(replacementNodes, node->name) != replacementNodes.end())
-			return true;
+
+	// Per-thread, per-frame memo: the reference roots (Get3D is virtual), the answer for each parent node
+	// (siblings share it, so each ancestor chain is walked once a frame) and for each effect texture path
+	// (interned strings, held alive by their materials for the frame). replacementRevision drops it all
+	// when the storm configuration is rebuilt mid-frame.
+	struct FrameMemo
+	{
+		uint32_t frame = ~0u;
+		uint64_t revision = ~0ull;
+		const CloudStormManager* owner = nullptr;
+		std::vector<const RE::NiAVObject*> roots;
+		ankerl::unordered_dense::map<const RE::NiAVObject*, bool> parents;
+		ankerl::unordered_dense::map<const char*, bool> textures;
+	};
+	thread_local FrameMemo memo;
+	const uint32_t frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0u;
+	if (memo.frame != frame || memo.revision != replacementRevision || memo.owner != this) {
+		memo.frame = frame;
+		memo.revision = replacementRevision;
+		memo.owner = this;
+		memo.roots.clear();
+		memo.parents.clear();
+		memo.textures.clear();
 		for (const auto* reference : references)
-			if (reference && node == reference->Get3D())
-				return true;
+			if (const RE::NiAVObject* root = reference ? reference->Get3D() : nullptr)
+				memo.roots.push_back(root);
 	}
+
+	const auto matches = [&](const RE::NiAVObject* node) {
+		return std::ranges::find(replacementNodes, node->name) != replacementNodes.end() ||
+		       std::ranges::find(memo.roots, node) != memo.roots.end();
+	};
+	if (!replacementNodes.empty() || !memo.roots.empty()) {
+		if (matches(geometry))
+			return true;
+		if (const RE::NiAVObject* parent = geometry->parent) {
+			bool replaced;
+			if (const auto cached = memo.parents.find(parent); cached != memo.parents.end()) {
+				replaced = cached->second;
+			} else {
+				replaced = false;
+				for (const RE::NiAVObject* node = parent; node && !replaced; node = node->parent)
+					replaced = matches(node);
+				memo.parents.emplace(parent, replaced);
+			}
+			if (replaced)
+				return true;
+		}
+	}
+
 	if (!replacementTextures.empty()) {
 		auto* property = geometry->GetGeometryRuntimeData().shaderProperty.get();
 		auto* material = property ? property->GetBaseMaterial() : nullptr;
 		if (material && material->GetType() == RE::BSShaderMaterial::Type::kEffect) {
 			const auto* effect = static_cast<const RE::BSEffectShaderMaterial*>(material);
-			const std::string_view actual = effect->sourceTexturePath.c_str();
+			const char* path = effect->sourceTexturePath.c_str();
+			if (!path)
+				return false;
+			if (const auto cached = memo.textures.find(path); cached != memo.textures.end())
+				return cached->second;
+			const std::string_view actual = path;
+			const auto normalize = [](char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+			bool replaced = false;
 			for (const auto& expected : replacementTextures) {
-				const auto normalize = [](char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
 				if (actual.size() == expected.size() && std::equal(actual.begin(), actual.end(), expected.begin(),
-															[&](char a, char b) { return normalize(a) == normalize(b); }))
-					return true;
+															[&](char a, char b) { return normalize(a) == normalize(b); })) {
+					replaced = true;
+					break;
+				}
 			}
+			memo.textures.emplace(path, replaced);
+			return replaced;
 		}
 	}
 	return false;

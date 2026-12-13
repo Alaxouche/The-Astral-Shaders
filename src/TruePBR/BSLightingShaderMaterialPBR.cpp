@@ -2,6 +2,7 @@
 
 #include "TruePBR.h"
 
+/** @brief True when textureSet is non-null and its NiRTTI derives from BSTextureSet. */
 static bool IsValidTextureSet(const RE::BSTextureSet* textureSet)
 {
 	if (textureSet == nullptr) {

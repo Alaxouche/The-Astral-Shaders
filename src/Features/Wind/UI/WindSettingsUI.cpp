@@ -814,6 +814,11 @@ void Wind::DrawGrassWindSettings()
 	ImGui::EndDisabled();
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextUnformatted(T(TKEY("trunk_wind_intensity_tooltip"), "Scales Skyrim's vanilla grass motion; ambient tree bending always uses the shared wind field."));
+	ImGui::SliderFloat(T(TKEY("grass_wind_minimum_height"), "Minimum Grass Height"), &settings.grassWindMinimumHeight,
+		kGrassWindMinimumHeightMin, kGrassWindMinimumHeightMax, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("grass_wind_minimum_height_tooltip"),
+			"Grass meshes lower than this stay still, so fallen leaves, petals and other ground cover do not sway. Taller grass keeps all its wind. 0 lets everything move."));
 	if (Util::Button(T(TKEY("reset_grass_wind_settings"), "Reset Grass Settings")))
 		ResetGrassWindSettings();
 

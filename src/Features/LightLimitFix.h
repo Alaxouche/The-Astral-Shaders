@@ -9,14 +9,24 @@ struct LightLimitFix : OverlayFeature
 	// ClusterCullingCS stages every light in one thread group (16 x 16 x 4) of shared memory.
 	static_assert(MAX_LIGHTS <= 16 * 16 * 4);
 
+	/** @brief Per-texture entry of Data\ParticleLights\<texture>.ini ([Light] Cull, ColorMult*, RadiusMult). */
 	struct ParticleLightConfig
 	{
 		bool cull = false;
+		RE::NiColor colorMult{ 1.0f, 1.0f, 1.0f };
+		float radiusMult = 1.0f;
+	};
+
+	/** @brief Per-greyscale-texture entry of Data\ParticleLights\Gradients\<texture>.ini ([Gradient] Color). */
+	struct ParticleLightGradientConfig
+	{
+		RE::NiColor color{ 1.0f, 1.0f, 1.0f };
 	};
 
 	struct ParticleLightConfigStore
 	{
 		ankerl::unordered_dense::map<std::string, ParticleLightConfig> configs;
+		ankerl::unordered_dense::map<std::string, ParticleLightGradientConfig> gradients;
 
 		void Load();
 	};
@@ -26,6 +36,8 @@ struct LightLimitFix : OverlayFeature
 		RE::NiPoint3 position;
 		RE::NiColorA color;
 		float radius;
+		/** True for lights expanded from an NiParticleSystem: they use the soft particle falloff and their full radius. */
+		bool particle = false;
 	};
 
 	struct VertexColorCacheEntry
@@ -33,8 +45,19 @@ struct LightLimitFix : OverlayFeature
 		bool valid = false;
 		bool colorManagementEnabled = false;
 		bool acescgEnabled = false;
+		bool particleSystem = false;
+		bool hasGradient = false;
 		ParticleLightConfig config{};
+		RE::NiColor gradientColor{ 1.0f, 1.0f, 1.0f };
 		RE::NiColorA baseColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+	};
+
+	/** @brief A particle light as NPC detection sees it: world position, radius and luminance. */
+	struct DetectionParticleLight
+	{
+		RE::NiPoint3 position;
+		float radius;
+		float grey;
 	};
 
 	ParticleLightConfigStore particleLightConfigs;
@@ -43,6 +66,13 @@ struct LightLimitFix : OverlayFeature
 	eastl::vector<ResolvedParticleLight> queuedParticleLights;
 	eastl::vector<ResolvedParticleLight> currentParticleLights;
 	std::shared_mutex particleLightsMutex;
+
+	/** Written on the render thread when the light buffer is built, read by the AI light-level query. */
+	eastl::vector<DetectionParticleLight> detectionParticleLights;
+	std::shared_mutex detectionParticleLightsMutex;
+
+	/** @brief Adds the particle lights reaching a point to the light level NPC detection reads. */
+	void AddParticleLightLuminance(const RE::NiPoint3& a_targetPosition, int& a_numHits, float& a_lightLevel);
 
 	bool CheckParticleLights(RE::BSRenderPass* a_pass, uint32_t a_technique);
 	bool IsParticleLightEmitter(RE::BSGeometry* a_geometry);
@@ -78,6 +108,8 @@ public:
 		ShadowCaster = (1 << 3), /**< Is a BSShadowLight, whether or not it has shadow data this frame. */
 		LocalShadow = (1 << 4),  /**< Has a cached local shadow slice (localShadowIndex). */
 		Lightning = (1 << 5),    /**< Current-frame source; excluded from fog's light history. */
+		NoWater = (1 << 6),      /**< BSLight::affectWater is off, so water skips it. */
+		Particle = (1 << 7),     /**< Expanded from a particle system; soft (1 - d^2/r^2)^4 falloff. */
 
 		Initialised = (1 << 8),
 		Disabled = (1 << 9),
@@ -147,6 +179,10 @@ public:
 	static constexpr uint32_t LOCAL_SHADOW_MIN_RESOLUTION = 128;
 	static constexpr float LOCAL_SHADOW_FILTER_SCALE_MIN = 0.25f;
 	static constexpr float LOCAL_SHADOW_FILTER_SCALE_MAX = 2.0f;
+	static constexpr float LOCAL_SHADOW_SOFTNESS_MAX = 2.0f;
+	static constexpr float LOCAL_SHADOW_REDRAW_BUDGET_MAX_MS = 32.0f;
+	/** @brief Weight of a new measured redraw cost in a caster's running cost estimate. */
+	static constexpr float LOCAL_SHADOW_COST_EMA_WEIGHT = 0.25f;
 	static constexpr float LOCAL_SHADOW_MAX_POISSON_RADIUS = 16.0f;
 	/** @brief Base depth bias per engine texel, scaled by the light's shadowBiasScale to match the engine's own bias. */
 	static constexpr float LOCAL_SHADOW_DEPTH_BIAS = 0.00025f;
@@ -156,6 +192,7 @@ public:
 	static constexpr float LOCAL_SHADOW_MOVED_SCORE = 100000.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_THRESHOLD = 12.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_RADIUS_FRACTION = 0.02f;
+	static constexpr float LOCAL_SHADOW_FLICKER_REACH = 1.5f;
 	static constexpr float LOCAL_SHADOW_STATIC_IMPORTANCE_BASE = 0.25f;
 	static constexpr float LOCAL_SHADOW_ACTOR_MAX_SPEED = 64.0f;
 	static constexpr float LOCAL_SHADOW_ACTOR_REST_SPEED = 0.5f;
@@ -217,6 +254,13 @@ public:
 		float actorImportance = 0.0f;
 		float actorSpeed = 0.0f;
 		float intervalEma = 1.0f;
+		/** @brief LIGH flicker/pulse movement amplitude; the shadow renders from the parent node the light jitters around. */
+		float flickerAmplitude = 0.0f;
+		/** @brief LIGH form flickerAmplitude was read from; 0 until the light is initialised. */
+		RE::FormID flickerLighFormId = 0;
+		/** @brief Running estimate of one redraw's frame cost in microseconds, max(CPU submit, GPU raster); 0 until measured. */
+		float costUs = 0.0f;
+		bool pinned = false;
 		bool hidden = false;
 		bool dynamic = false;  // an actor is within reach
 		bool moving = false;   // one of those actors moved since the last schedule
@@ -275,7 +319,9 @@ public:
 		float LocalShadowFilterRadius;
 		float LocalShadowTexelSize;
 		uint ContactShadowSubSamples;
-		float pad1;
+		uint SunLitHair;  // 1: the forward hair pass reuses the directional shadow the deferred hair pass stored
+		float LocalShadowSoftness;  // penumbra scale of point-light shadows by source radius, 0 = fixed filter radius
+		float pad1[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 
@@ -350,8 +396,11 @@ public:
 
 	/** @brief Installs shader setup geometry hooks and the inverse-square light creation and luminance hooks. */
 	virtual void PostPostLoad() override;
-	/** @brief Unlocks the vanilla magic light limit on data load. */
+	/** @brief Unlocks the vanilla magic light limit and loads the shadow mesh exclusion lists on data load. */
 	virtual void DataLoaded() override;
+	bool WantsRenderPassSkipHook() const override { return true; }
+	/** @brief Drops point-light shadow-map draws of meshes listed in the shadow mesh exclusions. */
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* a_pass) override;
 	/** @brief Recompiles the cluster building and culling compute shaders. */
 	virtual void ClearShaderCache() override;
 
@@ -412,6 +461,19 @@ public:
 	uint32_t localShadowStatTracked = 0;
 	uint32_t localShadowStatCached = 0;
 	uint32_t localShadowStatRendered = 0;
+	/** @brief Estimated cost of the redraws scheduled this frame, in microseconds. */
+	float localShadowStatScheduledUs = 0.0f;
+
+	/** @brief Measures one engine shadow-map redraw (CPU submit and GPU raster) for the redraw budget. Render thread. */
+	struct LocalShadowCostTimer;
+	LocalShadowCostTimer* localShadowCostTimer = nullptr;
+	/** @brief Called by the shadow light Render hook before a point or spot light redraws its shadow map. */
+	void BeginLocalShadowRender(RE::BSShadowLight* a_light);
+	/** @brief Called by the shadow light Render hook after a point or spot light redrew its shadow map. */
+	void EndLocalShadowRender(RE::BSShadowLight* a_light);
+	/** @brief Closes this frame's GPU timestamp batch and folds resolved costs into the casters' estimates. */
+	void ResolveLocalShadowCosts();
+	void ApplyLocalShadowCost(RE::BSShadowLight* a_light, uint32_t a_costUs);
 
 	/** @brief True when local shadows are enabled and their hooks were installed at startup. */
 	bool IsLocalShadowsEnabled() const { return settings.EnableLocalShadows && localShadowHooksInstalled; }
@@ -445,6 +507,10 @@ public:
 	 * @return The result the engine should see.
 	 */
 	bool FilterLocalShadowCaster(RE::BSShadowLight* a_light, const RE::NiCamera* a_camera, bool a_result);
+	/** @brief Moves a flickering caster's light to its rest position for UpdateCamera; returns the light to restore from a_saved, or nullptr. */
+	RE::NiLight* PinLocalShadowOrigin(RE::BSShadowLight* a_light, RE::NiPoint3& a_saved);
+	/** @brief Movement amplitude of a light whose LIGH flickers or pulses, 0 otherwise. */
+	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
 	void CopyLocalShadowMaps();
 	/** @brief Binds the local shadow cache and projection buffer for pixel shaders. */
@@ -490,24 +556,43 @@ public:
 		bool EnableParticleLightsCulling = true;
 		bool EnableLightsVisualisation = false;
 		uint LightsVisualisationMode = 0;
-		bool EnableContactShadows = false;
+		bool EnableContactShadows = true;
 		uint ContactShadowMaxSteps = 4;
 		float ContactShadowMaxDistance = 1024.0f;
 		float ContactShadowLength = 8.0f;
 		float ContactShadowDepthThickness = 16.0f;
 		float ContactShadowStrength = 1.0f;
 		uint ContactShadowSubSamples = 1;
-		bool EnableLocalShadows = false;
+		bool EnableLocalShadows = true;
 		uint LocalShadowSlots = 16;
 		uint LocalShadowResolution = 0;
 		uint LocalShadowSamples = 8;
 		float LocalShadowFilterScale = 1.0f;
 		uint LocalShadowUpdatesPerFrame = 4;
+		/// Contact-hardened penumbra scale for point-light shadows; widens the filter with the light's source radius. 0 = off.
+		float LocalShadowSoftness = 0.0f;
+		/// Frame time the rotation may spend redrawing cached shadow maps, in ms; 0 = only Shadow Updates Per Frame limits it.
+		float LocalShadowRedrawBudgetMs = 2.0f;
+
+		// Particle lights: particle systems become one light per particle (merged when close), billboards one light.
+		bool EnableParticleLightsDetection = true;
+		bool EnableParticleLightsOptimization = true;
+		float ParticleLightsSaturation = 1.0f;
+		float ParticleBrightness = 1.0f;
+		float ParticleRadius = 1.0f;
+		float BillboardBrightness = 1.0f;
+		float BillboardRadius = 1.0f;
+		float ParticleClusterThreshold = 32.0f;
+		int MaxParticlesPerEmitter = 256;
+		float MaxParticleDistance = 6000.0f;
 
 		// Light attach gate: skips the engine's per-frame attach walk for unchanged dynamic lights.
 		bool SkipRedundantLightAttach = true;
 
 		float LightSourceSize = 1.0f;
+
+		// Forward (alpha-blended) hair takes the sun shadow its deferred pass wrote instead of the engine's lookup.
+		bool SunLitHair = true;
 	};
 
 	uint clusterSize[3] = { 16 };
@@ -571,6 +656,14 @@ public:
 		using RenderPass2 = BSBatchRenderer_RenderPassImmediately<2>;
 		using RenderPass3 = BSBatchRenderer_RenderPassImmediately<3>;
 		using RenderPass4 = BSBatchRenderer_RenderPassImmediately<4>;
+
+		/** @brief Wraps the AI light-level query so particle lights count toward NPC detection. */
+		struct AIProcess_CalculateLightValue_GetLuminance
+		{
+			static float thunk(RE::ShadowSceneNode* a_shadowSceneNode, RE::NiPoint3& a_targetPosition, int& a_numHits,
+				float& a_sunLightLevel, float& a_lightLevel, RE::NiLight& a_refLight, int32_t a_shadowBitMask);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 
 		struct BSGeometry_Destroy
 		{
@@ -676,6 +769,9 @@ private:
 
 	VertexColorCacheEntry GetParticleLightConfig(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_shaderProperty);
 	bool QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
+	/** @brief Expands a particle system's live particles into lights, merging neighbours within the cluster threshold. */
+	void QueueParticleSystemLights(RE::NiParticleSystem* a_system, const RE::NiColorA& a_color, float a_radiusMult);
+	void DrawParticleLightSettings();
 };
 
 template <>

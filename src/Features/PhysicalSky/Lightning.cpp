@@ -32,6 +32,19 @@ namespace
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+
+	// A weather thunders when it carries a thunder sound (SNAM type 3), the same marker the engine's
+	// own lightning scheduler plays from. Clear, cloudy or plain rain weathers carry none.
+	bool IsThunderWeather(RE::TESWeather* a_weather)
+	{
+		if (!a_weather)
+			return false;
+		for (auto* sound : a_weather->sounds) {
+			if (sound && sound->type.get() == RE::TESWeather::SoundType::kThunder)
+				return true;
+		}
+		return false;
+	}
 }
 
 void PhysicalSky::Settings::SanitizeLightning()
@@ -331,7 +344,8 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 	const auto& settings = physicalSky.settings;
 	const float intensity = settings.lightningIntensity;
 	// Ownership follows the configured override, not source/shader readiness.
-	// A zero rate or a missing cloud must not bring vanilla lightning back.
+	// A zero rate or a missing cloud must not bring vanilla lightning back; with volumetric clouds
+	// turned off there is nothing to strike from, so vanilla lightning and thunder stay.
 	const bool overrideWeather = physicalSky.IsActive() && intensity > 0.f && settings.enableVolumetricClouds;
 	available &= overrideWeather && physicalSky.VolumetricCloudsEnabled() && candidates && segments && readback && PlayWeatherSound::func.address() != 0;
 	if (!available || worldspace != currentWorldspace) {
@@ -368,15 +382,20 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 			nextEvent = time + 3.0;
 		}
 	}
+	// Automatic discharges need a thunderstorm: any dense cloud qualifies as a source, so without this
+	// fair-weather cumulus and overcast skies struck too, and each discharge floods the scene with light.
+	// New Lightning and Replay (replay) still work in any weather.
+	const auto* sky = globals::game::sky;
+	const bool thunderWeather = sky && IsThunderWeather(sky->currentWeather);
 	// Count storm activity during a discharge too, so high rates can run back to back.
-	if (time >= nextEvent)
+	if (time >= nextEvent && thunderWeather)
 		eventHazard += (time - previousTime) * settings.lightning.rate / 60.0;
 	// Estimate the mask lead time from the current frame interval. Preparing only
 	// near the end of a long burst avoids holding a source while its cloud moves away.
 	const double leadTime = std::clamp((time - previousTime) * 22.0, 0.1, 5.5);
 	const double remaining = phase == Phase::Flashing ? std::max(0.0, LightningPulse::Duration(pulseParameters) - (time - flashStart)) : 0.0;
 	const double rate = settings.lightning.rate / 60.0;
-	const bool automatic = settings.lightning.rate > 0.f;
+	const bool automatic = settings.lightning.rate > 0.f && thunderWeather;
 	if (!automatic && !replay) {
 		pendingPhase = Phase::Idle;
 		pendingPositionRadius = {};

@@ -43,6 +43,8 @@ public:
 	bool featureDLSSG = false;
 	bool dlssgResourcesRetained = false;
 	uint32_t dlssgMaxFramesToGenerate = 1;
+	// DLSSGState::bIsDynamicMFGSupported, queried alongside dlssgMaxFramesToGenerate.
+	bool dlssgDynamicSupported = false;
 	sl::DLSSGStatus lastDLSSGStatus = sl::DLSSGStatus::eOk;
 	uint32_t lastDLSSGFramesPresented = 0;
 	bool dlssgVSyncSupported = false;

@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "InteriorSun/Settings.h"
 #include "ShaderCache.h"
 
 struct InteriorSun : Feature
@@ -19,6 +20,11 @@ public:
 
 	/** @brief Draws the ImGui settings UI for Interior Sun configuration. */
 	virtual void DrawSettings() override;
+	bool HasDebugSection() const override { return true; }
+	/** Shows the interior shadow map with admitted openings highlighted. */
+	void DrawDebugSection() override;
+	/** Releases preview resources after the last frame that displays them. */
+	void Reset() override;
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
@@ -27,13 +33,17 @@ public:
 	/** @brief Updates the interior sun state based on the current cell during the early prepass. */
 	virtual void EarlyPrepass() override;
 	/** @brief Prepares window pane shadows before the sun shadow maps render (render thread). */
-	void PreShadowMaps();
+	bool WantsPreShadowMapsHook() const override { return true; }
+	void PreShadowMaps() override;
 	/** @brief Combines physical openings and binds the window entry maps after the sun shadow maps. */
-	void PostShadowMaps();
+	bool WantsPostShadowMapsHook() const override { return true; }
+	void PostShadowMaps() override;
 	/** @brief Swaps in the window-clipped caster shader for draws into the current sun cascade. */
-	void OnDraw();
+	bool WantsDrawHook() const override { return true; }
+	void OnDraw() override;
 	/** @brief Returns true for mapped window panes while the sun cascades render; the entry maps replace them. */
-	bool ShouldSkipRenderPass(const RE::BSRenderPass* pass);
+	bool WantsRenderPassSkipHook() const override { return true; }
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* pass) override;
 	/** @brief Binds (or clears) the window entry maps for the volumetric lighting generate compute pass. */
 	void BindVolumetricWindowShadows(bool bind);
 	virtual void ClearShaderCache() override;
@@ -47,15 +57,7 @@ public:
 		LoadWindowTextures();
 	}
 
-	struct Settings
-	{
-		bool ForceDoubleSidedRendering = true;
-		float InteriorShadowDistance = 5000;
-		bool DetectOpenings = true;
-		float MinimumOpeningWidth = 16.0f;
-		float MinimumDepthDrop = 64.0f;
-		int MinimumRimCoverage = 60;
-	};
+	using Settings = InteriorSunSettings;
 
 	Settings settings;
 
@@ -84,6 +86,9 @@ public:
 
 	/**
 	 * @brief Conditionally disables backface culling for shadow rendering in interior sun cells.
+	 *
+	 * Applies to every RenderShadowmap pass in a sunlit interior, the sun's cascades and local light shadow maps alike,
+	 * as open-shaders does.
 	 * @param pass The current render pass being processed.
 	 * @param technique The shader technique flags for the pass.
 	 */
@@ -133,18 +138,27 @@ public:
 	static bool IsInteriorWithSun(const RE::TESObjectCELL* cell);
 	/** @brief Returns whether this feature is loaded and the current cell has interior sun enabled. */
 	bool IsActiveInteriorSun() const { return loaded && isInteriorWithSun.load(); }
+	/** @brief Surface directional-light multiplier for the current cell. */
+	float GetDirectionalIntensity() const { return settings.GetDirectionalIntensity(IsActiveInteriorSun()); }
+	/** @brief Directional scattering multiplier for the current cell. */
+	float GetVolumetricIntensity() const { return settings.GetVolumetricIntensity(IsActiveInteriorSun()); }
+	/** @brief Scales the shared directional light by the interior directional intensity in sun-lit interiors. */
+	void ModifySharedLighting(SharedLighting& lighting) override;
 	virtual bool IsCore() const override { return true; };
 
 	/** @brief Set on the main thread when a loading screen opens; consumed on the render thread. */
 	std::atomic<bool> sceneTransitionPending = false;
 
 private:
+	std::atomic<bool> windowShadersChanged{ false };
 	struct StartShadowCamera
 	{
 		static void thunk(RE::BSShaderAccumulator* accumulator, RE::NiCamera* camera);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 	void LoadWindowTextures();
+	void ExtendOpeningDepth(RE::TESObjectCELL* cell, RE::BSShadowDirectionalLight& light);
+	void InstallWindowGlowHooks();
 
 	enum class CellFlagExt : uint16_t
 	{
@@ -153,8 +167,6 @@ private:
 
 	float* gShadowDistance = nullptr;
 	float* gInteriorShadowDistance = nullptr;
-	/** @brief fInteriorShadowDistance as the INIs set it, captured on first use; restored outside sunlit interiors. */
-	float iniInteriorShadowDistance = -1.0f;
 	uint32_t* rasterStateCullMode = nullptr;
 
 	RE::TESObjectCELL* currentCell = nullptr;
@@ -176,6 +188,6 @@ private:
 
 	void PopulateReplacementJobArrays(RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays);
 
-	static void SetShadowDistance(bool inInterior);
 	void ApplyInteriorShadowDistance();
+	static void SetShadowDistance(bool inInterior);
 };

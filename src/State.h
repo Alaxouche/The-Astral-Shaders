@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <d3d11_1.h>
+#include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -99,6 +100,8 @@ public:
 	std::array<int, static_cast<size_t>(UtilityKind::Count)> utilityDrawsByKind{};
 	std::array<float, static_cast<size_t>(UtilityKind::Count)> smoothUtilityTimeByKind{};
 	std::array<double, static_cast<size_t>(UtilityKind::Count)> smoothUtilityDrawsByKind{};
+	/** @brief EMA-smoothed Utility draws per frame by the innermost profiler CPU scope open at the draw (empty key: no scope), split by kind. */
+	std::map<std::string, std::array<double, static_cast<size_t>(UtilityKind::Count)>, std::less<>> smoothUtilityDrawsByScope;
 	/** @brief The kind of the Utility draw being set up, from its pixel descriptor. */
 	UtilityKind ClassifyUtilityDraw() const;
 
@@ -107,8 +110,11 @@ public:
 	LARGE_INTEGER frameStartTime;
 	bool frameTimingActive = false;
 
-	/** @brief Per-draw-call hook: updates feature state, constant buffers, and overlay. */
-	void Draw();
+	/**
+	 * @brief Per-draw-call hook: updates feature state, constant buffers, and overlay.
+	 * @param a_isCompute True when the engine is setting up a compute dispatch rather than a draw.
+	 */
+	void Draw(bool a_isCompute);
 	/** @brief Refreshes the global wind fields of PerShader from Wind and uploads it when it changed. */
 	void UpdatePermutationBuffer();
 	/**
@@ -420,9 +426,10 @@ public:
 
 	/**
 	 * Updates Lighting shader permutation state from the current render pass.
-	 * @param a_pass The Lighting render pass whose blend state should be inspected.
+	 * @param a_shader The Lighting shader whose technique identifies eye passes.
+	 * @param a_pass The Lighting render pass whose blend state and eye material should be inspected.
 	 */
-	void UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass);
+	void UpdateLightingShaderPermutation(RE::BSShader* a_shader, RE::BSRenderPass* a_pass);
 
 	struct LightingVariantState
 	{
@@ -433,10 +440,13 @@ public:
 		ID3D11PixelShader* full = nullptr;
 		ID3D11PixelShader* lite = nullptr;
 		ID3D11PixelShader* detail = nullptr;
+		ID3D11PixelShader* eye = nullptr;
 		ID3D11PixelShader* bound = nullptr;
 		bool resolved = false;
 		bool detailEligible = false;
 		bool detailResolved = false;
+		bool eyeEligible = false;
+		bool eyeResolved = false;
 	};
 	LightingVariantState lightingVariant;
 	float waterGridTop = 0.0f;
@@ -472,10 +482,21 @@ public:
 		IsSecunda = 1 << 23,
 		IsStarField = 1 << 24,
 		IsGalaxyLayer = 1 << 25,
+		// Wetness Effects character rain spots (Lighting only). Share IsSecunda's and IsStarField's bits: only Sky reads
+		// those, UpdateSkyShaderPermutation clears them on every sky draw, CharacterRainSurfaces on every Lighting draw.
+		IsCharacterRainSurface = 1 << 23,
+		IsHeldWeapon = 1 << 24,
+		// Mesh Quality: alpha-blended Lighting draw outside the equal-depth pass, skips cutout coverage. Shares
+		// IsGalaxyLayer's bit: only Sky reads that one, and UpdateSkyShaderPermutation clears it on every sky draw.
+		NoAlphaCoverage = 1 << 25,
 		SeasonsFoliage = 1 << 26,    // fork: Seasons, non-tree vegetation (bushes, ferns, ivy) recognised by model path
 		SeasonsEvergreen = 1 << 27,  // fork: Seasons, conifer tree (keeps its colour)
 		SeasonsGrass = 1 << 28,      // fork: Seasons, grass placed as a static (cliff grass): grass palette
 		TreeBend = 1 << 10,          // Wind: this Lighting/Utility draw is a loaded tree that bends (bit 28 in Open Shaders is Seasons here)
+		// Bottle's bits 26, 27 and 29 are Seasons here: they sit on the three high bits.
+		PlacedEffect = 1 << 29,
+		CharacterLightEquipment = 1 << 30,
+		SnowInactive = 1u << 31,
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */
@@ -502,6 +523,7 @@ public:
 	};
 
 	bool inWorld = false;
+	bool worldRenderedThisFrame = false;
 	bool activeReflections = false;
 	// Frame the world was last rendered in. inWorld is only true inside Main_RenderWorld, so
 	// passes that run later in the frame compare this with frameCount instead.
@@ -514,6 +536,7 @@ public:
 	// Avoids repeated IsMenuOpen calls (each constructs a BSFixedString).
 	bool isMainMenuOpen = false;
 	bool isLoadingMenuOpen = false;
+	bool wasLoadingMenuOpen = false;  // isLoadingMenuOpen as Reset last dispatched it, so a change marks a scene transition
 	bool isMapMenuOpen = false;
 	bool isStatsMenuOpen = false;
 	bool flatWorldMapLoaded = false;  ///< FlatMapMarkersSSE is loaded, which flat world map mods (e.g. FWMF) rely on
@@ -586,15 +609,6 @@ public:
 		// across a facade; zero when the draw is not window glass.
 		float4 LivingWindowBound;
 
-		// Actor Snow: snow on the actor being drawn (x amount, y pattern seed, z slush, w strength);
-		// zero when the draw is not an actor or it carries no snow.
-		float4 ActorSnow;
-
-		// Actor Wetness: water the actor being drawn carries (x whole-body wetness 0 to 1, y strength,
-		// z absolute world height of the waded waterline, w wetness below it); zero when the draw is not
-		// an actor or it is dry.
-		float4 ActorWetness;
-
 		// Wind (Open Shaders layout), mirrored in PerShader in Permutation.hlsli. The global wind
 		// response comes from Wind::GetPermutationContribution(); the per-tree fields are set while
 		// a bending tree draws (ExtraShaderDescriptors::TreeBend) and cleared after it.
@@ -611,7 +625,7 @@ public:
 		float TrunkWindBendSensitivity;
 		float TreeLeafBaseWindFlutterGain;
 		uint EnableAmbientGrassWind;
-		float GrassWindPadding;
+		float MaterialEmissiveMultiplier = 1.0f;  // Interior Sun window glow on the current Lighting draw; 1 elsewhere
 
 		float GrassWindFlutterStrength;
 		float GrassWindFlutterFrequency;
@@ -626,7 +640,7 @@ public:
 		float TreeLeafTransientWindInfluence;
 		float TreeLeafTransientFlutterMaximum;
 		float GrassWindCompressionToBend;
-		float WindPadding;
+		float GrassWindMinimumHeight;  // grass meshes lower than this (model units) get no wind
 
 		float4 TreeWindProbeBase;
 		float4 TreeWindProbeTop;

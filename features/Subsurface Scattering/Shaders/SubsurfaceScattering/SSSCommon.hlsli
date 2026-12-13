@@ -21,11 +21,24 @@ cbuffer PerFrameSSS : register(b1)
 	float4 Kernels[SSSS_N_SAMPLES * SSS_PROFILE_COUNT];
 	float4 Profiles[SSS_PROFILE_COUNT];
 	float4 MeanFreePath[SSS_PROFILE_COUNT];
-	float SSSS_FOVY;
+	float ProjScaleX;  // Projection matrix [0][0]: 1 / tan(horizontal FOV / 2)
 	uint BurleySamples;
 	uint ScatterMode;
-	uint pad;
+	float ProjScaleY;  // Projection matrix [1][1]: 1 / tan(vertical FOV / 2)
 };
+
+// Separable kernel offsets are in profile units; one unit spans this many centimetres, so the
+// RANGE 3 kernel reaches 1.2 cm at Blur Radius 1 (the extent of a typical real-time skin profile).
+#define SSS_KERNEL_UNIT_CM 0.4
+
+/**
+ * Screen UV offset per game unit at a linear depth, per axis. The full screen spans
+ * 2 * tan(FOV / 2) * depth game units on each axis, so the axes differ by the aspect ratio.
+ */
+float2 SSSUVPerGameUnit(float linearDepth)
+{
+	return 0.5 * float2(ProjScaleX, ProjScaleY) / max(linearDepth, 1e-3);
+}
 
 uint SSSDecodeProfile(float encodedProfile)
 {

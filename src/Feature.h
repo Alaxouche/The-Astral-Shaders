@@ -7,6 +7,7 @@
 #include "I18n/I18n.h"
 #include "Utils/RestartSettings.h"
 
+#include <filesystem>
 #include <span>
 #include <string_view>
 #ifdef TRACY_ENABLE
@@ -71,6 +72,15 @@ struct Feature
 	virtual std::string GetShortName() = 0;
 	virtual std::string GetDisplayName() { return GetName(); }
 	static std::string TranslateCategory(std::string_view category);
+
+	/** @brief Names a renamed feature was saved under before, so a user's settings and boot toggle carry over. */
+	struct LegacyNames
+	{
+		std::string name;       ///< Former GetName(): the key of its settings in the user config
+		std::string shortName;  ///< Former GetShortName(): the key of its Disable at Boot toggle
+	};
+	/** @brief The feature's names before a rename; empty when it was never renamed. */
+	virtual LegacyNames GetLegacyNames() const { return {}; }
 	virtual std::string GetFeatureModLink() { return ""; }
 	virtual std::string_view GetShaderDefineName() { return ""; }
 
@@ -232,6 +242,65 @@ public:
 	virtual void OnBeforeInputPoll() {}
 
 	/**
+	 * @brief Opt-in flag checked once, when the hook's feature list is built: return true to have
+	 * PreShadowMaps() called once per frame, before the engine renders its shadow maps.
+	 */
+	virtual bool WantsPreShadowMapsHook() const { return false; }
+
+	/** @brief Called on the render thread once per frame before the shadow maps render, for every loaded feature that opted in via WantsPreShadowMapsHook(). */
+	virtual void PreShadowMaps() {}
+
+	/**
+	 * @brief Opt-in flag checked once, when the hook's feature list is built: return true to have
+	 * PostShadowMaps() called once per frame, after the engine renders its shadow maps.
+	 */
+	virtual bool WantsPostShadowMapsHook() const { return false; }
+
+	/** @brief Called on the render thread after the shadow maps render and before EarlyPrepass, so a feature can finish them before any lighting pass samples or copies them. */
+	virtual void PostShadowMaps() {}
+
+	/**
+	 * @brief Opt-in flag checked once, when the draw hook's feature list is built: return true to
+	 * have OnDraw() visited for every draw the shader cache sets up.
+	 */
+	virtual bool WantsDrawHook() const { return false; }
+
+	/**
+	 * @brief Called on the render thread for every draw the shader cache sets up, after the
+	 * shaders and their constant buffers are bound, for every loaded feature that opted in via
+	 * WantsDrawHook(). Runs thousands of times a frame.
+	 * @note Runs only while the shader cache is enabled, and never for compute dispatches.
+	 */
+	virtual void OnDraw() {}
+
+	/**
+	 * @brief Opt-in flag checked once, when the skip hook's feature list is built: return true to
+	 * have ShouldSkipRenderPass() consulted before every batched render pass draws. Default false
+	 * keeps the per-pass hot path free of the call for features that never drop passes.
+	 * @note Light Limit Fix's RenderPassImmediately detours carry this dispatch, so it runs only
+	 * while Light Limit Fix is loaded; with Light Limit Fix disabled at boot, no pass is dropped.
+	 * On AE, passes from BSShaderAccumulator::RenderPersistentPassList are covered only when Light
+	 * Limit Fix found and hooked that function's draw call; it logs a warning when it could not.
+	 */
+	virtual bool WantsRenderPassSkipHook() const { return false; }
+
+	/**
+	 * @brief Called on the render thread before a batched render pass draws, for every loaded
+	 * feature that opted in via WantsRenderPassSkipHook(), while Light Limit Fix is loaded.
+	 * @param a_pass The render pass about to draw.
+	 * @return True to drop the pass.
+	 */
+	virtual bool ShouldSkipRenderPass(const RE::BSRenderPass* /*a_pass*/) { return false; }
+
+	/**
+	 * @brief Called on the render thread at the first frame the Loading Menu is open (opening) and
+	 * the first frame it is closed again (closing), so a feature can clear per-cell caches its
+	 * render-thread work iterates without racing the main thread.
+	 * @param opening True when the Loading Menu has opened (old cell teardown), false when it has closed.
+	 */
+	virtual void OnSceneTransitionReset(bool /*opening*/) {}
+
+	/**
 	 * @brief Called during disk-cache shader loading to generate additional shader permutations.
 	 *
 	 * Invoked once per BSShader load when the shader cache is in disk-cache mode.
@@ -335,10 +404,31 @@ public:
 	/** @brief Invalidates any cached compiled shaders owned by this feature. */
 	virtual void ClearShaderCache() {}
 
+	/**
+	 * @brief Receives a watched shader source edit on the file watcher thread. Queue graphics work for the render thread.
+	 * @param a_path The edited .hlsl or .hlsli file.
+	 */
+	virtual void OnShaderSourceChanged(const std::filesystem::path& /*a_path*/) {}
+
 	static const std::vector<Feature*>& GetFeatureList();
 
 	/** @brief The loaded features that opted into the grass mesh hooks; built once, after features load. */
 	static const std::vector<Feature*>& GetGrassMeshHookFeatures();
+	/** @brief Visits PreShadowMaps() on every loaded feature that opted in via WantsPreShadowMapsHook(); the list is cached once. */
+	static void ApplyPreShadowMapsHooks();
+
+	/** @brief Visits PostShadowMaps() on every loaded feature that opted in via WantsPostShadowMapsHook(); the list is cached once. */
+	static void ApplyPostShadowMapsHooks();
+
+	/** @brief Visits OnDraw() on every loaded feature that opted in via WantsDrawHook(); the list is cached once. */
+	static void ApplyDrawHooks();
+
+	/**
+	 * @brief Asks every loaded feature that opted in via WantsRenderPassSkipHook() whether to drop a render pass; the list is cached once.
+	 * @param a_pass The render pass about to draw.
+	 * @return True when any of them drops it.
+	 */
+	static bool ShouldSkipRenderPassForFeatures(const RE::BSRenderPass* a_pass);
 
 	/**
 	 * @brief Finds a loaded feature by its short name.
@@ -347,6 +437,15 @@ public:
 	 * @return Pointer to the feature if found and loaded, nullptr otherwise.
 	 */
 	static Feature* FindFeatureByShortName(const std::string& shortName);
+
+	/**
+	 * @brief Maps a renamed feature's former short name to its current one, so files written before the rename (packs,
+	 * Baseline files, saved favourites and boot toggles) still reach it.
+	 *
+	 * @param shortName A short name as stored.
+	 * @return The current short name, or shortName unchanged when no feature was renamed from it.
+	 */
+	static std::string CurrentShortName(const std::string& shortName);
 
 	/**
 	 * @brief Gets sorted short names of all loaded features that appear in the menu.

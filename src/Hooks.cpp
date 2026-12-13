@@ -6,6 +6,7 @@
 #include "Utils/ExternalEmittance.h"
 #include "Utils/VersionedRelocation.h"
 
+#include "Deferred.h"
 #include "EngineFix.h"
 #include "Feature.h"
 #include "Globals.h"
@@ -20,6 +21,8 @@
 
 #include "CSEditor/SceneManager/WeatherTransition.h"
 #include "Features/Effects11.h"
+#include "Features/GpuDrivenStatics.h"
+#include "Features/ExponentialHeightFog.h"
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/HDRDisplay.h"
@@ -32,11 +35,11 @@
 #include "Features/NightEye.h"
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralNightSky.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Features/RemoteControl/FrameRecorder.h"
-#include "Features/ReverseZ.h"
 #include "Features/RemoteControl/NvPerf.h"
 #include "Features/RenderDoc.h"
+#include "Features/ReverseZ.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
@@ -46,6 +49,7 @@
 #include "Features/Wind/Wind.h"
 
 #include <unordered_map>
+#include "Utils/Game.h"
 
 namespace
 {
@@ -206,6 +210,7 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 
 	state->updateShader = true;
 	state->currentShader = shader;
+	globals::features::reverseZ.SetSkinnedGeometry(false);
 
 	state->currentVertexDescriptor = vertexDescriptor;
 	state->currentPixelDescriptor = pixelDescriptor;
@@ -276,11 +281,15 @@ namespace LightingExtensions
 	{
 		static void thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
 		{
-			globals::state->UpdateLightingShaderPermutation(pass);
+			if (globals::features::gpuDrivenStatics.loaded)
+				globals::features::gpuDrivenStatics.OnLightingSetupGeometry(pass);
+			globals::state->UpdateLightingShaderPermutation(shader, pass);
 			func(shader, pass, renderFlags);
 			globals::state->UpdateLightingVariant(pass);
+			globals::features::reverseZ.SetSkinnedGeometry(pass->geometry && pass->geometry->GetGeometryRuntimeData().skinInstance != nullptr);
 			if (globals::features::nightEye.loaded)
 				globals::features::nightEye.SetupGeometry(pass);
+			globals::deferred->BindForwardHairMasks();
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -295,8 +304,15 @@ namespace EffectExtensions
 			func(shader, pass, renderFlags);
 			if (globals::state->currentVertexDescriptor & static_cast<uint32_t>(SIE::ShaderCache::EffectShaderFlags::SkyObject))
 				globals::features::reverseZ.ClearSkyDepthBias();
+			globals::features::reverseZ.SetSkinnedGeometry(pass->geometry && pass->geometry->GetGeometryRuntimeData().skinInstance != nullptr);
 			ExternalEmittance::UpdatePermutation(pass);
 			globals::state->permutationData.EffectRadius = pass->geometry->worldBound.radius;
+			constexpr auto placedEffect = static_cast<uint32_t>(State::ExtraShaderDescriptors::PlacedEffect);
+			globals::state->permutationData.ExtraShaderDescriptor &= ~placedEffect;
+			const auto* reference = Util::GetOwnerReference(pass->geometry);
+			const auto* base = reference ? reference->GetBaseObject() : nullptr;
+			if (base && (base->Is(RE::FormType::MovableStatic) || base->Is(RE::FormType::Static)))
+				globals::state->permutationData.ExtraShaderDescriptor |= placedEffect;
 			if (globals::features::nightEye.loaded)
 				globals::features::nightEye.SetupGeometry(pass);
 		}
@@ -382,6 +398,8 @@ namespace GrassExtensions
 			// TruePBR marks converted grass properties with kMenuScreen.
 			state->SetGrassFlags(shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting),
 				shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen));
+			// native groups carry no scaled bound
+			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::SnowInactive);
 
 			// Grass meshes are rooted at the model origin, so the model bound's center sits about halfway up the mesh.
 			const auto& bound = pass->geometry->GetModelData().modelBound;
@@ -408,7 +426,7 @@ namespace WaterBlendHistory
 			const float clearColor[4] = { 0.f, 0.f, 0.f, 0.f };
 			const auto target = renderTargets[1];
 			globals::d3d::context->ClearRenderTargetView(
-				globals::game::renderer->GetRuntimeData().renderTargets[target].RTV,
+				REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[target].RTV),
 				clearColor);
 
 			func(imageSpaceShader, shape, param);
@@ -523,6 +541,8 @@ namespace PostProcessingExtensions
 			// Effects11 replaces the pass outright; when it does, the vanilla call is skipped
 			// and HandlePostProcessing fixes up the render-target state the pass would have set.
 			// Night Eye grades later, before the interface (NightEye::DrawBeforeInterface).
+			if (!renderToUI)
+				globals::features::exponentialHeightFog.GradeMapWeather(input);
 			if (state->HandlePostProcessing(input, output))
 				return;
 
@@ -545,8 +565,23 @@ namespace PostProcessingExtensions
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			func(This, Pass, RenderFlags);
-			if (globals::features::rainRefraction.loaded)
-				globals::features::rainRefraction.ModifyParticle();
+			if (globals::features::realRain.loaded)
+				globals::features::realRain.ModifyParticle(Pass);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	struct BSParticleShader_RestoreGeometry
+	{
+		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
+		{
+			// Before the engine restores its state, while the rain draw's targets and occlusion map are still bound
+			if (globals::features::realRain.loaded) {
+				globals::features::realRain.DrawDropCopies();
+				globals::features::realRain.DrawRainLayers();
+				globals::features::realRain.RestoreParticleResources();
+			}
+			func(This, Pass, RenderFlags);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -662,8 +697,10 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChain(
 void Hooks::BSGraphics_SetDirtyStates::thunk(bool isCompute)
 {
 	func(isCompute);
-	globals::state->Draw();
+	globals::state->Draw(isCompute);
 	if (!isCompute) {
+		if (globals::features::gpuDrivenStatics.loaded)
+			globals::features::gpuDrivenStatics.OnDrawStateFlush();
 		globals::state->BindVertexPermutationData();
 		VanillaBinding::BindDrawResources();
 	}
@@ -1163,7 +1200,7 @@ namespace Hooks
 		{
 			auto& hiz = globals::features::hiZOcclusion;
 			if (hiz.loaded && hiz.settings.enableHiZCulling) {
-				const uint32_t renderMode = accum->GetRuntimeData().renderMode;
+				const auto renderMode = static_cast<uint32_t>(accum->GetRuntimeData().renderMode);
 				const uint8_t pass = renderMode < 30 ? HiZOcclusion::GetPassKind(renderMode) : 0;
 				const bool collectStats = hiz.IsCollectingStats();
 				if (!collectStats && (pass == 0 || !hiz.CullsRenderMode(renderMode))) {
@@ -1461,6 +1498,7 @@ namespace Hooks
 		stl::detour_thunk<GrassExtensions::LoadGrassType>(REL::RelocationID(15214, 15383));
 		stl::write_vfunc<0x0, GrassExtensions::BSMultiStreamInstanceTriShape_dtor>(RE::VTABLE_BSMultiStreamInstanceTriShape[0]);
 		stl::write_vfunc<0x6, PostProcessingExtensions::BSParticleShader_SetupGeometry>(RE::VTABLE_BSParticleShader[0]);
+		stl::write_vfunc<0x7, PostProcessingExtensions::BSParticleShader_RestoreGeometry>(RE::VTABLE_BSParticleShader[0]);
 
 		logger::info("Installing post-processing hooks");
 		stl::write_thunk_call<PostProcessingExtensions::Main_HDRTonemapBlendCinematic_Render>(REL::RelocationID(99023, 105674).address() + REL::Relocate(0x1EA, 0x178));

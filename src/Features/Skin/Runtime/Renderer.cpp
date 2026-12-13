@@ -327,7 +327,19 @@ Skin::SkinData Skin::MakeData(const SkinMaterials::Material& a_material, bool a_
 Skin::SkinData Skin::GetCommonBufferData()
 {
 	std::lock_guard lock(mutex);
-	return MakeData(Resolve({}, settings.DefaultProfile), false);
+	return DefaultProfileData(false);
+}
+
+const Skin::SkinData& Skin::DefaultProfileData(bool a_head)
+{
+	// Resolving builds a whole material with its texture strings; draws within a frame all see the same settings.
+	const uint32_t frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0u;
+	if (defaultProfileFrame != frame) {
+		const auto resolved = Resolve({}, settings.DefaultProfile);
+		defaultProfileData = { MakeData(resolved, false), MakeData(resolved, true) };
+		defaultProfileFrame = frame;
+	}
+	return defaultProfileData[a_head ? 1 : 0];
 }
 
 void Skin::RestoreSampler()
@@ -352,10 +364,17 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	if (!PerGeometryCB)
 		return;
 	PerGeometryData data{};
-	data.profile = MakeData(Resolve({}, settings.DefaultProfile), false);
+	data.profile = DefaultProfileData(false);
 	data.profile.skinParams.w = 0;
 	if (a_pass && a_pass->geometry && !SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {
-		data.skinPerGeometry = GetWetness(a_pass->geometry);
+		// GetWetness walks the parent chain to find the actor; skip statics, which are never skinned.
+		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned)) {
+			data.skinPerGeometry = GetWetness(a_pass->geometry);
+			// SkinFlow simulates skinned actor surfaces only; Bind leaves t117/t118 alone and returns zeros otherwise.
+			const auto flow = skinFlow.Bind(globals::d3d::context, a_pass);
+			data.skinFlowParams = flow.params;
+			data.skinFlowLook = flow.look;
+		}
 		if (SkinMaterials::IsCompatible(a_pass->shaderProperty)) {
 			auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_pass->shaderProperty->material);
 			const RE::NiSourceTexture* subsurface = nullptr;
@@ -364,11 +383,11 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 			if (!subsurface || !subsurface->rendererTexture)
 				subsurface = material->rimSoftLightingTexture.get();
 			if (subsurface && subsurface->rendererTexture)
-				pendingSubsurface = subsurface->rendererTexture->resourceView;
+				pendingSubsurface = REX::W32::AsReal(subsurface->rendererTexture->resourceView);
 			else if (const auto black = globals::game::graphicsState->GetRuntimeData().defaultTextureBlack; black && black->rendererTexture)
-				pendingSubsurface = black->rendererTexture->resourceView;
+				pendingSubsurface = REX::W32::AsReal(black->rendererTexture->resourceView);
 			auto& entry = Observe(a_pass->geometry, a_pass->shaderProperty);
-			data.profile = MakeData(Resolve({}, settings.DefaultProfile), entry.head);
+			data.profile = DefaultProfileData(entry.head);
 			data.profile.skinDetailParams.w = 0;
 			if (entry.ready && entry.revision == revision && entry.characterRevision == characterRevision) {
 				data.profile = MakeData(entry.effective, entry.head);

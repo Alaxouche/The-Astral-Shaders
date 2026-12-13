@@ -1,4 +1,6 @@
 #include "State.h"
+
+#include "Features/CharacterRainSurfaces.h"
 #include "GpuPass.h"
 
 #include <algorithm>
@@ -21,6 +23,7 @@
 #include "Features/DetailMaps.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
+#include "Features/EyeShading.h"
 #include "Features/HDRDisplay.h"
 #include "Features/InteriorSun.h"
 #include "Features/LinearLighting.h"
@@ -28,7 +31,7 @@
 #include "Features/PostProcessing.h"
 #include "Features/PostProcessing/HistogramAutoExposure.h"
 #include "Features/ProceduralNightSky.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Features/RemoteControl/NvPerf.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/Skin.h"
@@ -61,18 +64,68 @@ static thread_local std::vector<TracyCZoneCtx> s_tracyPerfZones;
 #endif
 static thread_local std::vector<bool> s_perfEventEmitted;
 
-void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
+namespace
+{
+	bool ContainsEye(std::string_view a_name)
+	{
+		constexpr std::string_view eye = "eye";
+		return std::search(
+				   a_name.begin(), a_name.end(),
+				   eye.begin(), eye.end(),
+				   [](char a_lhs, char a_rhs) {
+					   return static_cast<char>(std::tolower(static_cast<unsigned char>(a_lhs))) == a_rhs;
+				   }) != a_name.end();
+	}
+
+	bool IsEyePass(const RE::BSShader* a_shader, const RE::BSRenderPass* a_pass)
+	{
+		if (a_shader) {
+			const auto rawTechnique = static_cast<const RE::BSLightingShader*>(a_shader)->currentRawTechnique;
+			if (SIE::ShaderCache::GetLightingTechnique(rawTechnique) == SIE::ShaderCache::LightingShaderTechniques::Eye)
+				return true;
+		}
+
+		if (!a_pass || !a_pass->shaderProperty)
+			return false;
+
+		const auto* lightingProperty = a_pass->shaderProperty->GetRTTI() == globals::rtti::BSLightingShaderPropertyRTTI.get() ?
+		                                   static_cast<const RE::BSLightingShaderProperty*>(a_pass->shaderProperty) :
+		                                   nullptr;
+		if (!lightingProperty || !lightingProperty->material)
+			return false;
+
+		const auto feature = lightingProperty->material->GetFeature();
+		if (feature == RE::BSShaderMaterial::Feature::kEye)
+			return true;
+
+		return feature == RE::BSShaderMaterial::Feature::kEnvironmentMap &&
+		       a_pass->geometry &&
+		       ContainsEye(a_pass->geometry->name.c_str());
+	}
+}
+
+void State::UpdateLightingShaderPermutation(RE::BSShader* a_shader, RE::BSRenderPass* a_pass)
 {
 	constexpr auto additiveLighting = static_cast<uint32_t>(ExtraShaderDescriptors::AdditiveLighting);
-	permutationData.ExtraShaderDescriptor &= ~additiveLighting;
+	constexpr auto isEye = static_cast<uint32_t>(ExtraShaderDescriptors::IsEye);
+	constexpr auto noAlphaCoverage = static_cast<uint32_t>(ExtraShaderDescriptors::NoAlphaCoverage);
+	permutationData.ExtraShaderDescriptor &= ~(additiveLighting | isEye | noAlphaCoverage);
+
+	if (IsEyePass(a_shader, a_pass))
+		permutationData.ExtraShaderDescriptor |= isEye;
+
+	CharacterRainSurfaces::UpdatePermutation(a_pass, permutationData.ExtraShaderDescriptor);
 
 	if (!a_pass || !a_pass->geometry)
 		return;
 
 	auto* alphaProperty = a_pass->geometry->GetGeometryRuntimeData().alphaProperty.get();
-	if (alphaProperty && alphaProperty->GetAlphaBlending() &&
-		alphaProperty->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kOne) {
-		permutationData.ExtraShaderDescriptor |= additiveLighting;
+	if (alphaProperty && alphaProperty->GetAlphaBlending()) {
+		auto* shadowState = globals::game::shadowState;
+		if (shadowState && shadowState->GetRuntimeData().depthStencilDepthMode != RE::BSGraphics::DepthStencilDepthMode::kTestEqual)
+			permutationData.ExtraShaderDescriptor |= noAlphaCoverage;
+		if (alphaProperty->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kOne)
+			permutationData.ExtraShaderDescriptor |= additiveLighting;
 	}
 }
 
@@ -88,7 +141,8 @@ void State::BeginLightingVariants(RE::BSShader* a_shader, bool a_skipPixelShader
 	detailMaps.InvalidateBindings();
 	const auto liteDescriptor = SIE::ShaderCache::GetLiteLightingDescriptor(modifiedPixelDescriptor);
 	const bool detailEligible = detailMaps.IsEligible(modifiedPixelDescriptor);
-	if (!liteDescriptor && !detailEligible)
+	const bool eyeEligible = globals::features::eyeShading.IsEligible(modifiedPixelDescriptor);
+	if (!liteDescriptor && !detailEligible && !eyeEligible)
 		return;
 
 	lightingVariant.shader = a_shader;
@@ -96,6 +150,7 @@ void State::BeginLightingVariants(RE::BSShader* a_shader, bool a_skipPixelShader
 	lightingVariant.vanillaDescriptor = currentPixelDescriptor;
 	lightingVariant.liteDescriptor = liteDescriptor;
 	lightingVariant.detailEligible = detailEligible;
+	lightingVariant.eyeEligible = eyeEligible;
 }
 
 void State::UpdateLightingVariant(RE::BSRenderPass* a_pass)
@@ -116,8 +171,17 @@ void State::UpdateLightingVariant(RE::BSRenderPass* a_pass)
 		return;
 
 	ID3D11PixelShader* target = variant.full;
+	if (variant.eyeEligible && EyeShading::IsEyePass(variant.descriptor)) {
+		if (!variant.eyeResolved) {
+			variant.eyeResolved = true;
+			auto* eye = shaderCache->GetPixelShader(*variant.shader, variant.descriptor | static_cast<uint>(SIE::ShaderCache::LightingShaderFlags::EyeShading));
+			variant.eye = eye ? reinterpret_cast<ID3D11PixelShader*>(eye->shader) : nullptr;
+		}
+		if (variant.eye)
+			target = variant.eye;
+	}
 	bool detailBound = false;
-	if (variant.detailEligible) {
+	if (target == variant.full && variant.detailEligible) {
 		CS_CPU_COUNTER("DetailMaps::CPU Draw Hooks");
 		detailBound = globals::features::detailMaps.BindPass(a_pass);
 	}
@@ -134,7 +198,11 @@ void State::UpdateLightingVariant(RE::BSRenderPass* a_pass)
 	if (target == variant.full && variant.lite) {
 		constexpr auto noSnowCover = static_cast<uint>(SIE::ShaderCache::LightingShaderFlags::NoSnowCover);
 		constexpr auto noWetness = static_cast<uint>(SIE::ShaderCache::LightingShaderFlags::NoWetness);
-		const bool useLite = ((variant.liteDescriptor & noSnowCover) == 0 || globals::features::snowCover.IsSnowFree(a_pass, variant.descriptor, variant.vanillaDescriptor)) &&
+		// The lite variant drops SNOW_COVER, so it is only taken where the full shader would skip snow anyway.
+		const auto extra = permutationData.ExtraShaderDescriptor;
+		constexpr auto worldMaterial = static_cast<uint>(ExtraShaderDescriptors::InWorld) | static_cast<uint>(ExtraShaderDescriptors::IsReflections);
+		const bool snowSkipped = !globals::features::snowCover.perFrame.wsettings.EnableSnowCover || (extra & worldMaterial) == 0 || (extra & static_cast<uint>(ExtraShaderDescriptors::SnowInactive)) != 0;
+		const bool useLite = ((variant.liteDescriptor & noSnowCover) == 0 || snowSkipped) &&
 		                     ((variant.liteDescriptor & noWetness) == 0 || globals::features::wetnessEffects.IsDry(a_pass, variant.descriptor));
 		if (useLite)
 			target = variant.lite;
@@ -208,6 +276,7 @@ void State::UpdatePermutationBuffer()
 	permutationData.GrassWindCompressionToBend = windContribution.grassWindCompressionToBend;
 	permutationData.GrassWindFlutterStrength = windContribution.grassWindFlutterStrength;
 	permutationData.GrassWindFlutterFrequency = windContribution.grassWindFlutterFrequency;
+	permutationData.GrassWindMinimumHeight = windContribution.grassWindMinimumHeight;
 	if (permutationData != permutationDataPrevious) {
 		permutationCB->Update(permutationData);
 		permutationDataPrevious = permutationData;
@@ -236,7 +305,7 @@ void State::BindVertexPermutationData(const RE::BSShader* a_shader)
 	globals::d3d::context->VSSetConstantBuffers(kPermutationVertexRegister, ARRAYSIZE(buffers), buffers);
 }
 
-void State::Draw()
+void State::Draw(bool a_isCompute)
 {
 	ZoneScoped;
 	if (globals::features::sceneManager.loaded)
@@ -268,9 +337,9 @@ void State::Draw()
 			cloudShadows.SkyShaderHacks();
 		}
 
-		if (globals::features::rainRefraction.loaded) {
-			ZoneScopedN("RainRefraction::ParticleShaderHacks");
-			globals::features::rainRefraction.ParticleShaderHacks();
+		if (globals::features::realRain.loaded) {
+			ZoneScopedN("RealRain::ParticleShaderHacks");
+			globals::features::realRain.ParticleShaderHacks();
 		}
 
 		if (terrainHelper.loaded) {
@@ -314,8 +383,9 @@ void State::Draw()
 			}
 		}
 
-		if (currentShader && globals::features::interiorSun.loaded)
-			globals::features::interiorSun.OnDraw();
+		// SetDirtyStates also runs for dispatches, and currentShader keeps the last graphics technique
+		if (currentShader && !a_isCompute)
+			Feature::ApplyDrawHooks();
 
 		// The Profiling page keeps the profiler active and exports these counters to CSV, so count draws for it
 		// too, not only while the overlay is up.
@@ -357,6 +427,17 @@ void State::Debug()
 		}
 		utilityTimeByKind.fill(0.0f);
 		utilityDrawsByKind.fill(0);
+		for (auto& [scope, draws] : smoothUtilityDrawsByScope)
+			for (auto& d : draws)
+				d *= 0.95;
+		ProfilerCpu::DrainDraws([this](std::string_view a_scope, uint32_t a_kind, uint32_t a_draws) {
+			if (a_kind >= static_cast<uint32_t>(UtilityKind::Count))
+				return;
+			auto it = smoothUtilityDrawsByScope.find(a_scope);
+			if (it == smoothUtilityDrawsByScope.end())
+				it = smoothUtilityDrawsByScope.emplace(std::string(a_scope), std::array<double, static_cast<size_t>(UtilityKind::Count)>{}).first;
+			it->second[a_kind] += a_draws * 0.05;
+		});
 		// Reset counters for next frame
 		for (auto& c : drawCalls)
 			c = 0;
@@ -386,6 +467,7 @@ void State::Debug()
 			const auto kind = static_cast<size_t>(ClassifyUtilityDraw());
 			utilityTimeByKind[kind] += elapsed;
 			utilityDrawsByKind[kind]++;
+			ProfilerCpu::NoteDraw(static_cast<uint32_t>(kind));
 		}
 
 		// Update start time for next measurement
@@ -502,10 +584,18 @@ void State::Reset()
 		isStatsMenuOpen = false;
 	}
 
+	// The first frame the Loading Menu is open, and the first frame it is closed again, bracket a scene transition
+	if (isLoadingMenuOpen != wasLoadingMenuOpen) {
+		wasLoadingMenuOpen = isLoadingMenuOpen;
+		const bool opening = isLoadingMenuOpen;
+		Feature::ForEachLoadedFeature("OnSceneTransitionReset", [opening](Feature* feature) { feature->OnSceneTransitionReset(opening); });
+	}
+
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
 	LODBlendRingFix::GetInstance().Update();
 	SunShadowMaskFix::Update();
 
+	worldRenderedThisFrame = false;
 	std::memset(&permutationDataPrevious, 0xFF, sizeof(PermutationCB));
 	frameCount++;
 	tonemapOwner.reset();
@@ -731,6 +821,25 @@ void State::Load(bool a_allowReload)
 	}
 	MigrateRenamedFeatures(userSettings);
 
+	// Renamed features keep the settings and boot toggle saved under their former names
+	for (auto* feature : Feature::GetFeatureList()) {
+		const auto legacy = feature->GetLegacyNames();
+		if (!legacy.name.empty() && !userSettings.contains(feature->GetName())) {
+			if (const auto found = userSettings.find(legacy.name); found != userSettings.end()) {
+				logger::info("Moving {} settings to {}", legacy.name, feature->GetName());
+				userSettings[feature->GetName()] = std::move(*found);
+				userSettings.erase(legacy.name);
+			}
+		}
+		if (const auto boot = userSettings.find("Disable at Boot"); !legacy.shortName.empty() && boot != userSettings.end() && boot->is_object() &&
+																	!boot->contains(feature->GetShortName())) {
+			if (const auto found = boot->find(legacy.shortName); found != boot->end()) {
+				(*boot)[feature->GetShortName()] = *found;
+				boot->erase(legacy.shortName);
+			}
+		}
+	}
+
 	// Before the layering below, so a newly applied default pack's Baseline and boot toggles take effect this launch.
 	const auto defaultPackBootToggles = UnifiedPresetCatalog::GetSingleton().ApplyDefaultPackIfNew();
 
@@ -787,7 +896,7 @@ void State::Load(bool a_allowReload)
 		ClearDisabledFeatures();
 		for (auto& [featureName, featureStatus] : disabledFeaturesJson.items()) {
 			if (featureStatus.is_boolean()) {
-				disabledFeatures[featureName] = featureStatus.get<bool>();
+				disabledFeatures[Feature::CurrentShortName(featureName)] = featureStatus.get<bool>();
 			} else {
 				logger::warn("Invalid entry for feature '{}' in 'Disable at Boot', expected boolean.", featureName);
 			}
@@ -1102,7 +1211,7 @@ void State::LoadFromJson(nlohmann::json& settings)
 		favoriteFeatures.clear();
 		for (auto& [featureName, isFavorite] : settings["Favorites"].items()) {
 			if (isFavorite.is_boolean() && isFavorite.get<bool>())
-				favoriteFeatures[featureName] = true;
+				favoriteFeatures[Feature::CurrentShortName(featureName)] = true;
 		}
 	}
 
@@ -1457,7 +1566,7 @@ void State::CheckTypedUAVLoadSupport()
 	static const FormatEntry kFormats[] = {
 		{ DXGI_FORMAT_R11G11B10_FLOAT, "R11G11B10_FLOAT", "Dynamic Cubemaps (envCapture/Raw/Position) — non-HDR" },
 		{ DXGI_FORMAT_R16G16B16A16_FLOAT, "R16G16B16A16_FLOAT", "Dynamic Cubemaps (HDR), Skylighting outProbeArray" },
-		{ DXGI_FORMAT_R16G16B16A16_UNORM, "R16G16B16A16_UNORM", "Grass Collision (collisionTexture)" },
+		{ DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", "Grass Collision (collisionTexture)" },
 		{ DXGI_FORMAT_R16G16_UNORM, "R16G16_UNORM", "Terrain Shadows (RWTexShadowHeights)" },
 		{ DXGI_FORMAT_R8G8B8A8_UNORM, "R8G8B8A8_UNORM", "HDR Display UI brightness (uiTexture)" },
 		{ DXGI_FORMAT_R8_UINT, "R8_UINT", "Skylighting accumulation frames (outAccumFramesArray)" },
@@ -1584,14 +1693,6 @@ void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescr
 											   (uint32_t)SIE::ShaderCache::LightingShaderFlags::RimLighting |
 											   (uint32_t)SIE::ShaderCache::LightingShaderFlags::BackLighting);
 
-					if (globals::features::snowCover.loaded &&
-						(a_pixelDescriptor & (uint32_t)SIE::ShaderCache::LightingShaderFlags::TruePbr) &&
-						!(a_pixelDescriptor & (uint32_t)SIE::ShaderCache::LightingShaderFlags::Skinned) &&
-						technique != SIE::ShaderCache::LightingShaderTechniques::Facegen &&
-						technique != SIE::ShaderCache::LightingShaderTechniques::FacegenRGBTint &&
-						technique != SIE::ShaderCache::LightingShaderTechniques::Hair &&
-						technique != SIE::ShaderCache::LightingShaderTechniques::Eye)
-						a_pixelDescriptor &= ~(uint32_t)SIE::ShaderCache::LightingShaderFlags::AnisoLighting;
 				}
 
 				if (a_pixelDescriptor & (uint32_t)SIE::ShaderCache::LightingShaderFlags::AdditionalAlphaMask) {
@@ -1776,19 +1877,21 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		const auto shaderManager = globals::game::smState;
 		const RE::NiTransform& dalcTransform = shaderManager->directionalAmbientTransform;
 
-		auto shadowSceneNode = shaderManager->shadowSceneNode[0];
-		auto dirLight = skyrim_cast<RE::NiDirectionalLight*>(shadowSceneNode->GetRuntimeData().sunLight->light.get());
+		// Menu frames reach this while a load has the sun light torn down; a zero direction would normalize to NaN in shaders.
+		data.DirLightDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
+		const auto* sunLight = shaderManager->shadowSceneNode[0]->GetRuntimeData().sunLight;
+		if (auto* dirLight = sunLight ? skyrim_cast<RE::NiDirectionalLight*>(sunLight->light.get()) : nullptr) {
+			auto& lightRuntimeData = dirLight->GetLightRuntimeData();
+			lighting.directionalLight = dirLight;
+			lighting.directional.color = lightRuntimeData.diffuse;
+			lighting.directional.intensity = lightRuntimeData.fade;
+			lighting.directional.intensity *= globals::features::linearLighting.GetSunlightScale(dirLight);
+			lighting.directional.alpha = lighting.directional.intensity;
 
-		auto& lightRuntimeData = dirLight->GetLightRuntimeData();
-		lighting.directionalLight = dirLight;
-		lighting.directional.color = lightRuntimeData.diffuse;
-		lighting.directional.intensity = lightRuntimeData.fade;
-		lighting.directional.intensity *= globals::features::linearLighting.GetSunlightScale(dirLight);
-		lighting.directional.alpha = lighting.directional.intensity;
-
-		const auto& direction = dirLight->GetWorldDirection();
-		data.DirLightDirection = { -direction.x, -direction.y, -direction.z, 0.0f };
-		data.DirLightDirection.Normalize();
+			const auto& direction = dirLight->GetWorldDirection();
+			data.DirLightDirection = { -direction.x, -direction.y, -direction.z, 0.0f };
+			data.DirLightDirection.Normalize();
+		}
 
 		data.CameraData = Util::GetCameraData();
 		data.BufferDim = { (float)globals::game::graphicsState->screenWidth, (float)globals::game::graphicsState->screenHeight, 1.0f / (float)globals::game::graphicsState->screenWidth, 1.0f / (float)globals::game::graphicsState->screenHeight };

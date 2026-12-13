@@ -1,6 +1,7 @@
 #include "D3D.h"
 
 #include "Features/ReverseZ.h"
+#include "Buffer.h"
 #include "Deferred.h"
 #include "Feature.h"
 #include "Features/TerrainBlending.h"
@@ -8,16 +9,47 @@
 #include "ShaderDDC.h"
 #include "State.h"
 #include "Utils/Format.h"
+#include "Utils/HeightMap.h"
 #include "Utils/Logging.h"
+#include "Utils/ShaderCompileFlags.h"
 #include <DDSTextureLoader.h>
 #include <DirectXTex.h>
 #include <d3dcompiler.h>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <unordered_set>
 
 namespace Util
 {
+	Texture2D* CreateSquareTexture(uint32_t dim, DXGI_FORMAT format, bool unorderedAccess, const char* name)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = dim;
+		desc.Height = dim;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = format;
+		desc.SampleDesc = { 1, 0 };
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | (unorderedAccess ? D3D11_BIND_UNORDERED_ACCESS : 0u);
+		auto texture = std::make_unique<Texture2D>(desc, name);
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = format;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MipLevels = 1;
+		texture->CreateSRV(srvDesc);
+
+		if (unorderedAccess) {
+			D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+			uavDesc.Format = format;
+			uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+			texture->CreateUAV(uavDesc);
+		}
+		return texture.release();
+	}
+
 	static_assert(MipChainLength(8, 8, 5) == 4);
 	static_assert(MipChainLength(1920, 1080, 5) == 5);
 	static_assert(MipChainLength(0, 0, 5) == 1);
@@ -29,7 +61,7 @@ namespace Util
 			return nullptr;
 		auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 		if (globals::deferred && globals::deferred->sceneDepthFinal)
-			return zPrepassCopy.depthSRV;
+			return REX::W32::AsReal(zPrepassCopy.depthSRV);
 
 		auto& tb = globals::features::terrainBlending;
 		if (tb.loaded && tb.settings.Enabled) {
@@ -38,7 +70,7 @@ namespace Util
 			if (srv)
 				return srv;
 		}
-		return zPrepassCopy.depthSRV;
+		return REX::W32::AsReal(zPrepassCopy.depthSRV);
 	}
 
 	ID3D11ShaderResourceView* GetSRVFromRTV(const ID3D11RenderTargetView* a_rtv)
@@ -47,8 +79,8 @@ namespace Util
 			if (auto r = globals::game::renderer) {
 				for (int i = 0; i < RE::RENDER_TARGETS::kTOTAL; i++) {
 					auto rt = r->GetRuntimeData().renderTargets[i];
-					if (a_rtv == rt.RTV) {
-						return rt.SRV;
+					if (a_rtv == REX::W32::AsReal(rt.RTV)) {
+						return REX::W32::AsReal(rt.SRV);
 					}
 				}
 			}
@@ -62,8 +94,8 @@ namespace Util
 			if (auto r = globals::game::renderer) {
 				for (int i = 0; i < RE::RENDER_TARGETS::kTOTAL; i++) {
 					auto rt = r->GetRuntimeData().renderTargets[i];
-					if (a_srv == rt.SRV || a_srv == rt.SRVCopy) {
-						return rt.RTV;
+					if (a_srv == REX::W32::AsReal(rt.SRV) || a_srv == REX::W32::AsReal(rt.SRVCopy)) {
+						return REX::W32::AsReal(rt.RTV);
 					}
 				}
 			}
@@ -79,7 +111,7 @@ namespace Util
 			if (auto r = globals::game::renderer) {
 				for (int i = 0; i < RE::RENDER_TARGETS::kTOTAL; i++) {
 					auto rt = r->GetRuntimeData().renderTargets[i];
-					if (a_srv == rt.SRV || a_srv == rt.SRVCopy) {
+					if (a_srv == REX::W32::AsReal(rt.SRV) || a_srv == REX::W32::AsReal(rt.SRVCopy)) {
 						return std::string(magic_enum::enum_name(static_cast<RENDER_TARGET>(i)));
 					}
 				}
@@ -95,7 +127,7 @@ namespace Util
 			if (auto r = globals::game::renderer) {
 				for (int i = 0; i < RE::RENDER_TARGETS::kTOTAL; i++) {
 					auto rt = r->GetRuntimeData().renderTargets[i];
-					if (a_rtv == rt.RTV) {
+					if (a_rtv == REX::W32::AsReal(rt.RTV)) {
 						return std::string(magic_enum::enum_name(static_cast<RENDER_TARGET>(i)));
 					}
 				}
@@ -333,7 +365,7 @@ namespace Util
 		macros.push_back({ nullptr, nullptr });
 
 		// Compiler setup
-		uint32_t flags = !debugCompile ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : D3DCOMPILE_DEBUG;
+		uint32_t flags = !debugCompile ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : Util::ShaderCompileFlags::kDebugCompile;
 		if (globals::state->enablePartialPrecision.load(std::memory_order_relaxed))
 			flags |= D3DCOMPILE_PARTIAL_PRECISION;
 		if (globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed))
@@ -377,6 +409,14 @@ namespace Util
 				}
 				logger::warn("Discarding cached shader {} rejected by the device", Util::WStringToString(diskEntry->GetPath()));
 				DeleteFileW(diskEntry->GetPath().c_str());
+			} else if (auto sameBlob = diskEntry->LoadSameSource()) {
+				ID3D11DeviceChild* shader = nullptr;
+				if (SUCCEEDED(CreateShaderObject(device, ProgramType, sameBlob.get(), &shader))) {
+					Util::SetResourceName(shader, "%s:%s", str.c_str(), Program);
+					if (OutBlob)
+						sameBlob.copy_to(OutBlob);
+					return shader;
+				}
 			}
 		}
 
@@ -821,5 +861,79 @@ namespace Util
 		SafeRelease(savedIL);
 		SafeReleaseArray(savedVB);
 		SafeRelease(savedIB);
+	}
+
+	namespace
+	{
+		HRESULT LoadDDSImageFromResource(const char* filename, DirectX::ScratchImage& image)
+		{
+			if (!filename || !*filename) {
+				return E_INVALIDARG;
+			}
+			RE::BSResourceNiBinaryStream stream(filename);
+			if (!stream.good()) {
+				return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+			}
+			const auto size = stream.stream->totalSize;
+			if (!size) {
+				return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+			}
+			std::vector<uint8_t> bytes(size);
+			if (!stream.read(bytes.data(), static_cast<uint32_t>(bytes.size()))) {
+				return HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+			}
+			return DirectX::LoadFromDDSMemory(bytes.data(), bytes.size(), DirectX::DDS_FLAGS_NONE, nullptr, image);
+		}
+	}
+
+	bool LoadR8HeightMapFromDDS(const std::filesystem::path& path, HeightMap& map)
+	{
+		map = {};
+		DirectX::ScratchImage image;
+		HRESULT result = DirectX::LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image);
+		// loose file missing, try the archives
+		if (FAILED(result)) {
+			const auto resourcePath = path.lexically_relative(PathHelpers::GetDataPath()).make_preferred().string();
+			result = LoadDDSImageFromResource(resourcePath.c_str(), image);
+		}
+		if (FAILED(result)) {
+			return false;
+		}
+		const auto* source = image.GetImage(0, 0, 0);
+		DirectX::ScratchImage decoded;
+		if (source && source->format == DXGI_FORMAT_BC4_UNORM) {
+			if (SUCCEEDED(DirectX::Decompress(*source, DXGI_FORMAT_R8_UNORM, decoded))) {
+				source = decoded.GetImage(0, 0, 0);
+			}
+		}
+		if (source && source->format == DXGI_FORMAT_R8_UNORM) {
+			return map.Load(static_cast<uint32_t>(source->width), static_cast<uint32_t>(source->height), { source->pixels, source->slicePitch }, source->rowPitch);
+		}
+		logger::warn("CPU height maps require R8_UNORM or BC4_UNORM: {}", path.generic_string());
+		return false;
+	}
+
+	winrt::com_ptr<ID3D11ShaderResourceView> CreateConstantFloatTexture(ID3D11Device* device, float value, const char* name)
+	{
+		if (!device || !name) {
+			throw std::invalid_argument("A device and resource name are required");
+		}
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = 1;
+		desc.Height = 1;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R32_FLOAT;
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_IMMUTABLE;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		const D3D11_SUBRESOURCE_DATA data{ &value, sizeof(value), 0 };
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		DX::ThrowIfFailed(device->CreateTexture2D(&desc, &data, texture.put()));
+		SetResourceName(texture.get(), "%s", name);
+		winrt::com_ptr<ID3D11ShaderResourceView> view;
+		DX::ThrowIfFailed(device->CreateShaderResourceView(texture.get(), nullptr, view.put()));
+		SetResourceName(view.get(), "%s SRV", name);
+		return view;
 	}
 }  // namespace Util

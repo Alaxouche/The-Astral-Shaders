@@ -29,8 +29,12 @@ public:
 		float4x4 InvShadowProj[2];
 		float2 EndSplitDistances;
 		float2 StartSplitDistances;
+		float DistantEndSplit;
+		uint pad0[3];
+		float4x4 DistantShadowProj;
 	};
 	STATIC_ASSERT_ALIGNAS_16(DirectionalShadowLightData);
+	static_assert(sizeof(DirectionalShadowLightData) == 5 * sizeof(float4x4) + 2 * sizeof(float4));
 
 	/** @brief Creates render targets, samplers, and the directional shadow structured buffer. */
 	void SetupResources();
@@ -64,11 +68,11 @@ public:
 		Mask,
 		Diffuse,
 		Specular,
-		SSGI,
-		SSR,
+		IndirectLight,
+		Reflections,
 		DynamicCubemaps,
 		DiffuseLighting,
-		SSGIAO,
+		AmbientOcclusion,
 		Count
 	};
 
@@ -104,10 +108,19 @@ public:
 	 */
 	void CopyShadowLightData();
 
+	/**
+	 * @brief Binds the deferred Masks (y: sun shadow) and Masks2 (y: material category) targets to PS t58/t59
+	 * for a forward hair draw, so its blended edges reuse the shadow the deferred hair pass computed.
+	 *
+	 * Called after BSLightingShader::SetupGeometry; does nothing unless Sun-Lit Hair is on and the draw is
+	 * forward hair in the world. Landscape Seams also uses t58/t59 but only on landscape draws, which save and restore them.
+	 */
+	void BindForwardHairMasks();
+
 	/** @brief Retains the engine's directional shadow array for later medium passes. */
 	void CaptureDirectionalShadowMap();
 
-	/** @brief Returns the directional shadow array only with current-frame cascade data. */
+	/** @brief Returns the directional shadow array only with current-frame cascade data; in a sunlit interior without a shadow mask pass, the cascade depth itself. */
 	ID3D11ShaderResourceView* GetDirectionalShadowMap() const;
 
 	ID3D11BlendState* deferredBlendStates[7][2][13][2];
@@ -149,7 +162,7 @@ private:
 	uint32_t directionalShadowDataFrame = UINT32_MAX;
 
 	template <typename T>
-	void SetShadowCascadeParameters(T& lightData, DirectionalShadowLightData& dd);
+	void SetShadowCascadeParameters(T& lightData, DirectionalShadowLightData& dd, const RE::BSShadowDirectionalLight& sun);
 
 public:
 	struct Hooks
@@ -211,6 +224,17 @@ public:
 		};
 
 		/**
+		 * @brief Splits the sun's shadow-map submission into one "Scene::CPU Sun Cascade N" row per cascade and a
+		 * "Scene::CPU Sun Volumetric Shadow Map" row for the volumetric-lighting pass, so the CSV shows which map issues the draws.
+		 */
+		struct ShadowLight_RenderMap
+		{
+			static void thunk(RE::BSShadowLight* light, RE::BSShadowLight::ShadowmapDescriptor* descriptor, std::uint32_t* count, std::uint32_t flags);
+			static inline REL::Relocation<decltype(thunk)> func;
+			static constexpr std::uint32_t kVolumetricPass = 0x100;
+		};
+
+		/**
 		 * @brief CPU cost of scene-graph culling per culler type ("Scene::CPU Culling ..."). Process1 recurses per
 		 * object, so only the outermost call on a thread is timed.
 		 */
@@ -232,6 +256,8 @@ public:
 			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<0>>(RE::VTABLE_BSShadowDirectionalLight[0]);
 			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<1>>(RE::VTABLE_BSShadowFrustumLight[0]);
 			stl::write_vfunc<0xA, ShadowLight_RenderShadowmaps<2>>(RE::VTABLE_BSShadowParabolicLight[0]);
+			if (!REL::Module::IsVR())
+				stl::detour_thunk<ShadowLight_RenderMap>(REL::RelocationID(100820, 107604));
 
 			stl::write_thunk_call<Main_RenderShadowMaps>(REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0x2EC, 0x2EC, 0x30A));
 

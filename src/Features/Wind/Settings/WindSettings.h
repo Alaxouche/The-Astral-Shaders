@@ -58,6 +58,8 @@ struct WindSettings
 	float grassWindFlutterGustInfluence = 2.0f;
 	float grassWindFlutterWaveScale = 2.0f;
 	std::array<float, 3> grassWindFlutterAmplitudeResponse{ 1.0f, 1.5f, 2.0f };
+	// Grass meshes whose model height is below this stay still: fallen leaves, petals and other ground scatter.
+	float grassWindMinimumHeight = 8.0f;
 };
 
 namespace WindSettingsLimits
@@ -117,6 +119,8 @@ namespace WindSettingsLimits
 	inline constexpr float kGrassWindSpringDampingMax = 1.5f;
 	inline constexpr float kGrassWindSpringDistanceMin = 1000.0f;
 	inline constexpr float kGrassWindSpringDistanceMax = 32768.0f;
+	inline constexpr float kGrassWindMinimumHeightMin = 0.0f;
+	inline constexpr float kGrassWindMinimumHeightMax = 64.0f;
 	inline constexpr float kGrassWindFlutterStrengthMin = 0.0f;
 	inline constexpr float kGrassWindFlutterStrengthMax = 4.0f;
 	inline constexpr float kGrassWindFlutterFrequencyMin = 0.0f;

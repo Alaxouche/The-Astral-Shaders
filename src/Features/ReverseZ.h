@@ -55,13 +55,15 @@ struct ReverseZ : Feature
 
 	[[nodiscard]] bool IsActive() const { return activeThisBoot; }
 	[[nodiscard]] float GetViewportBiasScale() const;
+	[[nodiscard]] float GetNearPlaneRatio() const;
+	void SetSkinnedGeometry(bool a_skinned);
 	void ApplyNearPlane(const RE::NiCamera* a_camera);
 	void ClearSkyDepthBias();
 
 	[[nodiscard]] bool IsReverseDepthView(ID3D11DepthStencilView* a_view) const;
 	[[nodiscard]] ID3D11DepthStencilView* ResolveCubemapFaceDepthView(ID3D11RenderTargetView* a_renderTarget, ID3D11DepthStencilView* a_depthView) const;
 	[[nodiscard]] ID3D11DepthStencilState* GetReversedState(ID3D11DepthStencilState* a_state);
-	[[nodiscard]] ID3D11RasterizerState* GetReversedRasterizerState(ID3D11RasterizerState* a_state);
+	[[nodiscard]] ID3D11RasterizerState* GetReversedRasterizerState(ID3D11RasterizerState* a_state, int a_depthBias = 0);
 
 	/** @brief Seam probe: whether the bound depth view counts as reversed and the published projection is reversed. */
 	static void GetFlipState(bool& a_reverseTargetBound, bool& a_projectionReversed);

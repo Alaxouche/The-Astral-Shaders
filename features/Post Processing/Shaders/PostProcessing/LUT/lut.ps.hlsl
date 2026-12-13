@@ -5,6 +5,9 @@
 
 #include "Common/Color.hlsli"
 
+static const uint GamutACEScg = 1;
+static const uint GamutRec2020 = 2;
+
 Texture2D<float3> TexColor : register(t0);
 Texture2D<float3> TexLut : register(t1);
 Texture3D<float3> TexLut3D : register(t2);
@@ -12,7 +15,7 @@ Texture3D<float3> TexLut3D : register(t2);
 cbuffer LUTCB : register(b1)
 {
 	float3 InputMin : packoffset(c0.x);
-	float pad : packoffset(c0.w);
+	uint InputGamut : packoffset(c0.w);
 	float3 InputMax : packoffset(c1.x);
 	int LutType : packoffset(c1.w);
 };
@@ -34,7 +37,7 @@ float4 main(FullscreenTriangleVSOutput input) : SV_Target
 {
 	uint2 tid = uint2(input.Position.xy);
 
-	uint3 dims;
+	uint3 dims = 0;
 	[branch] if (LutType == 3)
 		TexLut3D.GetDimensions(dims.x, dims.y, dims.z);
 	else TexLut.GetDimensions(dims.x, dims.y);
@@ -42,7 +45,9 @@ float4 main(FullscreenTriangleVSOutput input) : SV_Target
 	float3 color = TexColor[tid].rgb;
 	[branch] if (LutType == 0)
 	{
-		float luma = Color::RGBToLuminance(color);
+		float3 luminanceWeights = InputGamut == GamutACEScg ? AP1_RGB2Y : InputGamut == GamutRec2020 ? Rec2020_2_XYZ_MAT[1] :
+		                                                                                               sRGB_2_XYZ_MAT[1];
+		float luma = Color::RGBToLuminance(color, luminanceWeights);
 		float pxCoord = (luma - InputMin.x) / (InputMax.x - InputMin.x) * (dims.x - 1);
 		int px0 = clamp(int(pxCoord), 0, dims.x - 1);
 		int px1 = min(px0 + 1, dims.x - 1);

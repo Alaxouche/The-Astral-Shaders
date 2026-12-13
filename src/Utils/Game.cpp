@@ -48,6 +48,36 @@ namespace
 
 namespace Util
 {
+	RE::TESObjectREFR* GetOwnerReference(const RE::NiAVObject* a_object)
+	{
+		if (!a_object)
+			return nullptr;
+
+		struct LastLookup
+		{
+			const RE::NiAVObject* object = nullptr;
+			std::uint32_t frame = 0;
+			RE::TESObjectREFR* owner = nullptr;
+		};
+		thread_local LastLookup last;
+
+		const auto frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0u;
+		if (last.object == a_object && last.frame == frame)
+			return last.owner;
+
+		// NiAVObject::userData sits at 0xF8 (SE/AE) or 0x110 (VR); GetUserData relocates it on every recursion step.
+		static const std::ptrdiff_t userDataOffset = REL::Module::IsVR() ? 0x110 : 0x0F8;
+		RE::TESObjectREFR* owner = nullptr;
+		for (const auto* object = a_object; object; object = object->parent) {
+			owner = *reinterpret_cast<RE::TESObjectREFR* const*>(reinterpret_cast<const std::uint8_t*>(object) + userDataOffset);
+			if (owner)
+				break;
+		}
+
+		last = { a_object, frame, owner };
+		return owner;
+	}
+
 	void ForceWeather(RE::Sky* a_sky, RE::TESWeather* a_weather, bool a_override)
 	{
 		if (!a_sky)
@@ -485,6 +515,123 @@ namespace Util
 			}
 		}
 		return true;
+	}
+
+	std::string_view GetCurrentWorldspaceEditorID()
+	{
+		auto* tes = globals::game::tes;
+		if (!tes || tes->interiorCell) {
+			return {};
+		}
+		auto* worldSpace = tes->GetRuntimeData2().worldSpace;
+		if (!worldSpace) {
+			return {};
+		}
+		const char* name = worldSpace->GetFormEditorID();
+		if (!name) {
+			return {};
+		}
+		return name;
+	}
+
+	bool IsObjectLODTree(const char* name, const RE::BSShaderProperty* property)
+	{
+		if (!name) {
+			return false;
+		}
+		std::string_view geometryName(name);
+		constexpr std::string_view treePassThrough = "treepassthru";
+		if (geometryName.size() >= treePassThrough.size() && IEquals(geometryName.substr(0, treePassThrough.size()), treePassThrough)) {
+			return true;
+		}
+		if (!property || !property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTwoSided)) {
+			return false;
+		}
+		// dyndolod object lod names, optionally with a -LargeRef suffix
+		constexpr std::string_view largeRef = "-LargeRef";
+		if (geometryName.size() > largeRef.size() && IEquals(geometryName.substr(geometryName.size() - largeRef.size()), largeRef)) {
+			geometryName.remove_suffix(largeRef.size());
+		}
+		constexpr std::array<std::string_view, 3> categories{ "obj", "objHD", "objpassthru" };
+		for (const auto category : categories) {
+			if (IEquals(geometryName, category)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool IsHarvestableFlora(RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref) {
+			return false;
+		}
+		auto* base = a_ref->GetObjectReference();
+		if (!base) {
+			return false;
+		}
+		switch (base->GetFormType()) {
+		case RE::FormType::Flora:
+			return true;
+		case RE::FormType::Tree:
+			return static_cast<RE::TESObjectTREE*>(base)->produceItem != nullptr;
+		default:
+			return false;
+		}
+	}
+
+	float GetFractionalGameMonth(const RE::Calendar& calendar)
+	{
+		const auto month = std::min(calendar.GetMonth(), static_cast<uint32_t>(std::size(RE::Calendar::DAYS_IN_MONTH) - 1));
+		return static_cast<float>(month) + (calendar.GetDay() - 1.0f + calendar.GetHour() / RE::Calendar::GetHoursPerDay()) / RE::Calendar::DAYS_IN_MONTH[month];
+	}
+
+	float GetPrecipitationIntensity(const RE::TESWeather* weather)
+	{
+		if (!weather || !weather->precipitationData) {
+			return 0.0f;
+		}
+		using DataID = RE::BGSShaderParticleGeometryData::DataID;
+		const float intensity = weather->precipitationData->GetSettingValue(DataID::kParticleDensity).f * weather->precipitationData->GetSettingValue(DataID::kGravityVelocity).f;
+		if (!std::isfinite(intensity)) {
+			return 0.0f;
+		}
+		return intensity;
+	}
+
+	bool IsArchitecturalModel(const RE::TESModel* model)
+	{
+		if (!model || !model->GetModel()) {
+			return false;
+		}
+		std::string path = ToLower(model->GetModel());
+		std::ranges::replace(path, '/', '\\');
+		return path.find("architecture\\") != std::string::npos || path.find("dungeons\\") != std::string::npos;
+	}
+
+	bool IsPlacedFireCandidate(RE::TESBoundObject* a_base)
+	{
+		if (!a_base) {
+			return false;
+		}
+		switch (a_base->GetFormType()) {
+		case RE::FormType::Static:
+		case RE::FormType::MovableStatic:
+		case RE::FormType::Light:
+		case RE::FormType::Activator:
+		case RE::FormType::TalkingActivator:
+		case RE::FormType::Furniture:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	RE::TESWorldSpace* GetLandDataWorldspace(RE::TESWorldSpace* worldSpace)
+	{
+		while (worldSpace && worldSpace->parentWorld && worldSpace->parentUseFlags.any(RE::TESWorldSpace::ParentUseFlag::kUseLandData))
+			worldSpace = worldSpace->parentWorld;
+		return worldSpace;
 	}
 
 	void WorldToCell(const RE::NiPoint2& worldPos, int32_t& x, int32_t& y)

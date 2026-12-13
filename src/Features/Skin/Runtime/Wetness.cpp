@@ -2,6 +2,7 @@
 #include "Globals.h"
 #include "State.h"
 #include <cmath>
+#include "Utils/Game.h"
 
 // By PO3
 // https://github.com/powerof3/Splashes-of-Skyrim/blob/master/src/Manager.cpp
@@ -46,7 +47,7 @@ float Skin::GetWaterHeight(const RE::TESObjectREFR* a_ref, const RE::NiPoint3& a
 float4 Skin::GetWetness(RE::BSGeometry* a_geometry)
 {
 	float4 wetness = float4(0.0f, 0.0f, 0.0f, 0.0f);
-	auto userData = a_geometry->GetUserData();
+	auto userData = Util::GetOwnerReference(a_geometry);
 	if (userData && userData->IsActor()) {
 		auto actor = static_cast<RE::Character*>(userData);
 		const uint32_t actorFormID = userData->formID;

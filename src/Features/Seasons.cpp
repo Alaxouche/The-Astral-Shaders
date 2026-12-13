@@ -6,6 +6,7 @@
 #include "State.h"
 #include "Utils/DebugSection.h"
 #include "Utils/UI.h"
+#include "Utils/Game.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Seasons::Settings,
@@ -119,7 +120,7 @@ void Seasons::UpdatePermutation(RE::BSRenderPass* a_pass)
 	extra &= ~(kEvergreenFlag | kFoliageFlag | kGrassFlag);
 	if (!settings.Enabled || !settings.AffectTrees || !a_pass || !a_pass->geometry)
 		return;
-	auto* reference = a_pass->geometry->GetUserData();
+	auto* reference = Util::GetOwnerReference(a_pass->geometry);
 	auto* base = reference ? reference->GetBaseObject() : nullptr;
 	if (!base)
 		return;

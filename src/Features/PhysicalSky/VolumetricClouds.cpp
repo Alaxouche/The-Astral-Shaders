@@ -471,7 +471,7 @@ void PhysicalSky::SetupVolumetricResources()
 	auto& mainTex = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 
 	D3D11_TEXTURE2D_DESC mainDesc;
-	mainTex.texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(mainTex.texture)->GetDesc(&mainDesc);
 
 	cloudAmbientVolumeCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<CloudAmbientVolumeCB>(), "PhysicalSky::CloudAmbientVolumeConstants");
 
@@ -709,7 +709,7 @@ bool PhysicalSky::EnsureVolumetricScreenResources()
 	}
 
 	D3D11_TEXTURE2D_DESC mainDesc;
-	globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&mainDesc);
 	try {
 		for (const auto& target : kScreenTargets)
 			this->*target.texture = CreateCloudTexture(mainDesc.Width, mainDesc.Height, target.format, target.name);
@@ -1393,18 +1393,18 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 	if (ndfVoxelNoise)
 		context->CSSetShaderResources(76, 1, &ndfVoxelNoise);
 	std::array<ID3D11ShaderResourceView*, 12> srvs = {
-		texTrLut->srv.get(),                                                  // t1
-		texApLut->srv.get(),                                                  // t2
-		renderer->GetDepthStencilData().depthStencils[depthTarget].depthSRV,  // t3
-		baseShapeNoiseSrv.get(),                                              // t4 cloud shape noise
-		ndfTextures.height,                                                   // t5 NDF height
-		ndfTextures.modeling,                                                 // t6 NDF modeling
-		globals::deferred->GetDirectionalShadowMap(),                         // t7
-		texMsLut->srv.get(),                                                  // t8
-		renderCirrus ? cirrusTextures.weather : nullptr,                      // t9
-		renderCirrus ? cirrusTextures.patterns : nullptr,                     // t10
-		cloudProfileLutSrv.get(),                                             // t11 vertical profile
-		cloudAdjustmentLutSrv.get(),                                          // t12 profile expansion and noise warp
+		texTrLut->srv.get(),                                                                    // t1
+		texApLut->srv.get(),                                                                    // t2
+		REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[depthTarget].depthSRV),  // t3
+		baseShapeNoiseSrv.get(),                                                                // t4 cloud shape noise
+		ndfTextures.height,                                                                     // t5 NDF height
+		ndfTextures.modeling,                                                                   // t6 NDF modeling
+		globals::deferred->GetDirectionalShadowMap(),                                           // t7
+		texMsLut->srv.get(),                                                                    // t8
+		renderCirrus ? cirrusTextures.weather : nullptr,                                        // t9
+		renderCirrus ? cirrusTextures.patterns : nullptr,                                       // t10
+		cloudProfileLutSrv.get(),                                                               // t11 vertical profile
+		cloudAdjustmentLutSrv.get(),                                                            // t12 profile expansion and noise warp
 	};
 	ID3D11ShaderResourceView* ambientShSrv = texVolCloudAmbientSH ? texVolCloudAmbientSH->srv.get() : nullptr;
 	std::array<ID3D11SamplerState*, 3> samplers = { sampTileable.get(), sampTr.get(), sampSv.get() };
@@ -1415,7 +1415,7 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		state->BeginPerfEvent("Volumetric Clouds: Ambient SH");
 		ID3D11ShaderResourceView* nullAmbientSrv = nullptr;
 		context->CSSetShaderResources(13, 1, &nullAmbientSrv);
-		auto* groundReflection = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV;
+		auto* groundReflection = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV);
 		context->CSSetShaderResources(39, 1, &groundReflection);
 		auto* partialOutput = texCloudAmbientPartial->uav.get();
 		context->CSSetShaderResources(1, (uint)srvs.size(), srvs.data());
@@ -1487,16 +1487,44 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		                     cloudStormManager.VolcanicOnly() ? csVolShadowVolcanic.get() :
 		                                                        csVolShadowVolume.get();
 		context->CSSetShader(shadowShader, nullptr, 0);
+
+		// Half-rate march: texShadowVolumeRaw persists and the resample below blends it into
+		// history at 10% per frame, so reusing last frame's grid is invisible. March anyway
+		// whenever the voxels' meaning changed, or the reused grid would be misplaced.
+		const auto camera = globals::game::frameBufferCached.GetCameraPosAdjust();
+		const float cellSize = shadowRangeGu / kShadowVolW;  // Mirrors CloudShadowVolume::GridCenter (W == H)
+		static_assert(kShadowVolW == kShadowVolH);
+		const ShadowVolumeKey key{
+			.cellX = static_cast<int64_t>(std::floor(camera.x / cellSize)),
+			.cellY = static_cast<int64_t>(std::floor(camera.y / cellSize)),
+			// Same x, then y, then z tie-break as renderShadowColumns and renderShadowVolume.
+			.axis = std::abs(ray_px_dir.x) == dir_max_component ? 0u : (std::abs(ray_px_dir.y) == dir_max_component ? 1u : 2u),
+			.bottom = cloudData.shadowVolumeBottom,
+			.top = cloudData.shadowVolumeTop,
+			.range = shadowRangeGu,
+			.shader = shadowShader,
+		};
+		const float3 increment = ray_px_dir / dir_max_component;
+		const float3 drift = increment - shadowVolumeMarchIncrement;
+		const float maxDrift = std::max({ std::abs(drift.x), std::abs(drift.y), std::abs(drift.z) }) * kShadowVolW;
+		const bool rebuild = !volMainHistoryValid || key != shadowVolumeKey || maxDrift > kShadowVolumeMaxDriftVoxels;
+		const bool march = rebuild || !shadowVolumeMarchedLastFrame;
+		shadowVolumeMarchedLastFrame = march;
+
 		globals::profiler->BeginPass("PhysicalSky::VolumetricShadowVolume");
-		if (serialColumns) {
-			const uint32_t columnsY = horizontal ? kShadowVolD : kShadowVolH;
-			context->Dispatch((kShadowVolW + 7u) / 8u, (columnsY + 7u) / 8u, 1);
-		} else if (horizontal) {
-			context->Dispatch(kShadowVolW, kShadowVolD, 1);
-		} else {
-			constexpr uint32_t columnsPerGroup = kShadowVolW / kShadowVolD;
-			static_assert(kShadowVolW % kShadowVolD == 0);
-			context->Dispatch(kShadowVolW / columnsPerGroup, kShadowVolH, 1);
+		if (march) {
+			if (serialColumns) {
+				const uint32_t columnsY = horizontal ? kShadowVolD : kShadowVolH;
+				context->Dispatch((kShadowVolW + 7u) / 8u, (columnsY + 7u) / 8u, 1);
+			} else if (horizontal) {
+				context->Dispatch(kShadowVolW, kShadowVolD, 1);
+			} else {
+				constexpr uint32_t columnsPerGroup = kShadowVolW / kShadowVolD;
+				static_assert(kShadowVolW % kShadowVolD == 0);
+				context->Dispatch(kShadowVolW / columnsPerGroup, kShadowVolH, 1);
+			}
+			shadowVolumeKey = key;
+			shadowVolumeMarchIncrement = increment;
 		}
 		ID3D11UnorderedAccessView* nullUav = nullptr;
 		context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
@@ -1714,7 +1742,7 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		ID3D11UnorderedAccessView* nullUavs[3] = {};
 		ID3D11ShaderResourceView* nullTemporalSrvs[6] = {};
 		ID3D11ShaderResourceView* nullOutputs[2] = {};
-		context->PSSetShaderResources(32, 2, nullOutputs);
+		context->PSSetShaderResources(100, 2, nullOutputs);
 		context->PSSetShaderResources(27, 2, nullOutputs);
 		context->PSSetShaderResources(56, 1, nullOutputs);
 		context->PSSetShaderResources(54, 1, nullOutputs);
@@ -2083,7 +2111,8 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		context->CSSetShader(nullptr, nullptr, 0);
 
 		// Make results available to any later pixel-shader passes that sample PhysicalSky/Common.hlsli.
-		context->PSSetShaderResources(32, (uint)outputSrvs.size(), outputSrvs.data());
+		context->PSSetShaderResources(100, 2, outputSrvs.data());
+		context->PSSetShaderResources(34, 1, &outputSrvs[2]);
 		auto* channels = texLightningChannels->srv.get();
 		auto* reflection = texLightningCubeLum->srv.get();
 		context->PSSetShaderResources(54, 1, &channels);

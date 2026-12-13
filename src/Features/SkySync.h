@@ -38,9 +38,11 @@ public:
 	struct Settings
 	{
 		bool Enabled = true;
-		bool UseAlternateSunPath = false;
+		bool OverrideSkyNorth = false;
+		float SkyNorthAngle = 0.0f;
+		bool UseAlternateSunPath = true;
 		int32_t MoonLightSource = 0;
-		int32_t SunPath = 0;
+		int32_t SunPath = 1;
 		float CustomAngle = -35.0f;
 		float MinShadowElevation = 7.0f;
 		float ShadowTransitionDuration = 300.0f;
@@ -51,7 +53,7 @@ public:
 		float HorizonElevation = -1.0f;
 		float NewMoonIntensity = 0.05f;
 		float CrescentMoonIntensity = 0.25f;
-		float FullMoonIntensity = 1.0f;
+		float FullMoonIntensity = 0.4f;
 		// Editor IDs; the defaults are realms whose weathers keep the same light around the clock
 		std::vector<std::string> DisabledWorldspaces = { "Blackreach", "AlftandWorld", "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
 	};
@@ -115,7 +117,7 @@ public:
 
 	/**
 	 * @brief Gets the world-space direction Sky Sync computed for a sun or moon this frame, without GetCelestialDirection's fallbacks.
-	 * @return The direction, or zero when the body has none this frame (hidden, or Sky Sync inactive).
+	 * @return The direction, or zero if the body is hidden or its direction was not prepared this frame.
 	 */
 	RE::NiPoint3 GetComputedDirection(const RE::Sky* sky, Caster caster) const;
 
@@ -221,10 +223,14 @@ private:
 	RE::TESObjectCELL* currentCell = nullptr;
 	bool currentCellInterior = false;
 	RE::TESWorldSpace* currentCellWorldspace = nullptr;
-	bool worldspaceDisabled = false;  // currentCellWorldspace is in DisabledWorldspaces
-	bool active = false;              // the last Update steered the light, so the colour hooks may apply its state
+	bool worldspaceDisabled = false;                         // currentCellWorldspace is in DisabledWorldspaces
+	mutable std::mutex worldspaceListMutex;                  // settings.DisabledWorldspaces: edited on the render thread, read on the main thread
+	std::atomic<bool> worldspaceListChanged{ true };         // DisabledWorldspaces changed, so Update checks it again
+	std::atomic<bool> interiorCelestialsRequested{ false };  // Physical Sky renders this interior, so Update prepares sun and moon directions without steering the light
+	bool active = false;                                     // the last Update steered the light, so the colour hooks may apply its state
 	float sunAngle = 90.0f;
 	float currentSkyRotation = D3D11_FLOAT32_MAX;
+	float cellNorthRotation = 0.0f;
 	bool skyRotationApplied = false;  // survives the game-load cache reset until the root is restored
 	float lastGameHour = -1.0f;
 	bool immediateTransitionReady = false;
@@ -237,7 +243,6 @@ private:
 	float twilightCap = 0.0f;
 	float moonNightWeight = 0.0f;
 	float lightNightWeight = 0.0f;
-	bool directionalFlashActive = false;  // Sky::Update advances the flash timer after applying this frame's colors.
 	bool sunBelowHorizon = false;
 	ShadowFader shadowFader;
 
@@ -287,9 +292,6 @@ private:
 
 	/** @brief Whether the worldspace's editor ID is in the disabled list. */
 	bool IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const;
-
-	/** @brief Re-evaluates worldspaceDisabled; call whenever the current worldspace or the disabled list changes. */
-	void UpdateWorldspaceDisabled() { worldspaceDisabled = IsWorldspaceDisabled(currentCellWorldspace); }
 
 	/** @brief Hours at which the active sun path crosses the horizon, as { sunrise, sunset }. */
 	std::pair<float, float> GetSunHorizonHours(const RE::TESClimate::Timing& timing) const;

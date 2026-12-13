@@ -19,24 +19,33 @@
 #include "Features/ExponentialHeightFog.h"
 #include "Features/FurShells.h"
 #include "Features/IBL.h"
-#include "Features/PhysicalSky.h"
+#include "Features/LightLimitFix.h"
 #include "Features/LivingWindows.h"
-#include "Features/NRD.h"
 #include "Features/PhysicalSky.h"
+#include "Features/RadianceCascades.h"
+#include "Features/RadianceReflections.h"
 #include "Features/ReverseZ.h"
-#include "Features/ScreenSpaceGI.h"
-#include "Features/ScreenSpaceReflections.h"
 #include "Features/Skylighting.h"
 #include "Features/SnowDeformation.h"
 #include "Features/SubsurfaceScattering.h"
 #include "Features/TerrainBlending.h"
 #include "Features/Upscaling.h"
+#include "Features/VolumetricLighting.h"
 
 #include "Hooks.h"
+#include "Utils/MainThreadSampler.h"
 
 namespace
 {
-	constexpr UINT FORWARD_SSGI_SLOT = 75;
+}
+
+namespace
+{
+	/** The sun's cascaded shadow map depth array, which the engine renders before any shadow mask pass. */
+	ID3D11ShaderResourceView* GetSunCascadeDepth()
+	{
+		return REX::W32::AsReal(globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM].depthSRV);
+	}
 }
 
 struct DepthStates
@@ -93,21 +102,21 @@ void SetupRenderTarget(RE::RENDER_TARGET target, D3D11_TEXTURE2D_DESC texDesc, D
 		data.texture = nullptr;
 	}
 
-	DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, &data.texture));
+	DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, REX::W32::AsReal(&data.texture)));
 
 	if (texDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE)
-		DX::ThrowIfFailed(device->CreateShaderResourceView(data.texture, &srvDesc, &data.SRV));
+		DX::ThrowIfFailed(device->CreateShaderResourceView(REX::W32::AsReal(data.texture), &srvDesc, REX::W32::AsReal(&data.SRV)));
 
 	if (texDesc.BindFlags & D3D11_BIND_RENDER_TARGET)
-		DX::ThrowIfFailed(device->CreateRenderTargetView(data.texture, &rtvDesc, &data.RTV));
+		DX::ThrowIfFailed(device->CreateRenderTargetView(REX::W32::AsReal(data.texture), &rtvDesc, REX::W32::AsReal(&data.RTV)));
 
 	if (texDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS)
-		DX::ThrowIfFailed(device->CreateUnorderedAccessView(data.texture, &uavDesc, &data.UAV));
+		DX::ThrowIfFailed(device->CreateUnorderedAccessView(REX::W32::AsReal(data.texture), &uavDesc, REX::W32::AsReal(&data.UAV)));
 
-	Util::SetResourceName(data.texture, "%s", name);
-	Util::SetResourceName(data.SRV, "%s SRV", name);
-	Util::SetResourceName(data.RTV, "%s RTV", name);
-	Util::SetResourceName(data.UAV, "%s UAV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.texture), "%s", name);
+	Util::SetResourceName(REX::W32::AsReal(data.SRV), "%s SRV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.RTV), "%s RTV", name);
+	Util::SetResourceName(REX::W32::AsReal(data.UAV), "%s UAV", name);
 }
 
 void Deferred::SetupResources()
@@ -122,10 +131,10 @@ void Deferred::SetupResources()
 		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc = {};
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 
-		main.texture->GetDesc(&texDesc);
-		main.SRV->GetDesc(&srvDesc);
-		main.RTV->GetDesc(&rtvDesc);
-		main.UAV->GetDesc(&uavDesc);
+		REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
+		REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
+		REX::W32::AsReal(main.RTV)->GetDesc(&rtvDesc);
+		REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 
 		// Available targets:
 		// MAIN ONLY ALPHA
@@ -287,10 +296,6 @@ void Deferred::PrepassPasses()
 void Deferred::StartDeferred()
 {
 	sceneDepthFinal = false;
-	{
-		ID3D11ShaderResourceView* nullSRV = nullptr;
-		globals::d3d::context->PSSetShaderResources(FORWARD_SSGI_SLOT, 1, &nullSRV);
-	}
 	if (!globals::state->inWorld)
 		return;
 	globals::state->UpdateSharedData(true, false);
@@ -360,11 +365,11 @@ void Deferred::DeferredPasses()
 	auto normals = renderer->GetRuntimeData().renderTargets[forwardRenderTargets[2]];
 	auto depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 	// Publish the finished opaque depth before any post-geometry pass reads it. The z-prepass
-	// depth omits alpha-tested geometry (rocks, cliffs, road edges), so SSGI, SSS and the
+	// depth omits alpha-tested geometry (rocks, cliffs, road edges), so GI, SSS and the
 	// composite would otherwise see the background where those objects stand. Water also
 	// samples this copy for edge fade and refraction.
 	auto finalDepthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-	context->CopyResource(finalDepthCopy.texture, depth.texture);
+	context->CopyResource(REX::W32::AsReal(finalDepthCopy.texture), REX::W32::AsReal(depth.texture));
 	sceneDepthFinal = true;
 	auto reflectance = renderer->GetRuntimeData().renderTargets[REFLECTANCE];
 
@@ -374,33 +379,16 @@ void Deferred::DeferredPasses()
 
 	auto& skylighting = globals::features::skylighting;
 
-	auto& ssgi = globals::features::screenSpaceGI;
-	auto& ssr = globals::features::screenSpaceReflections;
-
-	if (ssgi.loaded)
-		ssgi.RefreshE11Overlay();
-	if (ssr.loaded)
-		ssr.RefreshE11Overlay();
-
-	auto& nrd = globals::features::nrd;
-	if (nrd.loaded) {
-		const bool ssgiDenoises = ssgi.loaded && ssgi.settings.Enabled && ssgi.settings.EnableREBLUR;
-		const bool ssrDenoises = ssr.loaded && ssr.settings.Enabled && ssr.settings.EnableREBLUR && globals::features::dynamicCubemaps.loaded;
-		const bool ssgiMultiBounce = ssgi.loaded && ssgi.settings.Enabled && ssgi.settings.EnableGI && ssgi.settings.EnableMultiBounce;
-		nrd.PrepareGuides(ssgiDenoises || ssrDenoises, ssgiMultiBounce);
+	// Radiance Cascades GI: its light and AO are applied in the deferred composite (t15).
+	auto& radianceCascades = globals::features::radianceCascades;
+	if (radianceCascades.loaded) {
+		radianceCascades.RefreshE11Overlay();
+		radianceCascades.Draw();
 	}
 
-	if (ssgi.loaded) {
-		ssgi.DrawSSGI();
-		ssgi.Composite();
-	}
-
-	if (ssr.loaded)
-		ssr.DrawSSR();
-
-	auto ssgiOutput = ssgi.GetDiffuseOutputTexture();
-	auto ssgiSH1Output = ssgi.GetDiffuseSH1Texture();
-	auto ssrOutput = ssr.GetOutputTexture();
+	auto& radianceReflections = globals::features::radianceReflections;
+	if (radianceReflections.loaded)
+		radianceReflections.Draw();
 
 	auto dispatchCount = Util::GetScreenDispatchCount(true);
 
@@ -430,7 +418,7 @@ void Deferred::DeferredPasses()
 		// The probe array can be missing while Skylighting is loaded (not yet created, or released on reset).
 		const bool skylightingReady = skylighting.loaded && skylighting.texProbeArray;
 		ID3D11ShaderResourceView* skylightingProbes = skylightingReady ? skylighting.texProbeArray->srv.get() : nullptr;
-		ID3D11ShaderResourceView* srvs[26]{
+		ID3D11ShaderResourceView* srvs[28]{
 			specular.SRV,                                                                              // t0  SpecularTexture
 			albedo.SRV,                                                                                // t1  AlbedoTexture
 			normalRoughness.SRV,                                                                       // t2  NormalRoughnessTexture
@@ -440,13 +428,13 @@ void Deferred::DeferredPasses()
 			dynamicCubemaps.loaded ? dynamicCubemaps.envTexture->srv.get() : nullptr,                  // t6  EnvTexture
 			dynamicCubemaps.loaded ? dynamicCubemaps.envReflectionsTexture->srv.get() : nullptr,       // t7  EnvReflectionsTexture
 			dynamicCubemaps.loaded ? skylightingProbes : nullptr,                                      // t8  SkylightingProbeArray
-			ssgiOutput,                                                                                // t9  SsgiTexture / SH0
-			ssgiSH1Output,                                                                             // t10 SsgiSH1Texture
+			radianceCascades.loaded ? radianceCascades.GetCompositeAmbientSRV() : nullptr,             // t9  RcAmbientTexture (Radiance Cascades GI)
+			causticLight.loaded ? causticLight.GetOutputSRV() : nullptr,                               // t10 CausticTexture (fork: Caustic Light)
 			ibl.loaded ? ibl.envIBLTexture->srv.get() : nullptr,                                       // t11 EnvIBLTexture
 			ibl.loaded ? ibl.skyIBLTexture->srv.get() : nullptr,                                       // t12 SkyIBLTexture
-			ssrOutput,                                                                                 // t13 SsrTexture (Screen Space Reflections)
-			masks2.SRV,                                                                                // t14 Masks2Texture (vertexAO in .x)
-			causticLight.loaded ? causticLight.GetOutputSRV() : nullptr,                               // t15 CausticTexture (fork: Caustic Light)
+			nullptr,                                                                                   // t13
+			masks2.SRV,                                                                                // t14 Masks2Texture (vertexAO in .x, NR category in .y)
+			radianceCascades.loaded ? radianceCascades.GetCompositeSRV() : nullptr,                    // t15 RcTexture (Radiance Cascades GI)
 			capsuleShadows.loaded ? capsuleShadows.GetOcclusionSRV() : nullptr,                        // t16 CapsuleOcclusionTexture
 			nullptr,                                                                                   // t17 (SharedData::DepthTexture)
 			skylightingReady ? skylighting.texProbeCoverage->srv.get() : nullptr,                      // t18 SkylightingProbeCoverage
@@ -457,6 +445,8 @@ void Deferred::DeferredPasses()
 			physSky.loaded && physSky.texVolLum ? physSky.texVolLum->srv.get() : nullptr,              // t23 PhysicalSky cloud luminance
 			physSky.loaded && physSky.texShadowVolume ? physSky.texShadowVolume->srv.get() : nullptr,  // t24 PhysicalSky shadow volume
 			dynamicCubemaps.loaded ? dynamicCubemaps.envCapturePositionTexture->srv.get() : nullptr,   // t25 EnvPositionTexture (parallax correction)
+			nullptr,                                                                                   // t26
+			radianceReflections.loaded ? radianceReflections.GetCompositeSRV() : nullptr,              // t27 RrTexture (Radiance Reflections)
 		};
 
 		ID3D11SamplerState* samplers[]{
@@ -468,7 +458,7 @@ void Deferred::DeferredPasses()
 		context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 		globals::features::viewAtmosphere.Bind(true);
 
-		ID3D11UnorderedAccessView* uavs[3]{ main.UAV, normals.UAV, motionVectors.UAV };
+		ID3D11UnorderedAccessView* uavs[3]{ REX::W32::AsReal(main.UAV), REX::W32::AsReal(normals.UAV), REX::W32::AsReal(motionVectors.UAV) };
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
 
 		if (debugView != DebugView::Off) {
@@ -496,7 +486,7 @@ void Deferred::DeferredPasses()
 
 	// Clear
 	{
-		ID3D11ShaderResourceView* views[26]{};  // t0-t25, Physical Sky and the cubemap positions included
+		ID3D11ShaderResourceView* views[28]{};  // t0-t27, Physical Sky, the cubemap positions and Radiance Reflections included
 		context->CSSetShaderResources(0, ARRAYSIZE(views), views);
 
 		ID3D11UnorderedAccessView* uavs[3]{ nullptr, nullptr, nullptr };
@@ -515,10 +505,8 @@ void Deferred::DeferredPasses()
 		context->CSSetShader(nullptr, nullptr, 0);
 	}
 
-	{
-		ID3D11ShaderResourceView* forwardSSGI = ssgi.loaded && ssgi.GetCommonBufferData().ReplaceAmbient ? ssgiOutput : nullptr;
-		context->PSSetShaderResources(FORWARD_SSGI_SLOT, 1, &forwardSSGI);
-	}
+	// Keep the finished image for next frame's reflections.
+	radianceReflections.CaptureScene(radianceReflections.loaded ? REX::W32::AsReal(main.SRV) : nullptr);
 
 	if (dynamicCubemaps.loaded)
 		dynamicCubemaps.PostDeferred();
@@ -532,6 +520,8 @@ void Deferred::DeferredPasses()
 	// not run yet, and the additive pass draws onto the same main target.
 	if (globals::features::livingWindows.loaded)
 		globals::features::livingWindows.DrawLightShafts();
+	if (globals::features::volumetricLighting.loaded)
+		globals::features::volumetricLighting.DrawSunRays();
 }
 
 void Deferred::EndDeferred()
@@ -651,7 +641,7 @@ void Deferred::ResetBlendStates()
 }
 
 template <typename T>
-void Deferred::SetShadowCascadeParameters(T& lightData, DirectionalShadowLightData& dd)
+void Deferred::SetShadowCascadeParameters(T& lightData, DirectionalShadowLightData& dd, const RE::BSShadowDirectionalLight& sun)
 {
 	const auto count = std::min(lightData.shadowmapDescriptors.size(), static_cast<uint32_t>(std::size(dd.ShadowProj)));
 	for (uint32_t i = 0; i < count; i++) {
@@ -661,6 +651,30 @@ void Deferred::SetShadowCascadeParameters(T& lightData, DirectionalShadowLightDa
 		DirectX::XMMATRIX invProj = DirectX::XMMatrixInverse(nullptr, proj);
 		DirectX::XMStoreFloat4x4(&dd.InvShadowProj[i], invProj);
 	}
+
+	constexpr auto distant = std::extent_v<decltype(dd.ShadowProj)>;
+	if (sun.shadowMapCount > distant && lightData.shadowmapDescriptors.size() > distant) {
+		const auto& descriptor = lightData.shadowmapDescriptors[distant];
+		dd.DistantEndSplit = sun.GetShadowDirectionalLightRuntimeData().endSplitDistances[distant];
+		dd.DistantShadowProj = *reinterpret_cast<const float4x4*>(&descriptor.lightTransform);
+	}
+}
+
+void Deferred::BindForwardHairMasks()
+{
+	constexpr uint kForwardHairMasksSlot = 58;
+
+	if (deferredPass || !globals::state->inWorld || !globals::features::lightLimitFix.loaded || !globals::features::lightLimitFix.settings.SunLitHair)
+		return;
+
+	const std::uint32_t descriptor = globals::state->modifiedPixelDescriptor;
+	if (SIE::ShaderCache::GetLightingTechnique(descriptor) != SIE::ShaderCache::LightingShaderTechniques::Hair ||
+		(descriptor & static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Deferred)) != 0)
+		return;
+
+	auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
+	ID3D11ShaderResourceView* views[2]{ targets[MASKS].SRV, targets[MASKS2].SRV };
+	globals::d3d::context->PSSetShaderResources(kForwardHairMasksSlot, ARRAYSIZE(views), views);
 }
 
 void Deferred::CopyShadowLightData()
@@ -684,7 +698,7 @@ void Deferred::CopyShadowLightData()
 	dd.EndSplitDistances = { dirData.endSplitDistances[0], dirData.endSplitDistances[1] };
 	dd.StartSplitDistances = { dirData.startSplitDistances[0], dirData.startSplitDistances[1] };
 
-	SetShadowCascadeParameters(sunShadowLight->GetRuntimeData(), dd);
+	SetShadowCascadeParameters(sunShadowLight->GetRuntimeData(), dd, *sunShadowLight);
 
 	D3D11_MAPPED_SUBRESOURCE mapped{};
 	DX::ThrowIfFailed(context->Map(directionalShadowLights->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
@@ -720,9 +734,12 @@ void Deferred::CaptureDirectionalShadowMap()
 ID3D11ShaderResourceView* Deferred::GetDirectionalShadowMap() const
 {
 	const auto frame = globals::state->frameCount;
-	return globals::state->HasDirectionalShadows() && directionalShadowMapFrame == frame && directionalShadowDataFrame == frame ?
-	           directionalShadowMap.get() :
-	           nullptr;
+	if (directionalShadowDataFrame != frame || !globals::state->HasDirectionalShadows())
+		return nullptr;
+	if (directionalShadowMapFrame == frame)
+		return directionalShadowMap.get();
+	// Sunlit interiors can render cascades without drawing the vanilla shadow mask.
+	return Util::IsInterior() ? GetSunCascadeDepth() : nullptr;
 }
 
 void Deferred::ClearShaderCache()
@@ -748,11 +765,11 @@ void Deferred::DrawSettings()
 		T("menu.advanced.deferred_debug_view.mask", "Mask"),
 		T("menu.advanced.deferred_debug_view.diffuse", "Diffuse"),
 		T("menu.advanced.deferred_debug_view.specular", "Specular"),
-		T("menu.advanced.deferred_debug_view.ssgi", "SSGI"),
-		T("menu.advanced.deferred_debug_view.ssr", "SSR"),
+		T("menu.advanced.deferred_debug_view.indirect_light", "Indirect Light"),
+		T("menu.advanced.deferred_debug_view.reflections", "Reflections"),
 		T("menu.advanced.deferred_debug_view.dynamic_cubemaps", "Dynamic Cubemaps"),
 		T("menu.advanced.deferred_debug_view.diffuse_lighting", "Diffuse Lighting"),
-		T("menu.advanced.deferred_debug_view.ssgi_ao", "SSGI AO")
+		T("menu.advanced.deferred_debug_view.ambient_occlusion", "Ambient Occlusion")
 	};
 
 	int current = static_cast<int>(debugView);
@@ -830,14 +847,11 @@ ID3D11ComputeShader* Deferred::GetComputeMainComposite()
 		if (globals::features::skylighting.loaded)
 			defines.push_back({ "SKYLIGHTING", nullptr });
 
-		if (globals::features::screenSpaceGI.loaded) {
-			defines.push_back({ "SSGI", nullptr });
-			if (globals::features::screenSpaceGI.UsesSH())
-				defines.push_back({ "SSGI_SH", nullptr });
-		}
+		if (globals::features::radianceCascades.loaded)
+			defines.push_back({ "RADIANCE_CASCADES", nullptr });
 
-		if (globals::features::screenSpaceReflections.loaded && globals::features::screenSpaceReflections.settings.Enabled)
-			defines.push_back({ "SSR", nullptr });
+		if (globals::features::radianceReflections.loaded)
+			defines.push_back({ "RADIANCE_REFLECTIONS", nullptr });
 
 		if (globals::features::capsuleShadows.loaded)
 			defines.push_back({ "CAPSULE_SHADOWS", nullptr });
@@ -875,14 +889,11 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.push_back({ "DYNAMIC_CUBEMAPS", nullptr });
 
-		if (globals::features::screenSpaceGI.loaded) {
-			defines.push_back({ "SSGI", nullptr });
-			if (globals::features::screenSpaceGI.UsesSH())
-				defines.push_back({ "SSGI_SH", nullptr });
-		}
+		if (globals::features::radianceCascades.loaded)
+			defines.push_back({ "RADIANCE_CASCADES", nullptr });
 
-		if (globals::features::screenSpaceReflections.loaded && globals::features::screenSpaceReflections.settings.Enabled)
-			defines.push_back({ "SSR", nullptr });
+		if (globals::features::radianceReflections.loaded)
+			defines.push_back({ "RADIANCE_REFLECTIONS", nullptr });
 
 		if (globals::features::capsuleShadows.loaded)
 			defines.push_back({ "CAPSULE_SHADOWS", nullptr });
@@ -908,20 +919,70 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 
 void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
+	// The engine renders on its main thread: this is the thread the sampler profiles
+	MainThreadSampler::RegisterMainThread();
 	if (globals::features::snowDeformation.loaded)
 		globals::features::snowDeformation.UpdateFieldOnce();
-	auto& interiorSun = globals::features::interiorSun;
-	if (interiorSun.loaded)
-		interiorSun.PreShadowMaps();
+	Feature::ApplyPreShadowMapsHooks();
 	{
 		// Engine shadow-map submission (sun cascades and shadow-casting lights), feature passes excluded
 		CS_CPU_COUNTER("Scene::CPU Shadow Maps");
 		func();
 	}
-	if (interiorSun.loaded)
-		interiorSun.PostShadowMaps();
+	Feature::ApplyPostShadowMapsHooks();
 	globals::deferred->EarlyPrepasses();
 };
+
+namespace
+{
+	// Set while the sun light renders its maps, so RenderMap only splits the sun's rows
+	thread_local bool inSunShadowMaps = false;
+}
+
+void Deferred::Hooks::ShadowLight_RenderMap::thunk(RE::BSShadowLight* light, RE::BSShadowLight::ShadowmapDescriptor* descriptor, std::uint32_t* count, std::uint32_t flags)
+{
+	if (!inSunShadowMaps || !descriptor) {
+		func(light, descriptor, count, flags);
+		return;
+	}
+	if (flags & kVolumetricPass) {
+		CS_CPU_COUNTER("Scene::CPU Sun Volumetric Shadow Map");
+		func(light, descriptor, count, flags);
+		return;
+	}
+	switch (descriptor->shadowmapIndex) {
+	case 0:
+		{
+			CS_CPU_COUNTER("Scene::CPU Sun Cascade 0");
+			func(light, descriptor, count, flags);
+			break;
+		}
+	case 1:
+		{
+			CS_CPU_COUNTER("Scene::CPU Sun Cascade 1");
+			func(light, descriptor, count, flags);
+			break;
+		}
+	case 2:
+		{
+			CS_CPU_COUNTER("Scene::CPU Sun Cascade 2");
+			func(light, descriptor, count, flags);
+			break;
+		}
+	case 3:
+		{
+			CS_CPU_COUNTER("Scene::CPU Sun Cascade 3");
+			func(light, descriptor, count, flags);
+			break;
+		}
+	default:
+		{
+			CS_CPU_COUNTER("Scene::CPU Sun Other Map");
+			func(light, descriptor, count, flags);
+			break;
+		}
+	}
+}
 
 template <int Kind>
 void Deferred::Hooks::ShadowLight_RenderShadowmaps<Kind>::thunk(RE::BSShadowLight* light, void* a2)
@@ -929,13 +990,21 @@ void Deferred::Hooks::ShadowLight_RenderShadowmaps<Kind>::thunk(RE::BSShadowLigh
 	// Nested in "Scene::CPU Shadow Maps", which then keeps only what is not one of these lights
 	if constexpr (Kind == 0) {
 		CS_CPU_COUNTER("Scene::CPU Sun Shadow Maps");
+		inSunShadowMaps = true;
 		func(light, a2);
+		inSunShadowMaps = false;
 	} else if constexpr (Kind == 1) {
 		CS_CPU_COUNTER("Scene::CPU Spot Light Shadow Maps");
+		auto& lightLimitFix = globals::features::lightLimitFix;
+		lightLimitFix.BeginLocalShadowRender(light);
 		func(light, a2);
+		lightLimitFix.EndLocalShadowRender(light);
 	} else {
 		CS_CPU_COUNTER("Scene::CPU Omni Light Shadow Maps");
+		auto& lightLimitFix = globals::features::lightLimitFix;
+		lightLimitFix.BeginLocalShadowRender(light);
 		func(light, a2);
+		lightLimitFix.EndLocalShadowRender(light);
 	}
 }
 namespace
@@ -978,6 +1047,7 @@ void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	state->inWorld = true;
 	state->lastWorldFrame = state->frameCount;
+	state->worldRenderedThisFrame = true;
 	{
 		// Engine world submission; feature passes and feature CPU counters inside are excluded
 		CS_CPU_COUNTER("Scene::CPU World");
@@ -1031,7 +1101,7 @@ void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumula
 		auto depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 		auto depthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 
-		context->CopyResource(depthCopy.texture, depth.texture);
+		context->CopyResource(REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
 	}
 
 	// After this point, water starts rendering

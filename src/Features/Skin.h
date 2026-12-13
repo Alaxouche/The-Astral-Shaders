@@ -8,6 +8,7 @@
 #include "Skin/Persistence/Characters.h"
 #include "Skin/Runtime/Surfaces.h"
 #include "Skin/Runtime/Textures.h"
+#include "SkinFlowBridge.h"
 
 #include <mutex>
 
@@ -62,8 +63,12 @@ struct Skin : Feature
 
 	struct Settings
 	{
-		bool EnableSkin = false;
-		SkinMaterials::Parameters DefaultProfile;
+		bool EnableSkin = true;
+		SkinMaterials::Parameters DefaultProfile = [] {
+			SkinMaterials::Parameters profile;
+			profile[SkinMaterials::Parameter::BaseColorMultiplier] = 0.6f;
+			return profile;
+		}();
 		std::string DetailTexture = "Data/Shaders/Skin/skin_detail_n.dds";
 		float ExtraSkinWetness = 0.0f;
 		float WetFadeTime = 10.0f;
@@ -90,9 +95,11 @@ struct Skin : Feature
 		float4 skinPerGeometry;
 		float4 materialFlags;
 		SkinData profile;
+		float4 skinFlowParams;
+		float4 skinFlowLook;
 	};
 	static_assert(sizeof(SkinData) == 128);
-	static_assert(sizeof(PerGeometryData) == 160);
+	static_assert(sizeof(PerGeometryData) == 192);
 	SkinData GetCommonBufferData();
 
 	enum class Layer
@@ -217,6 +224,7 @@ private:
 	winrt::com_ptr<ID3D11SamplerState> savedSampler;
 	bool samplerBound = false;
 	eastl::unique_ptr<ConstantBuffer> PerGeometryCB;
+	SkinFlowBridge skinFlow;
 	PerGeometryData uploadedPerGeometryData{};
 	bool perGeometryUploaded = false;
 	Editor editor;
@@ -224,6 +232,9 @@ private:
 	uint64_t characterRevision = 0;
 	bool texturesDirty = false;
 	uint32_t lastPrune = 0;
+	// the default profile resolved once per frame, [0] body and [1] head (DefaultProfileData)
+	std::array<SkinData, 2> defaultProfileData{};
+	uint32_t defaultProfileFrame = ~0u;
 
 	void Invalidate(bool a_resources = false);
 	std::shared_ptr<TextureEntry> RequestTexture(const std::string& a_path);
@@ -238,6 +249,8 @@ private:
 	SkinMaterials::Material Compose(const std::string& a_key, const SkinCharacters::Customization* a_customization, Layer a_upTo);
 	void Prepare(GeometryEntry& a_entry, const SkinCharacters::State& a_state);
 	SkinData MakeData(const SkinMaterials::Material& a_material, bool a_head) const;
+	/** @brief The default profile's data, resolved once per frame instead of on every Lighting draw. Call with the mutex held. */
+	const SkinData& DefaultProfileData(bool a_head);
 	GeometryEntry& Observe(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property);
 
 	// Editor

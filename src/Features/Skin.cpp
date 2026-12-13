@@ -105,6 +105,7 @@ void Skin::DrawSettings()
 	if (Util::Button(T("feature.skin.reload_skin_resources", "Reload skin resources")))
 		ReloadResources();
 	DrawGlobalSettings();
+	skinFlow.DrawSettings();
 	if (changed)
 		Invalidate();
 }

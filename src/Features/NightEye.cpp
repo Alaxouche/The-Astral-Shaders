@@ -12,6 +12,7 @@
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/UI.h"
+#include "Utils/Game.h"
 
 #define I18N_KEY_PREFIX "feature.night_eye."
 
@@ -656,7 +657,7 @@ void NightEye::SetupGeometry(RE::BSRenderPass* a_pass)
 	}
 
 	if (frameAffiliations) {
-		const auto* reference = a_pass->geometry->GetUserData();
+		const auto* reference = Util::GetOwnerReference(a_pass->geometry);
 		const auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
 		if (actor) {
 			if (const auto found = frameAffiliations->find(actor->GetFormID()); found != frameAffiliations->end()) {

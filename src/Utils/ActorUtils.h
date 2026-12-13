@@ -108,6 +108,13 @@ namespace Util
 	void ForEachActorGeometry(RE::Actor* a_actor, const std::function<void(RE::BSGeometry*)>& a_callback);
 
 	/**
+	 * @brief Visits geometry belonging to weapons held by an actor.
+	 * @param a_actor Actor whose equipped weapon geometry should be traversed.
+	 * @param a_callback Callback invoked for each weapon geometry.
+	 */
+	void ForEachHeldWeaponGeometry(RE::Actor* a_actor, const std::function<void(RE::BSGeometry*)>& a_callback);
+
+	/**
      * @brief Gets the ragdoll center for a dead actor.
      * @param actor Pointer to the actor.
      * @param outCenter Output: center position of the ragdoll.

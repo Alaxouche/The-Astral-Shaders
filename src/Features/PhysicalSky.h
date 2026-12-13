@@ -45,10 +45,12 @@ struct PhysicalSky final : public Feature
 	void LoadSettings(json& o_json) override;
 	void SaveSettings(json& o_json) override;
 
-	/** @brief Whether Physical Sky is loaded, enabled, and not owned by Effects 11 (unless handed back through the Scene Manager). */
+	/** @brief Whether Physical Sky can run with the current lighting mode and cell settings. */
 	bool IsActive() const;
 	/** @brief Whether Physical Sky rendered this frame. */
 	bool IsRendering() const { return loaded && cbData.enabled; }
+	/** @brief Whether Physical Sky rendered this frame and Sky Sync steers the directional light, not the scene's own. */
+	bool OwnsDirectionalLight() const { return IsRendering() && cbData.directionalLightEnabled; }
 	/** @brief Whether volumetric clouds are enabled and their screen targets have not failed to allocate. */
 	bool VolumetricCloudsEnabled() const { return settings.enableVolumetricClouds && !volumetricScreenResourcesFailed; }
 
@@ -138,7 +140,7 @@ struct PhysicalSky final : public Feature
 		bool overrideDirLight = true;
 		bool lightSkyStatics = true;
 		float skyStaticsBrightness = 1.0f;
-		bool halfResApShadow = false;
+		bool halfResApShadow = true;
 		float vanillaMix = 0;
 		float trMix = 1;
 		float apLumMix = 1;
@@ -193,15 +195,15 @@ struct PhysicalSky final : public Feature
 		float3 ozoneAbsorptionAP1 = { 2.2499f, 1.6602f, 0.0f };  // AP1 band-averaged via CIE 1931 spectral integration
 
 		// VANILLA CLOUDS
-		bool enableVanillaClouds = true;
+		bool enableVanillaClouds = false;
 		float cloudRelightMix = 1.f;
 		float cloudOriginalMix = 0.5f;
 		float silverLiningMix = 1.f;
 		float silverLiningSpread = 0.f;
 
 		// VOLUMETRIC CLOUDS
-		bool enableVolumetricClouds = false;
-		float lightningIntensity = 0.f;  // zero restores vanilla weather lightning
+		bool enableVolumetricClouds = true;
+		float lightningIntensity = 1.f;  // zero restores vanilla weather lightning
 		struct LightningSettings
 		{
 			float rate = 3.f;                       // requested discharges per minute
@@ -221,7 +223,7 @@ struct PhysicalSky final : public Feature
 		LightningSettings lightning;
 		float rayMarchRange = kCloudQualityMedium.rayMarchRange;
 		float shadowVolumeRange = kCloudQualityMedium.shadowVolumeRange;
-		float marchStepScale = kCloudQualityMedium.marchStepScale;
+		float marchStepScale = 1.062f;
 		int cloudBlurRadius = kCloudQualityMedium.cloudBlurRadius;
 		bool cloudAmbientSHOnly = kCloudQualityMedium.cloudAmbientSHOnly;
 		bool cloudHalfResTrace = kCloudQualityMedium.cloudHalfResTrace;
@@ -299,7 +301,7 @@ struct PhysicalSky final : public Feature
 
 		// GENERAL
 		uint enabled;  //
-		float pad;
+		uint directionalLightEnabled;
 		float vanillaMix;
 
 		// WORLD
@@ -359,7 +361,7 @@ struct PhysicalSky final : public Feature
 		uint dirLightDiskIndex;              // body whose disc phase the clouds show
 		float4 dirLightDisc;                 // world direction to that body, and its glow weight fading out and back in across a swap
 		float4 diskBillboardScale;
-		float4 moonDisc[2];  // Masser, Secunda; rgb = light hue at luminance 1 replacing the glare hue (0 keeps the glare), w = gain from Lunar Illuminance
+		float4 moonDiscRadiance[2];  // Masser, Secunda; w = 0: rgb is radiance per texture colour, 1: rgb is mean * solid angle / light Y for the glare tint, -1: vanilla
 	} cbData;
 	STATIC_ASSERT_ALIGNAS_16(CbData);
 
@@ -455,6 +457,24 @@ struct PhysicalSky final : public Feature
 	eastl::unique_ptr<Texture3D> texShadowVolume = nullptr;  // cloud shadow volume 3D
 	eastl::unique_ptr<Texture3D> texShadowVolumeRaw = nullptr;
 	eastl::unique_ptr<Texture3D> texShadowVolumeHistory = nullptr;  // previous frame's texShadowVolume, swapped each shadow pass
+
+	/// Inputs the last shadow-volume march was built from. If any differs, texShadowVolumeRaw holds
+	/// voxels for another place or direction and the next frame must march instead of reusing it.
+	struct ShadowVolumeKey
+	{
+		int64_t cellX = INT64_MIN;  ///< CloudShadowVolume::GridCenter's cell index: the camera snapped to whole voxels
+		int64_t cellY = INT64_MIN;
+		uint32_t axis = UINT32_MAX;  ///< March axis: the sun direction's dominant component in voxel units
+		float bottom = 0.f;
+		float top = 0.f;
+		float range = 0.f;
+		ID3D11ComputeShader* shader = nullptr;  ///< Identity only: which march variant wrote the grid
+		bool operator==(const ShadowVolumeKey&) const = default;
+	};
+	ShadowVolumeKey shadowVolumeKey{};
+	float3 shadowVolumeMarchIncrement{};                         ///< Per-step voxel increment of the last march; the resample derives its sub-voxel offsets from it
+	constexpr static float kShadowVolumeMaxDriftVoxels = 0.25f;  ///< Sun-direction drift, in voxels along a ray, that forces a fresh march
+	bool shadowVolumeMarchedLastFrame = false;
 	eastl::unique_ptr<Texture2D> texCloudShadowMean = nullptr;
 
 	// ImGui::Image cannot sample a cubemap or a volume texture, so those are shown
@@ -689,7 +709,7 @@ struct PhysicalSky final : public Feature
 		bool skipShapeNoise = false;
 		bool useVoxelNoise = false;
 		bool cloudAmbientSHOnly = false;
-		bool cloudHalfResTrace = false;
+		bool cloudHalfResTrace = true;
 		bool cloudFastReconstruction = false;
 		bool middleEnabled = false;
 		uint32_t middleDetailMode = 0;

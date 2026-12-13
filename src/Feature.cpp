@@ -3,7 +3,6 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "FeatureIssues.h"
 #include "FeatureVersions.h"
-#include "Features/BloodAndDirt.h"
 #include "Features/CSEditor.h"
 #include "Features/CameraFX.h"
 #include "Features/CapsuleShadows.h"
@@ -24,15 +23,19 @@
 #include "Features/HairBacklighting.h"
 #include "Features/HairSpecular.h"
 #include "Features/HeatHaze.h"
+#include "Features/LODShadows.h"
+#include "Features/RainRunoff.h"
 #include "Features/HiZOcclusion.h"
 #include "Features/HorizonFix.h"
 #include "Features/IBL.h"
 #include "Features/InteriorSun.h"
 #include "Features/LODBlending.h"
 #include "Features/LandscapeSeams.h"
+#include "Features/LightBleedFix.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
-#include "Features/NRD.h"
+#include "Features/MeshQuality.h"
+#include "Features/MeshQuality.h"
 #include "Features/NightEye.h"
 #include "Features/ParticleSim.h"
 #include "Features/PerformanceOverlay.h"
@@ -41,15 +44,16 @@
 #include "Features/LivingWindows.h"
 #include "Features/Seasons.h"
 #include "Features/Wind/Wind.h"
-#include "Features/ActorSnow.h"
+#include "Features/GpuDrivenStatics.h"
 #include "Features/MotionBlur.h"
 #include "Features/ProceduralLightning.h"
+#include "Features/AtmosphericOptics.h"
 #include "Features/ProceduralNightSky.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Features/Rainbows.h"
 #include "Features/ReverseZ.h"
-#include "Features/ScreenSpaceGI.h"
-#include "Features/ScreenSpaceReflections.h"
+#include "Features/RadianceCascades.h"
+#include "Features/RadianceReflections.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/Skin.h"
@@ -73,6 +77,7 @@
 #include "Features/VolumetricLighting.h"
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterCustomization.h"
+#include "Features/EyeShading.h"
 #include "Features/WaterEffects.h"
 #include "Features/WetnessEffects.h"
 #include "I18n/I18n.h"
@@ -245,9 +250,8 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::performanceOverlay,
 		&globals::features::subsurfaceScattering,
 		&globals::features::terrainShadows,
-		&globals::features::nrd,
-		&globals::features::screenSpaceGI,
-		&globals::features::screenSpaceReflections,
+		&globals::features::radianceCascades,
+		&globals::features::radianceReflections,
 		&globals::features::skylighting,
 		&globals::features::skySync,
 		&globals::features::terrainBlending,
@@ -256,6 +260,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::volumetricLighting,
 		&globals::features::viewAtmosphere,
 		&globals::features::waterCustomization,
+		&globals::features::eyeShading,
 		&globals::features::lodBlending,
 		&globals::features::hairSpecular,
 		&globals::features::interiorSun,
@@ -271,10 +276,11 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::screenshotFeature,
 		&globals::features::linearLighting,
 		&globals::features::effects11,
-		&globals::features::rainRefraction,
+		&globals::features::realRain,
 		&globals::features::unifiedWater,
 		&globals::features::horizonFix,
 		&globals::features::treeWind,
+		&globals::features::lightBleedFix,
 		&globals::features::exponentialHeightFog,
 		&globals::features::hdrDisplay,
 		&globals::features::physicalSky,
@@ -282,15 +288,17 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::livingWindows,
 		&globals::features::seasons,
 		&globals::features::wind,
-		&globals::features::actorSnow,
+		&globals::features::gpuDrivenStatics,
 		&globals::features::motionBlur,
 		&globals::features::skin,
 		&globals::features::snowCover,
 		&globals::features::particleSim,
-		&globals::features::bloodAndDirt,
 		&globals::features::proceduralLightning,
+		&globals::features::atmosphericOptics,
 		&globals::features::proceduralNightSky,
 		&globals::features::heatHaze,
+		&globals::features::rainRunoff,
+		&globals::features::lodShadows,
 		&globals::features::rainbows,
 		&globals::features::cameraFX,
 		&globals::features::capsuleShadows,
@@ -298,6 +306,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::nightEye,
 		&globals::features::furShells,
 		&globals::features::detailMaps,
+		&globals::features::meshQuality,
 		&globals::features::landscapeSeams,
 		&globals::features::snowDeformation,
 		&globals::features::causticLight
@@ -316,6 +325,53 @@ const std::vector<Feature*>& Feature::GetGrassMeshHookFeatures()
 		return result;
 	}();
 	return hookFeatures;
+}
+
+namespace
+{
+	/** @brief The features a hook predicate selects, in feature-list order; built once, since opt-in flags are fixed. */
+	template <typename Pred>
+	std::vector<Feature*> FilterFeatureList(Pred&& a_pred)
+	{
+		std::vector<Feature*> filtered;
+		for (auto* feature : Feature::GetFeatureList())
+			if (a_pred(feature))
+				filtered.push_back(feature);
+		return filtered;
+	}
+}
+
+void Feature::ApplyPreShadowMapsHooks()
+{
+	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsPreShadowMapsHook(); });
+	for (auto* feature : features)
+		if (feature->loaded)
+			feature->PreShadowMaps();
+}
+
+void Feature::ApplyPostShadowMapsHooks()
+{
+	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsPostShadowMapsHook(); });
+	for (auto* feature : features)
+		if (feature->loaded)
+			feature->PostShadowMaps();
+}
+
+void Feature::ApplyDrawHooks()
+{
+	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsDrawHook(); });
+	for (auto* feature : features)
+		if (feature->loaded)
+			feature->OnDraw();
+}
+
+bool Feature::ShouldSkipRenderPassForFeatures(const RE::BSRenderPass* a_pass)
+{
+	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsRenderPassSkipHook(); });
+	for (auto* feature : features)
+		if (feature->loaded && feature->ShouldSkipRenderPass(a_pass))
+			return true;
+	return false;
 }
 
 Feature* Feature::FindFeatureByShortName(const std::string& shortName)
@@ -446,6 +502,20 @@ std::string Feature::GetFeatureRequiredVersion(const std::string& shortName)
 	}
 
 	return "unknown";
+}
+
+std::string Feature::CurrentShortName(const std::string& shortName)
+{
+	static const auto currentByLegacy = [] {
+		std::unordered_map<std::string, std::string> index;
+		for (auto* feature : GetFeatureList())
+			if (auto legacy = feature->GetLegacyNames(); !legacy.shortName.empty())
+				index.emplace(std::move(legacy.shortName), feature->GetShortName());
+		return index;
+	}();
+
+	const auto it = currentByLegacy.find(shortName);
+	return it != currentByLegacy.end() ? it->second : shortName;
 }
 
 bool Feature::IsFeatureKnown(const std::string& shortName, REL::Version* outVersion)

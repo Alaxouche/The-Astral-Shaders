@@ -10,6 +10,17 @@ struct WaterReflectionCubemapFix : EngineFix
 
 	static bool HasExteriorCapture() { return captureCell != nullptr; }
 
+	/** @brief Debug A/B switch, not saved: off stops the exterior render, so outdoor reflections fall back to the sky-only path. */
+	static inline bool renderExteriorEnabled = true;
+
+	/** @brief Applies renderExteriorEnabled; turning it off forgets the capture so Dynamic Cubemaps stops treating it as live. */
+	static void SetRenderExterior(bool a_enabled)
+	{
+		renderExteriorEnabled = a_enabled;
+		if (!a_enabled)
+			captureCell = nullptr;
+	}
+
 private:
 	static void ResetCubemapOnSceneChange();
 	/** @brief Renders the reflection cubemap on sky-lit exterior frames where no water reflection rendered it. */

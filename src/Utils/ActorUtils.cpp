@@ -262,6 +262,27 @@ namespace Util
 		if (firstPersonRoot != thirdPersonRoot)
 			ForEachGeometry(firstPersonRoot, a_callback);
 	}
+
+	void ForEachHeldWeaponGeometry(RE::Actor* a_actor, const std::function<void(RE::BSGeometry*)>& a_callback)
+	{
+		if (!a_actor || !a_callback)
+			return;
+
+		// The player keeps a first-person biped next to the third-person one.
+		const std::uint32_t bipedCount = a_actor == globals::game::player ? 2u : 1u;
+		for (std::uint32_t bipedIndex = 0; bipedIndex < bipedCount; ++bipedIndex) {
+			const auto& biped = a_actor->GetBiped(bipedIndex != 0);
+			if (!biped)
+				continue;
+
+			for (std::uint32_t slot = RE::BIPED_OBJECTS::kOneHandSword; slot <= RE::BIPED_OBJECTS::kCrossbow; ++slot) {
+				const auto& object = biped->objects[slot];
+				if (object.item && object.item->IsWeapon() && object.partClone)
+					ForEachGeometry(object.partClone.get(), a_callback);
+			}
+		}
+	}
+
 	RE::BSVisit::BSVisitControl TraverseCollision(RE::NiAVObject* a_root, const std::function<RE::BSVisit::BSVisitControl(RE::bhkNiCollisionObject*)>& a_func)
 	{
 		if (!a_root)

@@ -25,7 +25,7 @@ struct LODBlending : Feature
 		float LODTerrainBrightness = 1;
 		float LODObjectBrightness = 1;
 		float LODObjectSnowBrightness = 1;
-		uint DisableTerrainVertexColors = false;
+		uint DisableTerrainVertexColors = true;
 		float LODTerrainGamma = 1;
 		float LODObjectGamma = 1;
 		float LODObjectSnowGamma = 1;

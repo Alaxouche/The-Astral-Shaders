@@ -40,6 +40,7 @@ void Wind::SanitizeGrassWindSettings(Settings& a_settings)
 				std::max(a_settings.grassWindSpringQuality[index].maxDistance,
 					a_settings.grassWindSpringQuality[index - 1].maxDistance);
 	}
+	a_settings.grassWindMinimumHeight = Util::ClampFiniteRange(a_settings.grassWindMinimumHeight, kGrassWindMinimumHeightMin, kGrassWindMinimumHeightMax, defaults.grassWindMinimumHeight);
 	a_settings.grassWindFlutterStrength = Util::ClampFiniteRange(a_settings.grassWindFlutterStrength, kGrassWindFlutterStrengthMin, kGrassWindFlutterStrengthMax, defaults.grassWindFlutterStrength);
 	a_settings.grassWindFlutterFrequency = Util::ClampFiniteRange(a_settings.grassWindFlutterFrequency, kGrassWindFlutterFrequencyMin, kGrassWindFlutterFrequencyMax, defaults.grassWindFlutterFrequency);
 	a_settings.grassWindFlutterGustInfluence = Util::ClampFiniteRange(a_settings.grassWindFlutterGustInfluence, kGrassWindFlutterGustInfluenceMin, kGrassWindFlutterGustInfluenceMax, defaults.grassWindFlutterGustInfluence);
@@ -74,4 +75,5 @@ void Wind::ResetGrassWindSettings()
 	settings.grassWindFlutterGustInfluence = defaults.grassWindFlutterGustInfluence;
 	settings.grassWindFlutterWaveScale = defaults.grassWindFlutterWaveScale;
 	settings.grassWindFlutterAmplitudeResponse = defaults.grassWindFlutterAmplitudeResponse;
+	settings.grassWindMinimumHeight = defaults.grassWindMinimumHeight;
 }

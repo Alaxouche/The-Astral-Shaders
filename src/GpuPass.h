@@ -124,6 +124,20 @@ namespace ProfilerCpu
 	/** @brief True while the profiler records; scopes skip timing otherwise. */
 	bool Enabled();
 
+	inline constexpr uint32_t kMaxDrawKinds = 8;
+
+	/**
+	 * @brief Counts one draw of a_kind against the innermost open scope, or against "no scope" when none is open.
+	 * Render thread only, like the scopes. Kinds at or above kMaxDrawKinds are ignored.
+	 */
+	void NoteDraw(uint32_t a_kind);
+
+	/**
+	 * @brief Calls a_visit(scope name, kind, draws) for every scope and kind with draws since the last call, and zeroes them.
+	 * The name is empty for draws made outside every scope.
+	 */
+	void DrainDraws(const std::function<void(std::string_view, uint32_t, uint32_t)>& a_visit);
+
 	struct Scope
 	{
 		explicit Scope(CounterId a_id);

@@ -37,7 +37,7 @@ public:
 		float FarLODBrightness = 1.0f;
 		float PBRWrappedLightingAmount = 0.5f;
 		float SubsurfaceBalance = 1.0f;
-		float CanopyOcclusion = 0.5f;
+		float CanopyOcclusion = 0.75f;
 		float ClumpShading = 0.5f;
 		uint EnableNewLightingModel = false;
 		float2 pad1;

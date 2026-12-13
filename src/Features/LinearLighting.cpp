@@ -44,6 +44,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	fireEffectMult,
 	fireEffectCurve,
 	waterGamma,
+	foliageLightBalance,
 	useWithEffects11)
 
 void LinearLighting::DrawSettings()
@@ -84,6 +85,8 @@ void LinearLighting::DrawSettings()
 		if (Util::BeginPillTabItem(T(TKEY("tab_general"), "General"))) {
 			ImGui::SliderFloat(T(TKEY("directional_light_multiplier"), "Directional Light Multiplier"), &settings.directionalLightMult, 0.0f, 10.0f, "%.2f");
 			ImGui::SliderFloat(T(TKEY("ambient_multiplier"), "Ambient Multiplier"), &settings.ambientMult, 0.0f, 10.0f, "%.2f");
+			ImGui::SliderFloat(T(TKEY("foliage_light_balance"), "Foliage Vanilla Light Balance"), &settings.foliageLightBalance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			Util::AddTooltip(T(TKEY("foliage_light_balance_tooltip"), "Mixes sunlight and sky light on trees, plants and grass the way vanilla's gamma lighting did, so their sunlit parts keep the vanilla balance between sun and sky colour.\n0 is plain Linear Lighting. Plants other than trees and grass are recognised by Seasons, so they need Seasons with Affect Trees on."));
 			ImGui::SliderFloat(T(TKEY("glowmap_multiplier"), "Glowmap Multiplier"), &settings.glowmapMult, 0.0f, 10.0f, "%.2f");
 
 			Util::EndPillTabItem();
@@ -257,7 +260,7 @@ LinearLighting::PerFrameData LinearLighting::GetCommonBufferData()
 	if (globals::features::physicalSky.loaded && globals::features::skySync.loaded) {
 		auto& physicalSky = globals::features::physicalSky;
 		auto& skySync = globals::features::skySync;
-		physicalSkyEnabled = physicalSky.cbData.enabled && physicalSky.settings.overrideDirLight && skySync.loaded && skySync.settings.Enabled;
+		physicalSkyEnabled = physicalSky.OwnsDirectionalLight() && physicalSky.settings.overrideDirLight && skySync.loaded && skySync.settings.Enabled;
 	}
 
 	// Legacy light colors represent the response of a white Lambert surface.
@@ -275,6 +278,7 @@ LinearLighting::PerFrameData LinearLighting::GetCommonBufferData()
 	data.lightSpriteEffectMult = settings.lightSpriteEffectMult;
 	data.fireEffectMult = settings.fireEffectMult;
 	data.fireEffectCurve = settings.fireEffectCurve;
+	data.foliageLightBalance = bounded(settings.foliageLightBalance, 1.0f, 0.0f, 1.0f);
 	return data;
 }
 

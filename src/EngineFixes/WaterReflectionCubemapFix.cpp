@@ -67,7 +67,7 @@ void WaterReflectionCubemapFix::RenderExteriorCubemap()
 	// Dynamic Cubemaps and IBL read the cubemap every frame outdoors, but the engine renders it only for dynamic-cubemap water
 	const auto sky = globals::game::sky;
 	const auto state = globals::state;
-	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull || state->isMapMenuOpen || state->isLoadingMenuOpen || lastCubemapFrame == state->frameCount)
+	if (!renderExteriorEnabled || !sky || sky->mode.get() != RE::Sky::Mode::kFull || state->isMapMenuOpen || state->isLoadingMenuOpen || lastCubemapFrame == state->frameCount)
 		return;
 
 	const auto player = RE::PlayerCharacter::GetSingleton();

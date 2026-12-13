@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 /**
  * Skips the engine's per-frame attach walk for dynamic lights whose state has not changed.
  *
@@ -14,4 +16,14 @@ namespace LightAttach
 
 	/** @brief Replaces the per-frame dynamic light enable call so unchanged lights skip their attach walk. */
 	void Install();
+
+	/** @brief Plain dynamic lights the gate saw in one frame, and how many of them it let walk. */
+	struct Stats
+	{
+		std::uint32_t lights = 0;
+		std::uint32_t walked = 0;
+	};
+
+	/** @brief Counts of the last finished frame. */
+	[[nodiscard]] Stats LastFrameStats();
 }

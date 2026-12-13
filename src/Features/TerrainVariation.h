@@ -45,7 +45,7 @@ public:
 	struct alignas(16) Settings
 	{
 		uint32_t enableLODTerrainTilingFix = 1;
-		uint32_t enableMeshSupport = 1;
+		uint32_t enableMeshSupport = 0;
 		uint32_t pad[2]{};
 	};
 

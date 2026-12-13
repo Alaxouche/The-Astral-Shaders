@@ -122,6 +122,7 @@ public:
 	WrappedResource* swapChainBufferWrapped;
 	WrappedResource* uiBufferWrapped;
 	WrappedResource* hudLessBufferWrapped = nullptr;
+	bool lastPresentWasLoadingScreen = false;
 
 	// D3D12 interop resources for frame generation
 	WrappedResource* depthBufferShared12 = nullptr;

@@ -95,34 +95,4 @@ namespace Color
 	}
 }
 
-#if defined(SNOW_COVER)
-namespace SnowCover
-{
-	bool IsActive()
-	{
-		return SharedData::snowCoverSettings.EnableSnowCover;
-	}
-
-	/**
-	 * @brief Open Shaders' grass snow entry point on this fork's Snow Cover foliage snow.
-	 *
-	 * Sky visibility drives the occlusion as the fork's grass did; Expensive Foliage also hides snow under
-	 * the texel above (the blade covering this one), and snow stops at the water line.
-	 */
-	void ApplyGrassSnow(inout float3 color, float3 normal, float3 relativeWorldPos, float2 uv, float3 viewPosition, float skyVisibility, bool complex, uint eyeIndex, Texture2D<float4> diffuseTexture)
-	{
-		float snowOcclusion = smoothstep(0, 0.75, skyVisibility) * 0.55;
-		if (SharedData::snowCoverSettings.EnableExpensiveFoliage) {
-			float rx;
-			float ry;
-			diffuseTexture.GetDimensions(rx, ry);
-			const float2 coveringUV = complex ? float2(uv.x, uv.y * 0.5 - 0.5 / ry) : uv - float2(0, 1.0 / ry);
-			snowOcclusion = max(snowOcclusion, 1 - diffuseTexture.SampleBias(SampBaseSampler, coveringUV, SharedData::MipBias).a);
-		}
-		snowOcclusion *= saturate(relativeWorldPos.z - SharedData::GetWaterData(relativeWorldPos).w);
-		ApplySnowFoliage(color, float3(uv, normal.z * 0.5 + 0.5), relativeWorldPos + FrameBuffer::CameraPosAdjust.xyz, snowOcclusion, length(viewPosition), 1.0);
-	}
-}
-#endif
-
 #endif  // __OPEN_SHADERS_GRASS_COMPAT_DEPENDENCY_HLSL__

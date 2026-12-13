@@ -80,7 +80,8 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, float sssAmount, uint pro
 	float3 weightSum = 0.0f;
 	float3 colorSum = 0.0f;
 
-	float2 uvScale = (GAME_UNIT_TO_CM * 0.1f * (0.5f / tan(0.5 * radians(SSSS_FOVY)))) / centerDepth;  // Scale in mm
+	// UV offset per millimetre on each axis: 1 mm is 0.1 cm, or 0.1 / GAME_UNIT_TO_CM game units.
+	float2 uvScale = SSSUVPerGameUnit(centerDepth) * (0.1f / GAME_UNIT_TO_CM);
 	uvScale *= FrameBuffer::DynamicResolutionParams1.xy;
 	float2 texCoordNonDR = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(texCoord);
 
@@ -124,7 +125,7 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, float sssAmount, uint pro
 		float3 sampleNormalVS = GBuffer::DecodeNormal(NormalTexture[samplePixcoord].xy);
 		float3 sampleNormalWS = normalize(mul(FrameBuffer::CameraViewInverse, float4(sampleNormalVS, 0)).xyz);
 
-		float deltaDepth = (sampleDepth - centerDepth) * 10.f / GAME_UNIT_TO_CM;  // convert to mm
+		float deltaDepth = (sampleDepth - centerDepth) * GAME_UNIT_TO_CM * 10.f;  // game units to mm
 		float radiusSampledInMM = sqrt(radius * radius + deltaDepth * deltaDepth);
 
 		float3 diffusionProfile = GetBurleyProfile(diffuseMeanFreePath.xyz, s3d, radiusSampledInMM);

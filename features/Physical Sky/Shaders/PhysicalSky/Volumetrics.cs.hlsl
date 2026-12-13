@@ -659,11 +659,19 @@ float2 LowNdfUV(float2 worldXY, VolumetricCloudData info)
 	return worldXY * info.lowNdfFrequency + 0.5;
 }
 
+// Past CloudFarStepStart metres the step also grows by one more base step every CloudFarStepGrowth
+// metres (2x at 32 km). Distant clouds cover few pixels and are averaged by the temporal history,
+// while near-horizon rays crossing the layer for tens of kilometres dominate the march cost.
+static const float CloudFarStepStart = 8000.0;
+static const float CloudFarStepGrowth = 24000.0;
+
 float CloudViewStep(float distance, float angularFootprint)
 {
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
 	const float stepScale = angularFootprint > 0.0 ? 2.0 : info.marchStepScale;
-	const float viewStep = (3.0 + distance * GAME_UNIT_TO_M * (60.0 / 16384.0)) * stepScale * GAME_UNITS_PER_METER;
+	const float meters = distance * GAME_UNIT_TO_M;
+	const float farGrowth = 1.0 + max(meters - CloudFarStepStart, 0.0) / CloudFarStepGrowth;
+	const float viewStep = (3.0 + meters * (60.0 / 16384.0)) * farGrowth * stepScale * GAME_UNITS_PER_METER;
 	if (angularFootprint <= 0.0)
 		return viewStep;
 	// Resolve the final reflection texel, independently of the checkerboard spacing.
@@ -1334,6 +1342,7 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 		float reflectionEnd = begin;
 		float2 stormPiece = 0.0;
 		float2 voxelPiece = 0.0;
+		float emptyRun = 0.0;
 		[loop] while (distance < end && max(transmittance, ambientEnabled ? ambientTransmittance : 0.0) > stopTransmission)
 		{
 #ifdef CLOUD_REFLECTION
@@ -1438,7 +1447,14 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 			const float extinction = sampleCloudDensity(pos, layer, 0.0, viewDistance, minimumMip, densityContext);
 #	endif
 			const float depthDistance = distance;
-			distance += step * (densityContext.ndf.dimension_profile > 0.05 || voxelRay ? 1.0 : 2.0);
+			// Count this sample first, so a sample with density never advances on a stretched step.
+			emptyRun = extinction <= 0.0 ? emptyRun + 1.0 : 0.0;
+			// Each earlier empty sample in a row stretches the step by half, up to 3x. Voxel rays keep
+			// their step, which already ends at the next voxel, weather or storm boundary. Storm rays
+			// keep it too: storm pieces are looked up outside weather, so a stretched step leaving a
+			// weather segment could cross a short storm piece unseen.
+			const float stretch = voxelRay || stormRay ? 1.0 : 1.0 + clamp(emptyRun - 1.0, 0.0, 4.0) * 0.5;
+			distance += step * (densityContext.ndf.dimension_profile > 0.05 || voxelRay ? 1.0 : 2.0) * stretch;
 			if (angularFootprint > 0.0 && !localRay && !stormRay)
 				distance = min(distance, marchEnd);
 #endif
@@ -1455,9 +1471,12 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 				// The light cone spans 120--240 m. Share its integral over nearby
 				// view samples; density, erosion and scattering remain per-sample.
 				const uint material = densityContext.ndf.stormVolume ? densityContext.ndf.stormIndex + 1u : 0u;
+				// Past about 4 km the shared span grows with distance (1.5 %): the cone otherwise ran again
+				// on nearly every distant sample, four density probes each, for light that varies far
+				// below a pixel there.
 				if (viewDistance >= lightDepthEnd || material != lightMaterial) {
 					lightDepth = CloudLightOpticalDepth(pos, direction, densityContext.ndf, extinction, viewDistance, minimumMip);
-					lightDepthEnd = viewDistance + min(4.0 * step * GAME_UNIT_TO_M, 64.0);
+					lightDepthEnd = viewDistance + min(4.0 * step * GAME_UNIT_TO_M, max(64.0, viewDistance * 0.015));
 					lightMaterial = material;
 				}
 				const float3 source = ShadeCloudLighting(pos, densityContext.ndf, extinction, viewDepth, opacity, phase, lightDepth);

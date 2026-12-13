@@ -3,7 +3,6 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Deferred.h"
-#include "Features/BloodAndDirt.h"
 #include "Features/CSEditor.h"
 #include "Features/CausticLight.h"
 #include "Features/CameraFX.h"
@@ -25,15 +24,19 @@
 #include "Features/HairBacklighting.h"
 #include "Features/HairSpecular.h"
 #include "Features/HeatHaze.h"
+#include "Features/LODShadows.h"
+#include "Features/RainRunoff.h"
 #include "Features/HiZOcclusion.h"
 #include "Features/HorizonFix.h"
 #include "Features/IBL.h"
 #include "Features/InteriorSun.h"
 #include "Features/LODBlending.h"
 #include "Features/LandscapeSeams.h"
+#include "Features/LightBleedFix.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
-#include "Features/NRD.h"
+#include "Features/MeshQuality.h"
+#include "Features/MeshQuality.h"
 #include "Features/NightEye.h"
 #include "Features/ParticleSim.h"
 #include "Features/PerformanceOverlay.h"
@@ -42,17 +45,18 @@
 #include "Features/LivingWindows.h"
 #include "Features/Seasons.h"
 #include "Features/Wind/Wind.h"
-#include "Features/ActorSnow.h"
+#include "Features/GpuDrivenStatics.h"
 #include "Features/MotionBlur.h"
 #include "Features/ProceduralLightning.h"
+#include "Features/AtmosphericOptics.h"
 #include "Features/ProceduralNightSky.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Features/Rainbows.h"
 #include "Features/RemoteControl.h"
 #include "Features/RenderDoc.h"
 #include "Features/ReverseZ.h"
-#include "Features/ScreenSpaceGI.h"
-#include "Features/ScreenSpaceReflections.h"
+#include "Features/RadianceCascades.h"
+#include "Features/RadianceReflections.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/Skin.h"
@@ -73,12 +77,14 @@
 #include "Features/VolumetricLighting.h"
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterCustomization.h"
+#include "Features/EyeShading.h"
 #include "Features/WaterEffects.h"
 #include "Features/WetnessEffects.h"
 #include "HiZPyramid.h"
 #include "Menu.h"
 #include "ShaderCache.h"
 #include "State.h"
+#include "TerrainHeightMap.h"
 #include "TruePBR.h"
 #include "Utils/Game.h"
 
@@ -108,17 +114,17 @@ namespace globals
 		HairSpecular hairSpecular{};
 		HiZOcclusion hiZOcclusion{};
 		HorizonFix horizonFix{};
+		LightBleedFix lightBleedFix{};
 		InteriorSun interiorSun{};
 		LivingWindows livingWindows{};
 		Seasons seasons{};
 		Wind wind{};
-		ActorSnow actorSnow{};
+		GpuDrivenStatics gpuDrivenStatics{};
 		MotionBlur motionBlur{};
 		PhysicalSky physicalSky{};
-		RainRefraction rainRefraction{};
-		NRD nrd{};
-		ScreenSpaceGI screenSpaceGI{};
-		ScreenSpaceReflections screenSpaceReflections{};
+		RealRain realRain{};
+		RadianceCascades radianceCascades{};
+		RadianceReflections radianceReflections{};
 		ScreenSpaceShadows screenSpaceShadows{};
 		Skylighting skylighting{};
 		TerrainVariation terrainVariation{};
@@ -133,6 +139,7 @@ namespace globals
 		VolumetricLighting volumetricLighting{};
 		ViewAtmosphere viewAtmosphere{};
 		WaterCustomization waterCustomization{};
+		EyeShading eyeShading{};
 		WaterEffects waterEffects{};
 		PerformanceOverlay performanceOverlay{};
 		WetnessEffects wetnessEffects{};
@@ -152,10 +159,12 @@ namespace globals
 		Skin skin{};
 		SnowCover snowCover{};
 		ParticleSim particleSim{};
-		BloodAndDirt bloodAndDirt{};
 		ProceduralLightning proceduralLightning{};
+		AtmosphericOptics atmosphericOptics{};
 		ProceduralNightSky proceduralNightSky{};
 		HeatHaze heatHaze{};
+		RainRunoff rainRunoff{};
+		LODShadows lodShadows{};
 		Rainbows rainbows{};
 		CameraFX cameraFX{};
 		CapsuleShadows capsuleShadows{};
@@ -163,6 +172,7 @@ namespace globals
 		NightEye nightEye{};
 		FurShells furShells{};
 		DetailMaps detailMaps{};
+		MeshQuality meshQuality{};
 		LandscapeSeams landscapeSeams{};
 		SnowDeformation snowDeformation{};
 		CausticLight causticLight{};
@@ -189,6 +199,7 @@ namespace globals
 		float* deltaTime = nullptr;
 		RE::BSUtilityShader* utilityShader = nullptr;
 		RE::PlayerCharacter* player = nullptr;
+		RE::BGSGrassManager* grassManager = nullptr;
 		RE::Sky* sky = nullptr;
 		RE::UI* ui = nullptr;
 		RE::Calendar* calendar = nullptr;
@@ -198,7 +209,7 @@ namespace globals
 
 		RE::BSGraphics::PixelShader** currentPixelShader = nullptr;
 		RE::BSGraphics::VertexShader** currentVertexShader = nullptr;
-		REX::EnumSet<RE::BSGraphics::ShaderFlags, uint32_t>* stateUpdateFlags = nullptr;
+		REX::TEnumSet<RE::BSGraphics::ShaderFlags, uint32_t>* stateUpdateFlags = nullptr;
 
 		RE::Setting* bEnableLandFade = nullptr;
 		RE::Setting* bShadowsOnGrass = nullptr;
@@ -239,6 +250,8 @@ namespace globals
 
 	static Profiler profilerInstance;
 	Profiler* profiler = &profilerInstance;
+	static TerrainHeightMap terrainHeightMapInstance;
+	TerrainHeightMap* terrainHeightMap = &terrainHeightMapInstance;
 	static HiZPyramid hiZPyramidInstance;
 	HiZPyramid* hiZPyramid = &hiZPyramidInstance;
 
@@ -303,6 +316,7 @@ namespace globals
 		using namespace game;
 		RefreshTES();
 		player = RE::PlayerCharacter::GetSingleton();
+		grassManager = RE::BGSGrassManager::GetSingleton();
 		tes = RE::TES::GetSingleton();
 		sky = RE::Sky::GetSingleton();
 		calendar = RE::Calendar::GetSingleton();

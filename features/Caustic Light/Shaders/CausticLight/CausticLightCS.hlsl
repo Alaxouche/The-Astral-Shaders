@@ -92,6 +92,32 @@ namespace Caustic
 	// no more than CoverThickness nearer: a floor or deck over the water sits just in front of it, while a quay
 	// edge or a pillar far in front of it only hides it from this camera, not from the light.
 	static const float CoverBias = 24, CoverSoftness = 48, CoverThickness = 512;
+	// A single depth layer cannot tell an occluder on the light's path from one that only stands between the camera
+	// and the path (the bank under the player's feet as the camera nears the water). A scene point counts as cover
+	// only within this horizontal distance of the path from the water point to the lit surface, faded over the
+	// softness: a deck, floor or walkway over that path still blocks, the near bank no longer does.
+	static const float PathMargin = 48, PathMarginSoftness = 32;
+
+	// Horizontal distance from p to the segment a-b.
+	float SegmentDistanceXY(float2 p, float2 a, float2 b)
+	{
+		float2 ab = b - a;
+		float t = saturate(dot(p - a, ab) / max(dot(ab, ab), 1e-3));
+		return length(p - (a + ab * t));
+	}
+
+	// 1 when the camera-relative scene point lies over the path from a to b, fading to 0 past PathMargin.
+	float OnPath(float3 scenePoint, float3 a, float3 b)
+	{
+		return saturate((PathMargin + PathMarginSoftness - SegmentDistanceXY(scenePoint.xy, a.xy, b.xy)) / PathMarginSoftness);
+	}
+
+	// The camera-relative scene point under an NDC position and raw depth.
+	float3 ScenePoint(float2 ndc, float rawDepth)
+	{
+		float4 h = mul(FrameBuffer::CameraViewProjInverse, float4(ndc, rawDepth, 1));
+		return h.xyz / h.w;
+	}
 
 	// Characters (the player in third person, a passer-by) stand in front of the reflection from one view only; they
 	// are not taken as cover or as a blocked path, or the light on a wall vanished whenever someone walked past it.
@@ -202,20 +228,24 @@ namespace Caustic
 			int2 pixel = int2(uv / FrameBuffer::DynamicResolutionParams2.xy * SharedData::BufferDim.xy);
 			[branch] if (IsActorPixel(pixel))
 				continue;
-			float sceneDepth = SharedData::GetScreenDepth(DepthTexture.Load(int3(pixel, 0)));
+			float rawDepth = DepthTexture.Load(int3(pixel, 0));
+			float sceneDepth = SharedData::GetScreenDepth(rawDepth);
 			// Soft at both ends of the band, so the edge of a ledge does not flicker between lit and dark.
 			float behind = clip.w - sceneDepth;
 			float blocked = saturate((behind - OcclusionBias) / OcclusionSoftness) * saturate((OcclusionThickness - behind) / OcclusionSoftness);
-			visible = min(visible, sceneDepth > OcclusionNear ? 1 - blocked : 1);
+			[branch] if (blocked > 0 && sceneDepth > OcclusionNear)
+				visible = min(visible, 1 - blocked * OnPath(ScenePoint(ndc, rawDepth), fromRel, toRel));
 		}
 		return visible;
 	}
 
 	// Whether the camera sees the water point: a floor, deck or wall standing just above the water, between it and the
 	// surface that is lit, covers it. The surface inside a house over a canal took the canal's light through its floor
-	// otherwise. Off-screen points, characters and anything far in front of the water point count as seen. Only scene points between the water's height and the surface's are taken as
-	// cover, so a wall far behind the water point or the river bed below it does not hide it.
-	float WaterPointSeen(float3 water, float surfaceZ)
+	// otherwise. Off-screen points, characters and anything far in front of the water point count as seen. Only scene
+	// points between the water's height and the surface's, over the path from the water point to the surface, are
+	// taken as cover, so a wall behind the water point, the river bed below it or the bank in front of the camera
+	// does not hide it.
+	float WaterPointSeen(float3 water, float3 surface)
 	{
 		float seen = 1;
 		float4 clip = mul(FrameBuffer::CameraViewProj, float4(water, 1));
@@ -228,9 +258,8 @@ namespace Caustic
 			float covered = clip.w - SharedData::GetScreenDepth(rawDepth) - CoverBias;
 			[branch] if (rawDepth != FrameBuffer::FarPlaneDepth() && covered > 0 && covered < CoverThickness && !IsActorPixel(pixel))
 			{
-				float4 h = mul(FrameBuffer::CameraViewProjInverse, float4(ndc, rawDepth, 1));
-				float coverZ = h.z / h.w;
-				float between = saturate((coverZ - water.z - 8) / 16) * saturate((surfaceZ + 32 - coverZ) / 16);
+				float3 cover = ScenePoint(ndc, rawDepth);
+				float between = saturate((cover.z - water.z - 8) / 16) * saturate((surface.z + 32 - cover.z) / 16) * OnPath(cover, water, surface);
 				float band = saturate(covered / CoverSoftness) * saturate((CoverThickness - covered) / CoverSoftness);
 				seen = 1 - band * between;
 			}
@@ -329,7 +358,7 @@ namespace Caustic
 				float lod = clamp(s.camLod + log2(1 + blurR / TexelWorld), 0, 5);
 				result = light * ReflMix(q, Pattern.x, lod, leff, Pattern.z) * rippleBoost * (sun ? SunReflectScale : 1);
 				[branch] if (Params.z > 0.5)
-					result *= WaterPointSeen(water, s.rel.z);
+					result *= WaterPointSeen(water, s.rel);
 
 				// The path from the water up to the surface is tested once per pixel, toward the strongest reflection.
 				[flatten] if (weight > occlusionWeight)
