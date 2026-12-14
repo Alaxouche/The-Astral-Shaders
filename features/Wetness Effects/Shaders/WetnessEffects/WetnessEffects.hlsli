@@ -1,6 +1,7 @@
 #ifndef WETNESS_EFFECTS_HLSLI
 #define WETNESS_EFFECTS_HLSLI
 
+#include "WetnessEffects/SurfaceWeather.hlsli"
 #include "Common/BRDF.hlsli"
 #include "Common/Game.hlsli"
 #include "Common/LightDisk.hlsli"
@@ -640,6 +641,64 @@ namespace WetnessEffects
 		return lerp(g0, g1, abs(phase0 * 2.0 - 1.0));
 	}
 
+	static const uint MaxSteps = 8;
+	static const float StepRippleLife = 2.0;    // seconds a footstep rings, mirrors WetnessEffects::kStepRippleLife
+	static const float StepRippleSpeed = 28.0;  // ring growth, units per second
+	static const float StepRippleWidth = 2.5;
+	static const float StepRippleStrength = 0.8;
+
+	/**
+	 * Slope of the rings a footstep throws across standing water: a leading ring and a weaker one just behind it,
+	 * spreading and fading over StepRippleLife. Returns the horizontal gradient to subtract from the water normal.
+	 * @param position Absolute world position of the water surface.
+	 */
+	float2 GetStepRipples(float3 position, float time)
+	{
+		float2 gradient = 0.0;
+		const uint count = min(SharedData::wetnessEffectsSettings.StepCount, MaxSteps);
+		[loop] for (uint i = 0; i < count; ++i)
+		{
+			const float4 footstep = SharedData::wetnessEffectsSettings.Steps[i];
+			const float age = time - footstep.w;
+			const float2 offset = position.xy - footstep.xy;
+			const float dist = length(offset);
+			[branch] if (age <= 0.0 || age >= StepRippleLife || abs(position.z - footstep.z) > 24.0 || dist > StepRippleSpeed * StepRippleLife + 8.0)
+				continue;
+			float fade = 1.0 - age / StepRippleLife;
+			fade *= fade;
+			const float2 direction = offset / max(dist, 1e-3);
+			[unroll] for (uint ring = 0; ring < 2; ++ring)
+			{
+				const float radius = 3.0 + StepRippleSpeed * max(age - ring * 0.18, 0.0);
+				const float x = (dist - radius) / StepRippleWidth;
+				gradient += direction * (-x * exp(-x * x)) * fade * (ring == 0 ? 1.0 : 0.5);
+			}
+		}
+		return gradient * StepRippleStrength;
+	}
+
+	static const float WindwardRainWetness = 0.85;  // a wall square to a full wind soaks almost like flat ground
+	static const float LeewardRainShelter = 0.6;    // share of the light wall wetness a sheltered wall loses
+
+	/**
+	 * Rain exposure of a surface once the wind slants the rain: walls facing into the wind take the drops it throws at
+	 * them, walls with their back to it stay drier than in still air. Flat ground keeps its exposure.
+	 * @param minWetnessAngle Still-air exposure, max(MinRainWetness, normal.z).
+	 */
+	float GetWindDrivenRainExposure(float3 vertexNormal, float minWetnessAngle)
+	{
+		const float2 wind = SharedData::WindFieldAmbient.xy;
+		const float windSpeed = length(wind);
+		[branch] if (windSpeed < 1e-3 || SharedData::InInterior)
+			return minWetnessAngle;
+		const float wall = saturate(1.0 - abs(vertexNormal.z));
+		const float facing = dot(vertexNormal.xy, -wind / windSpeed);  // the wind blows along +wind, onto walls facing -wind
+		const float windiness = saturate(windSpeed);
+		const float windward = saturate(facing) * windiness * wall * WindwardRainWetness;
+		const float shelter = 1.0 - saturate(-facing) * windiness * wall * LeewardRainShelter;
+		return max(minWetnessAngle * shelter, windward);
+	}
+
 	/**
 	 * @param runoff Rain Runoff on this surface (RainRunoff::Sample): x standing water 0 to 1, y wetness of the
 	 * ground (running film, recent water, soaked soil) 0 to 1, zw flow in units per second. Zero off the landscape.
@@ -724,7 +783,7 @@ namespace WetnessEffects
 			raindropInfo.w *= impactCoverage;
 		}
 
-		float rainWetness = SharedData::wetnessEffectsSettings.Wetness * minWetnessAngle * SharedData::wetnessEffectsSettings.MaxRainWetness;
+		float rainWetness = SurfaceWeather::ApplyDrying(SharedData::wetnessEffectsSettings.Wetness, shadingNormal, wetnessOcclusion) * GetWindDrivenRainExposure(vertexNormal, minWetnessAngle) * SharedData::wetnessEffectsSettings.MaxRainWetness;
 		rainWetness = max(rainWetness, raindropInfo.w);
 		if (rainWetnessOverride >= 0.0) {
 			rainWetness = rainWetnessOverride;
@@ -734,7 +793,7 @@ namespace WetnessEffects
 		float shoreWetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
 		float wetness = max(max(shoreWetness, rainWetness), runoff.y);
 
-		float puddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
+		float puddleWetness = enablePuddleEffects ? SurfaceWeather::ApplyDrying(SharedData::wetnessEffectsSettings.PuddleWetness, shadingNormal, wetnessOcclusion) * minWetnessAngle : 0.0;
 		float puddle = wetness;
 
 		if (enablePuddleEffects && (wetness > 0.0 || puddleWetness > 0.0)) {
@@ -784,6 +843,13 @@ namespace WetnessEffects
 			const float flowStrength = saturate(runoffSpeed / 40.0) * saturate(max(runoff.x, runoff.y) * 3.0) * nearFactor;
 			const float2 ripples = GetFlowRipples(puddlePosition.xy, runoff.zw, SharedData::wetnessEffectsSettings.Time);
 			state.normal = normalize(state.normal - float3(ripples * 0.6 * flowStrength, 0.0));
+		}
+
+		// footsteps ring out across the standing water they land in
+		[branch] if (puddleCoverage > 0.0 && SharedData::wetnessEffectsSettings.StepCount > 0 && !attachToModel)
+		{
+			const float2 stepRipples = GetStepRipples(puddlePosition, SharedData::wetnessEffectsSettings.Time);
+			state.normal = normalize(state.normal - float3(stepRipples * puddleCoverage, 0.0));
 		}
 
 		if (enableRainFlowEffects) {

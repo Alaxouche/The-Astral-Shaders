@@ -21,7 +21,7 @@ public:
 	struct Settings
 	{
 		bool ExteriorEnabled = true;
-		int32_t ExteriorQuality = 1;
+		int32_t ExteriorQuality = 2;
 		TextureSize ExteriorCustomSize;
 		float ExteriorStrength = 1.0f;
 		float ExteriorSunFocus = 1.0f;
@@ -219,7 +219,7 @@ private:
 
 	const char* QualityNames[static_cast<uint8_t>(Quality::Count)] = { "Low", "Medium", "High", "Custom" };
 
-	static constexpr float MaxGodRayStrength = 3.0f;
+	static constexpr float MaxGodRayStrength = 6.0f;
 	// Henyey-Greenstein blows up as g approaches 1, so the bias target and the final value are
 	// both kept short of it.
 	static constexpr float MaxForwardScattering = 0.9f;

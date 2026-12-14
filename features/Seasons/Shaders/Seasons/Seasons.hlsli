@@ -60,14 +60,18 @@ namespace Seasons
 	 * @param positionWS Absolute world position (camera-relative + CameraPosAdjust).
 	 * @param grass True for grass: ripens to straw instead of turning red, and has no evergreen guard.
 	 */
+	static const uint SeasonsKeepConifersFlag = 1u << 3;  // Mirrors kFlagKeepConifers in Seasons.cpp
+
 	void ApplyFoliage(inout float3 color, float3 positionWS, bool grass)
 	{
 		float3 hsv = Color::RGBtoHSV(max(color, 0));
 		// Greens only: yellow-green (0.17) to cyan-green (0.45), and only with some colour to them.
 		float green = smoothstep(0.11, 0.17, hsv.x) * (1 - smoothstep(0.42, 0.5, hsv.x)) * smoothstep(0.08, 0.2, hsv.y);
 		[branch] if (green <= 0) return;
-		// Evergreen guard: conifer needles are bluer than broadleaves, keep most of their colour.
-		float deciduous = grass ? 1 : lerp(1, 0.3, smoothstep(0.34, 0.42, hsv.x));
+		// Evergreen guard, only with Keep Conifers Green: conifer needles are bluer than broadleaves and keep most of
+		// their colour. Tagged conifer statics are already skipped by the draw flag; this covers LOD trees.
+		const bool keepConifers = (SharedData::seasonsSettings.Flags & SeasonsKeepConifersFlag) != 0;
+		float deciduous = grass || !keepConifers ? 1 : lerp(1, 0.3, smoothstep(0.34, 0.42, hsv.x));
 
 		float4 amounts = SharedData::seasonsSettings.Amounts;
 		float2 p = positionWS.xy * SharedData::seasonsSettings.InvPatchSize;
@@ -82,13 +86,14 @@ namespace Seasons
 		float dry = Stagger(amounts.y, timing) * (grass ? 1 : 0.35);
 		target.x = lerp(target.x, 0.17, 0.35 * dry);
 		target.y = target.y * (1 - 0.1 * dry);
-		// Autumn: leaves turn yellow to orange to red by grove. Grass turns golden but keeps its saturation: the grey
-		// turf of build 108 came from desaturating it (and from Snow Cover's tint on top).
+		// Autumn: leaves turn golden orange to deep orange to red by grove, centred on orange (hue ~0.06). Grass and
+		// undergrowth turn orange-gold to russet by patch and gain saturation, never lose it: desaturated turf reads
+		// grey (and Snow Cover tints it on top).
 		float autumn = Stagger(amounts.z, timing);
-		float autumnHue = grass ? 0.12 : lerp(0.135, 0.015, palette * palette);
-		target.x = lerp(target.x, autumnHue, autumn * (grass ? 0.8 : 1.0));
-		target.y = lerp(target.y, grass ? target.y : max(target.y, 0.7), autumn);
-		target.z = target.z * (1 + (grass ? 0.03 : 0.1) * autumn);
+		float autumnHue = grass ? lerp(0.1, 0.05, palette) : lerp(0.1, 0.02, smoothstep(0.0, 1.0, palette));
+		target.x = lerp(target.x, autumnHue, autumn);
+		target.y = lerp(target.y, max(target.y, grass ? 0.7 : 0.85), autumn * (grass ? 0.85 : 1.0));
+		target.z = target.z * (1 + (grass ? 0.05 : 0.12) * autumn);
 		// Winter: dormant, desaturated browns on leaves; grass only dulls, it does not darken.
 		float winter = Stagger(amounts.w, timing);
 		target.x = lerp(target.x, grass ? 0.12 : 0.075, winter * (grass ? 0.6 : 1.0));

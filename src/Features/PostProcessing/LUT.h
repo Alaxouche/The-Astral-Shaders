@@ -24,6 +24,7 @@ struct LUT : PostProcessFeature
 		std::string LutPath = "";
 		float3 InputMin{ 0.f };
 		float3 InputMax{ 1.f };
+		float Strength = 1.f;
 	} settings;
 
 	struct alignas(16) LUTCB
@@ -32,6 +33,8 @@ struct LUT : PostProcessFeature
 		uint InputGamut;
 		float3 InputMax;
 		int LutType;
+		float Strength;
+		float pad[3];
 	};
 	eastl::unique_ptr<ConstantBuffer> lutCB = nullptr;
 

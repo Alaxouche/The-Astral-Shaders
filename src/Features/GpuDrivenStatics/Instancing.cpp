@@ -1,4 +1,5 @@
 #include "Features/GpuDrivenStatics.h"
+#include "Features/HiZOcclusion/SunCascades.h"
 
 #include "Globals.h"
 #include "GpuPass.h"
@@ -30,6 +31,23 @@ namespace
 		static_cast<uint64_t>(Flag::kMultipleTextures) | static_cast<uint64_t>(Flag::kLODObjects) | static_cast<uint64_t>(Flag::kHDLODObjects) |
 		static_cast<uint64_t>(Flag::kTreeAnim) | static_cast<uint64_t>(Flag::kDecal) | static_cast<uint64_t>(Flag::kDynamicDecal);
 
+	using UtilityFlag = SIE::ShaderCache::UtilityShaderFlags;
+
+	// Utility vertex descriptors an instanced depth draw can take: a plain depth write. Skinning, terrain LOD,
+	// tree animation, normals, shadow maps and masks read PerGeometry data beyond the transform or write more
+	// than depth. Bit 15 is RenderShadowmapClamped or GrayscaleToAlpha, bit 16 RenderShadowmapPb or AdditionalAlphaMask.
+	constexpr uint64_t kRefusedUtilityFlags =
+		static_cast<uint64_t>(UtilityFlag::Skinned) | static_cast<uint64_t>(UtilityFlag::LodLandscape) |
+		static_cast<uint64_t>(UtilityFlag::RenderNormal) | static_cast<uint64_t>(UtilityFlag::RenderNormalFalloff) |
+		static_cast<uint64_t>(UtilityFlag::RenderNormalClamp) | static_cast<uint64_t>(UtilityFlag::RenderNormalClear) |
+		static_cast<uint64_t>(UtilityFlag::RenderShadowmap) | static_cast<uint64_t>(UtilityFlag::RenderShadowmapClamped) |
+		static_cast<uint64_t>(UtilityFlag::RenderShadowmapPb) | static_cast<uint64_t>(UtilityFlag::DepthWriteDecals) |
+		static_cast<uint64_t>(UtilityFlag::DebugShadowSplit) | static_cast<uint64_t>(UtilityFlag::DebugColor) |
+		static_cast<uint64_t>(UtilityFlag::GrayscaleMask) | static_cast<uint64_t>(UtilityFlag::RenderShadowmask) |
+		static_cast<uint64_t>(UtilityFlag::RenderShadowmaskSpot) | static_cast<uint64_t>(UtilityFlag::RenderShadowmaskPb) |
+		static_cast<uint64_t>(UtilityFlag::RenderShadowmaskDpb) | static_cast<uint64_t>(UtilityFlag::RenderBaseTexture) |
+		static_cast<uint64_t>(UtilityFlag::TreeAnim) | static_cast<uint64_t>(UtilityFlag::LocalMapFogOfWar);
+
 	bool IsInstanceableMaterial(RE::BSShaderMaterial::Feature a_feature)
 	{
 		using Feature = RE::BSShaderMaterial::Feature;
@@ -60,10 +78,31 @@ namespace
 	{
 		static void thunk(bool a1, bool a2)
 		{
-			// Engine depth prepass submission, every hook on its draws included. Profiling only: the prepass
-			// depth feeds the shadow mask, Terrain Blending, Screen Space Shadows and HiZ, so every pass stays in it.
+			// Engine depth prepass submission, every hook on its draws included. The prepass depth feeds the
+			// shadow mask, Terrain Blending, Screen Space Shadows and HiZ, so every pass stays in it; repeated
+			// static meshes are drawn instanced (DeferPass), each copy at the depth the engine would give it.
 			CS_CPU_COUNTER("Scene::CPU Depth Prepass");
+			auto& feature = globals::features::gpuDrivenStatics;
+			feature.inDepthPrepass = true;
 			func(a1, a2);
+			feature.inDepthPrepass = false;
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// The sun's cascades: repeated static casters of a cascade are drawn instanced like the depth prepass. Shadow
+	// maps of other lights (spot and omni, parabolic) keep their pass-by-pass draws.
+	struct BSShadowLight_RenderMap
+	{
+		static void thunk(RE::BSShadowLight* a_light, RE::BSShadowLight::ShadowmapDescriptor* a_descriptor, std::uint32_t* a_count, std::uint32_t a_flags)
+		{
+			auto& feature = globals::features::gpuDrivenStatics;
+			const bool sun = a_light && *reinterpret_cast<std::uintptr_t*>(a_light) == RE::VTABLE_BSShadowDirectionalLight[0].address() &&
+			                 a_descriptor && a_descriptor->renderTarget == RE::RENDER_TARGET_DEPTHSTENCIL::kSHADOWMAPS_ESRAM;
+			const bool previous = feature.inSunShadowMap;
+			feature.inSunShadowMap = sun;
+			func(a_light, a_descriptor, a_count, a_flags);
+			feature.inSunShadowMap = previous;
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -112,6 +151,7 @@ void GpuDrivenStatics::DataLoaded()
 		return;
 	}
 	stl::detour_thunk<Main_RenderDepth>(REL::RelocationID(100421, 107139));
+	stl::detour_thunk<BSShadowLight_RenderMap>(REL::RelocationID(100820, 107604));
 	stl::detour_vfunc<12, ID3D11DeviceContext_DrawIndexed>(globals::d3d::context);
 	stl::detour_vfunc<15, ID3D11DeviceContext_Unmap>(globals::d3d::context);
 
@@ -128,10 +168,20 @@ bool GpuDrivenStatics::IsInstanceable(const RE::BSRenderPass* a_pass, uint32_t) 
 	auto* state = globals::state;
 	if (!state->inWorld || (state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections)) != 0)
 		return false;
-	if (!a_pass || !a_pass->shader || a_pass->shader->shaderType.get() != RE::BSShader::Type::Lighting)
+	if (!a_pass || !a_pass->shader)
 		return false;
-	if (globals::game::shadowState->GetRuntimeData().renderTargets[0] != RE::RENDER_TARGETS::kMAIN)
+	if (inSunShadowMap) {
+		// Depth-only casters of a sun cascade; the ones Hi-Z's cascade code leaves out stay with the engine, which skips them
+		if (!settings.SunShadows || a_pass->shader->shaderType.get() != RE::BSShader::Type::Utility || SunCascades::SkipsPass(a_pass))
+			return false;
+	} else if (inDepthPrepass) {
+		// Depth-only draws of the prepass: the Utility shader's depth technique
+		if (!settings.DepthPrepass || a_pass->shader->shaderType.get() != RE::BSShader::Type::Utility)
+			return false;
+	} else if (a_pass->shader->shaderType.get() != RE::BSShader::Type::Lighting ||
+			   globals::game::shadowState->GetRuntimeData().renderTargets[0] != RE::RENDER_TARGETS::kMAIN) {
 		return false;
+	}
 
 	auto* geometry = a_pass->geometry;
 	if (!geometry || geometry->GetType().get() != RE::BSGeometry::Type::kTriShape)
@@ -148,7 +198,7 @@ bool GpuDrivenStatics::IsInstanceable(const RE::BSRenderPass* a_pass, uint32_t) 
 	if (auto* fadeNode = property->fadeNode; fadeNode && fadeNode->GetRuntimeData().currentFade < 1.0f)
 		return false;
 	auto* material = property->material;
-	return material && IsInstanceableMaterial(material->GetFeature());
+	return material && material->GetType() == RE::BSShaderMaterial::Type::kLighting && IsInstanceableMaterial(material->GetFeature());
 }
 
 GpuDrivenStatics::InstanceKey GpuDrivenStatics::MakeInstanceKey(const RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
@@ -166,6 +216,17 @@ GpuDrivenStatics::InstanceKey GpuDrivenStatics::MakeInstanceKey(const RE::BSRend
 	key.renderFlags = a_renderFlags;
 	key.alphaTest = a_alphaTest ? 1u : 0u;
 	key.triangles = static_cast<RE::BSTriShape*>(a_pass->geometry)->GetTrishapeRuntimeData().triangleCount;
+
+	// A depth-only draw reads the transform, and with alpha testing the diffuse alpha and the alpha reference;
+	// lights, normal maps and emission do not reach it, so copies lit differently still share a draw.
+	if (a_pass->shader->shaderType.get() == RE::BSShader::Type::Utility) {
+		key.normal = nullptr;
+		if (a_alphaTest) {
+			if (auto* alpha = a_pass->geometry->GetGeometryRuntimeData().alphaProperty.get())
+				key.emission = alpha->alphaThreshold;
+		}
+		return key;
+	}
 
 	// The instanced draw takes the first pass's pixel constants for the whole group, so every per-object input to them
 	// is part of the key. Light Limit Fix builds the strict lights and the shadow mask from the pass's lights
@@ -365,9 +426,18 @@ void GpuDrivenStatics::FlushDeferredPasses()
 
 		armed = { true, false, false, next, count };
 		armed.checkPending = true;
+		armed.utility = deferredPasses[begin].pass->shader->shaderType.get() == RE::BSShader::Type::Utility;
+		armed.sunShadow = armed.utility && inSunShadowMap;
 		GpuInstance expected{};
 		WriteInstances(&deferredPasses[begin], 1, &expected);
 		std::memcpy(armed.expected.data(), &expected, sizeof(armed.expected));
+		if (armed.utility) {
+			// Utility's World is a 4x4 whose last row the shader rebuilds as (0, 0, 0, 1)
+			armed.expected[12] = 0.0f;
+			armed.expected[13] = 0.0f;
+			armed.expected[14] = 0.0f;
+			armed.expected[15] = 1.0f;
+		}
 		DrawPass(deferredPasses[begin]);
 		const ArmedGroup result = armed;
 		armed = {};
@@ -376,6 +446,13 @@ void GpuDrivenStatics::FlushDeferredPasses()
 		if (result.drawn) {
 			frameStats.groups++;
 			frameStats.instanced += count;
+			if (result.sunShadow) {
+				frameStats.shadowGroups++;
+				frameStats.shadowInstanced += count;
+			} else if (result.utility) {
+				frameStats.prepassGroups++;
+				frameStats.prepassInstanced += count;
+			}
 		} else {
 			for (size_t i = begin + 1; i < end; ++i)
 				DrawPass(deferredPasses[i]);
@@ -392,7 +469,8 @@ void GpuDrivenStatics::FlushDeferredPasses()
 
 ID3D11VertexShader* GpuDrivenStatics::GetInstancedVertexShader(RE::BSShader* a_shader, uint32_t a_vertexDescriptor)
 {
-	auto& entry = instancedShaders[a_vertexDescriptor];
+	const auto type = a_shader->shaderType.get();
+	auto& entry = instancedShaders[(static_cast<uint64_t>(type) << 32) | a_vertexDescriptor];
 	if (entry)
 		return entry->ready.load(std::memory_order_acquire) ? entry->shader.get() : nullptr;
 
@@ -410,12 +488,13 @@ ID3D11VertexShader* GpuDrivenStatics::GetInstancedVertexShader(RE::BSShader* a_s
 	defines.emplace_back("GPU_INSTANCED", std::nullopt);
 
 	auto* target = entry.get();
-	std::thread([target, defines = std::move(defines), a_vertexDescriptor]() {
+	const wchar_t* file = type == RE::BSShader::Type::Utility ? L"Data\\Shaders\\Utility.hlsl" : L"Data\\Shaders\\Lighting.hlsl";
+	std::thread([target, defines = std::move(defines), a_vertexDescriptor, file]() {
 		std::vector<std::pair<const char*, const char*>> macros;
 		macros.reserve(defines.size());
 		for (const auto& [name, value] : defines)
 			macros.emplace_back(name.c_str(), value ? value->c_str() : nullptr);
-		auto* shader = static_cast<ID3D11VertexShader*>(Util::CompileShader(L"Data\\Shaders\\Lighting.hlsl", macros, "vs_5_0"));
+		auto* shader = static_cast<ID3D11VertexShader*>(Util::CompileShader(file, macros, "vs_5_0"));
 		if (shader) {
 			target->shader.attach(shader);
 			Util::SetResourceName(shader, "GpuDrivenStatics::InstancedVS");
@@ -446,6 +525,16 @@ void GpuDrivenStatics::OnConstantUnmap(ID3D11Resource* a_resource)
 
 	const auto* data = static_cast<const float*>(group.data);
 	const float* engineWorld = data + vertexShader->constantTable[0];
+	if (armed.utility) {
+		// The prepass has no motion: only the 4x4 World, last row included, must match
+		armed.verified = true;
+		armed.previousIsWorld = true;
+		armed.transformsSafe = std::memcmp(engineWorld, armed.expected.data(), 16 * sizeof(float)) == 0;
+		transformChecks++;
+		if (!armed.transformsSafe && ++transformMismatches <= 8)
+			logger::warn("[GPU-Driven Statics] Depth prepass instance World differs from the engine's; the group is drawn pass by pass");
+		return;
+	}
 	const float* enginePrevious = data + vertexShader->constantTable[1];
 	const float* ourWorld = armed.expected.data();
 	const float* ourPrevious = armed.expected.data() + 12;
@@ -487,15 +576,26 @@ bool GpuDrivenStatics::DrawArmedGroup(ID3D11DeviceContext* a_context, UINT a_ind
 
 	auto* state = globals::state;
 	auto* shader = state->currentShader;
-	if (!shader || shader->shaderType.get() != RE::BSShader::Type::Lighting)
+	const auto wantedType = armed.utility ? RE::BSShader::Type::Utility : RE::BSShader::Type::Lighting;
+	if (!shader || shader->shaderType.get() != wantedType)
 		return false;
 
 	// Per-draw feature data would be drawn the first pass's way on every instance.
 	const auto& permutation = state->permutationData;
 	auto& variant = state->lightingVariant;
-	if ((permutation.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::TreeBend)) != 0 ||
-		permutation.LivingWindowBound.w != 0.0f ||
-		(variant.detail && variant.bound == variant.detail)) {
+	const bool treeBend = (permutation.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::TreeBend)) != 0;
+	if (armed.utility) {
+		const uint64_t descriptor = state->modifiedVertexDescriptor;
+		// A sun cascade writes depth through the shadow map technique (clamped to the near plane), which reads only
+		// World and the cascade's view projection, like the prepass. Parabolic maps stay refused.
+		constexpr uint64_t kSunShadowFlags = static_cast<uint64_t>(UtilityFlag::RenderShadowmap) | static_cast<uint64_t>(UtilityFlag::RenderShadowmapClamped);
+		const uint64_t writes = armed.sunShadow ? static_cast<uint64_t>(UtilityFlag::RenderShadowmap) : static_cast<uint64_t>(UtilityFlag::RenderDepth);
+		const uint64_t refused = armed.sunShadow ? (kRefusedUtilityFlags & ~kSunShadowFlags) : kRefusedUtilityFlags;
+		if (treeBend || (descriptor & writes) == 0 || (descriptor & refused) != 0) {
+			armed.rejected = true;
+			return false;
+		}
+	} else if (treeBend || permutation.LivingWindowBound.w != 0.0f || (variant.detail && variant.bound == variant.detail)) {
 		armed.rejected = true;
 		return false;
 	}
@@ -513,7 +613,7 @@ bool GpuDrivenStatics::DrawArmedGroup(ID3D11DeviceContext* a_context, UINT a_ind
 
 	// The lite pixel shader leaves out snow and wetness the first pass did not need; the full one is right for every instance.
 	ID3D11PixelShader* restorePixelShader = nullptr;
-	if (variant.lite && variant.bound == variant.lite && variant.full) {
+	if (!armed.utility && variant.lite && variant.bound == variant.lite && variant.full) {
 		a_context->PSSetShader(variant.full, nullptr, 0);
 		restorePixelShader = variant.lite;
 	}

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 /**
@@ -15,11 +16,12 @@
  *   or the module of a plugin hook installed at that call),
  * - the module the sample landed in, and every module on its stack (once each),
  * - the innermost SkyrimSE.exe function, by Address Library ID, and every one on the stack,
- * - the innermost CommunityShaders.dll function, by RVA of its start (resolve offline with the build's PDB:
- *   .astral/resolve_cs_rva.py), and every one on the stack,
+ * - the innermost CommunityShaders.dll function, by RVA of its start followed by its name when the PDB sits next
+ *   to the DLL (otherwise resolve offline: .astral/resolve_cs_rva.py), and every one on the stack,
  * - self time: the CommunityShaders.dll or SkyrimSE.exe function whose own code was running, counting calls
  *   into the C runtime (memcpy, operator new) as its own. "Innermost" rows include engine work below a hook;
- *   self rows do not.
+ *   self rows do not,
+ * - the feature owning that self time, from the source file of the CommunityShaders.dll function (needs the PDB).
  * Samples with the engine's render function (Main::Render) on the stack are tagged "render", the others "game".
  * Counts accumulate without decay over one window, so a long capture gives stable per-function figures. A window
  * opens when the profiler becomes active (performance overlay, Performance or Profiling page) or on Reset(), and
@@ -51,6 +53,7 @@ namespace MainThreadSampler
 		std::vector<Row> csInclusive;      ///< Every CommunityShaders.dll function on the stack, once per sample.
 		std::vector<Row> csSelf;           ///< CommunityShaders.dll function whose own code ran (C runtime calls included).
 		std::vector<Row> engineSelf;       ///< SkyrimSE.exe function whose own code ran (C runtime calls included).
+		std::vector<Row> featureSelf;      ///< Feature short name ("Core" outside src/Features) owning the CS self time.
 	};
 
 	/** @brief Clears the counts and opens a new window. Thread-safe. */
@@ -58,4 +61,10 @@ namespace MainThreadSampler
 
 	/** @brief Copies the window's counts; each list is sorted by samples and cut to a_top rows. Thread-safe. */
 	Report Snapshot(size_t a_top);
+
+	/**
+	 * @brief Main-thread milliseconds per frame spent in each feature's own code (hooks included), by feature short name.
+	 * Averaged over the current window; empty while the sampler is idle or without the PDB. Thread-safe.
+	 */
+	std::unordered_map<std::string, double> FeatureSelfMs();
 }

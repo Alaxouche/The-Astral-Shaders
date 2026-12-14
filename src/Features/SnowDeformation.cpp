@@ -1,6 +1,7 @@
 #include "SnowDeformation.h"
 
 #include "Features/Skylighting.h"
+#include "Features/WetnessEffects.h"
 #include "Features/SnowCover.h"
 #include "Features/TerrainBlending.h"
 #include "Globals.h"
@@ -143,6 +144,11 @@ namespace
 	constexpr uint8_t kGroundSand = 2;
 	constexpr uint8_t kGroundAsh = 3;
 	constexpr uint8_t kGroundKinds = 4;
+	// Classification only, never sent to the GPU: dirt takes mud prints while it rains and none when dry.
+	constexpr uint8_t kGroundDirt = kGroundKinds;
+	// Rainfall below which dirt stays firm; prints deepen to kWetDirtDepth of a mud print at full rain.
+	constexpr float kWetDirtMinRain = 0.25f;
+	constexpr float kWetDirtDepth = 0.6f;
 	constexpr float kRainSoften = 0.5f;
 	constexpr float kRainRefill = 0.05f;
 	constexpr float kSnowHeightHold = 0.5f;
@@ -253,6 +259,12 @@ namespace
 
 	constexpr ExpectedElement kDepthLayout[] = {
 		{ "SV_POSITION", 0, 0, 0xF },
+	};
+
+	// interior sun's window clip, the hull shader only takes the position
+	constexpr ExpectedElement kShadowLayout[] = {
+		{ "SV_POSITION", 0, 0, 0xF },
+		{ "TEXCOORD", 7, 1, 0x3 },
 	};
 
 	template <class T>
@@ -389,6 +401,8 @@ namespace
 				return kGroundSand;
 			case RE::MATERIAL_ID::kAsh:
 				return kGroundAsh;
+			case RE::MATERIAL_ID::kDirt:
+				return kGroundDirt;
 			default:
 				break;
 			}
@@ -413,6 +427,8 @@ namespace
 			return kGroundMud;
 		if (contains({ "sand", "coastbeach01", "coastbeach02" }))
 			return kGroundSand;
+		if (contains({ "dirt" }))
+			return kGroundDirt;
 		return kGroundNone;
 	}
 
@@ -797,10 +813,6 @@ void SnowDeformation::CreateResources()
 		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		srvDesc.Texture2D.MipLevels = 1;
 
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-		uavDesc.Format = desc.Format;
-		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-
 		D3D11_TEXTURE2D_DESC activityDesc = desc;
 		activityDesc.Width = kSlots;
 		activityDesc.Height = kSlots;
@@ -812,16 +824,9 @@ void SnowDeformation::CreateResources()
 			level.tileSize = level.cellSize * static_cast<float>(kTileTexels);
 			level.fadeStart = kFadeStartTiles * level.tileSize;
 			level.fadeEnd = kFadeEndTiles * level.tileSize;
-			level.texture = new Texture2D(desc, i == 0 ? "SnowDeformation::Field" : "SnowDeformation::FieldCoarse");
-			level.texture->CreateSRV(srvDesc);
-			level.texture->CreateUAV(uavDesc);
 			level.activityTexture = new Texture2D(activityDesc, i == 0 ? "SnowDeformation::Activity" : "SnowDeformation::ActivityCoarse");
 			level.activityTexture->CreateSRV(srvDesc);
 		}
-
-		beforeTexture = new Texture2D(desc, "SnowDeformation::FieldBefore");
-		beforeTexture->CreateSRV(srvDesc);
-		beforeTexture->CreateUAV(uavDesc);
 	}
 
 	tileList = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<TileEntry>(kMaxTileEntries), kMaxTileEntries, "SnowDeformation::TileList");
@@ -963,6 +968,53 @@ bool SnowDeformation::EnsureShaders()
 	if (shaderCompileFailed)
 		logger::error("[SnowDeformation] Shader compilation failed, prints are disabled until the shader cache is cleared");
 	return !shaderCompileFailed;
+}
+
+void SnowDeformation::EnsureFieldTextures()
+{
+	if (beforeTexture)
+		return;
+
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = kTexels;
+	desc.Height = kTexels;
+	desc.MipLevels = 1;
+	desc.ArraySize = 1;
+	desc.Format = DXGI_FORMAT_R32_FLOAT;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = desc.Format;
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Texture2D.MipLevels = 1;
+
+	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+	uavDesc.Format = desc.Format;
+	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+
+	const float zeros[4] = {};
+	auto create = [&](const char* a_name) {
+		auto* texture = new Texture2D(desc, a_name);
+		texture->CreateSRV(srvDesc);
+		texture->CreateUAV(uavDesc);
+		globals::d3d::context->ClearUnorderedAccessViewFloat(texture->uav.get(), zeros);
+		return texture;
+	};
+	levels[0].texture = create("SnowDeformation::Field");
+	levels[1].texture = create("SnowDeformation::FieldCoarse");
+	beforeTexture = create("SnowDeformation::FieldBefore");
+}
+
+void SnowDeformation::ReleaseFieldTextures()
+{
+	for (auto& level : levels) {
+		delete level.texture;
+		level.texture = nullptr;
+	}
+	delete beforeTexture;
+	beforeTexture = nullptr;
 }
 
 bool SnowDeformation::IsActiveContext() const
@@ -1341,6 +1393,8 @@ void SnowDeformation::GatherStamps()
 		RestoreActorSinks();
 		if (!snowHeights.empty())
 			UpdateSnowHeights({}, 1.0e6f);
+		if (!actorMud.empty())
+			UpdateActorMud({}, 0.0f);
 		std::scoped_lock lock(stampLock);
 		pendingStamps.clear();
 		measuredSinks.clear();
@@ -1753,6 +1807,7 @@ void SnowDeformation::UpdateActorSinks(const std::vector<RE::ActorPtr>& a_actors
 	const bool paused = globals::game::ui && globals::game::ui->GameIsPaused();
 	const float deltaTime = paused ? 0.0f : std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, kMaxDeltaTime);
 	UpdateSnowHeights(a_actors, deltaTime);
+	UpdateActorMud(a_actors, deltaTime);
 	const float response = deltaTime > 0.0f ? 1.0f - std::exp(-deltaTime / kSinkResponse) : 0.0f;
 	constexpr float amount = 1.0f;
 	sunkActors = 0;
@@ -2147,11 +2202,14 @@ void SnowDeformation::UpdateField()
 	if (!active) {
 		if (windowValid)
 			ClearField();
+		if (beforeTexture && ++inactiveFrames > kReleaseInactiveFrames)
+			ReleaseFieldTextures();
 		std::scoped_lock lock(stampLock);
 		pendingStamps.clear();
 		return;
 	}
-	if (globals::state->isMapMenuOpen || !EnsureShaders() || !beforeTexture || !globals::state->sharedDataCB || !globals::state->featureDataCB)
+	inactiveFrames = 0;
+	if (globals::state->isMapMenuOpen || !EnsureShaders() || !globals::state->sharedDataCB || !globals::state->featureDataCB)
 		return;
 
 	auto player = globals::game::player;
@@ -2160,6 +2218,7 @@ void SnowDeformation::UpdateField()
 		return;
 	const RE::NiPoint3 position = player->GetPosition();
 	const RE::FormID worldspace = worldspaceForm->GetFormID();
+	EnsureFieldTextures();
 	if (!windowValid || worldspace != windowWorldspace)
 		ClearField();
 	windowValid = true;
@@ -2577,7 +2636,8 @@ SnowDeformation::Layout SnowDeformation::ValidateBoundVertexShader(DrawKind a_ki
 		if (auto found = cache.find(key); found != cache.end())
 			return found->second;
 
-		const Layout result = MatchesLayout(source->rawBytecode, source->byteCodeSize, layout) ? Layout::Valid : Layout::Invalid;
+		const bool matches = MatchesLayout(source->rawBytecode, source->byteCodeSize, layout) || (a_kind == DrawKind::Shadow && MatchesLayout(source->rawBytecode, source->byteCodeSize, kShadowLayout));
+		const Layout result = matches ? Layout::Valid : Layout::Invalid;
 		cache.emplace(key, result);
 		if (result == Layout::Invalid)
 			logger::info("[SnowDeformation] {} vertex shader {:X} does not have the landscape output layout; its draws are not displaced", lighting ? "Lighting" : "Depth", source->id);
@@ -2953,7 +3013,9 @@ void SnowDeformation::ApplyDrawState()
 	ID3D11Buffer* constants = drawConstants->CB();
 	ID3D11ShaderResourceView* blanket = blanketTexture ? blanketTexture->srv.get() : nullptr;
 	ID3D11ShaderResourceView* hullResources[5] = { nullptr, levels[0].activityTexture->srv.get(), blanket, nullptr, levels[1].activityTexture->srv.get() };
-	ID3D11ShaderResourceView* domainResources[5] = { levels[0].texture->srv.get(), levels[0].activityTexture->srv.get(), blanket, levels[1].texture->srv.get(), levels[1].activityTexture->srv.get() };
+	ID3D11ShaderResourceView* fine = levels[0].texture ? levels[0].texture->srv.get() : nullptr;
+	ID3D11ShaderResourceView* coarse = levels[1].texture ? levels[1].texture->srv.get() : nullptr;
+	ID3D11ShaderResourceView* domainResources[5] = { fine, levels[0].activityTexture->srv.get(), blanket, coarse, levels[1].activityTexture->srv.get() };
 	ID3D11SamplerState* sampler = fieldSampler.get();
 
 	context->HSSetConstantBuffers(0, 1, &constants);
@@ -3358,14 +3420,121 @@ void SnowDeformation::ApplyGround(Stamp& a_stamp, RE::TESLandTexture* a_texture)
 	if (!settings.SoftGround || a_stamp.kind != kKindPress || a_stamp.vanillaSnow > 0.0f)
 		return;
 	a_stamp.ground = GroundKind(a_texture);
+	float wetDirt = 1.0f;
+	if (a_stamp.ground == kGroundDirt) {
+		// Dirt prints as mud once rain has soaked it, shallower than real mud.
+		if (gatherRainfall < kWetDirtMinRain) {
+			a_stamp.ground = kGroundNone;
+			return;
+		}
+		a_stamp.ground = kGroundMud;
+		wetDirt = kWetDirtDepth * (gatherRainfall - kWetDirtMinRain) / (1.0f - kWetDirtMinRain);
+	}
 	if (a_stamp.ground == kGroundNone)
 		return;
 	const auto& response = kGroundResponse[a_stamp.ground];
 	const float soften = a_stamp.ground == kGroundMud ? 1.0f + kRainSoften * gatherRainfall : 1.0f;
-	a_stamp.depth *= response.depth * soften;
+	a_stamp.depth *= response.depth * soften * wetDirt;
 	a_stamp.radius *= response.radius;
 	a_stamp.halfWidth *= response.radius;
 	a_stamp.rim *= response.rim;
+}
+
+namespace
+{
+	// Mud on actors. Rates are per second; coverage and wetness run 0 to 1, lines are game units above the feet.
+	constexpr float kMudGain = 0.35f;          // full coverage after about 3 s of walking through mud
+	constexpr float kMudLineWalk = 14.0f;      // boots
+	constexpr float kMudLineRun = 30.0f;       // running splashes up the shins
+	constexpr float kMudLineRise = 0.5f;       // share of the gap to the target line closed per second
+	constexpr float kMudWalkSpeed = 20.0f;     // standing still or turning on the spot picks up nothing
+	constexpr float kMudRunSpeed = 350.0f;
+	constexpr float kMudWaterWash = 0.5f;      // in water above the line: gone in about 2 s
+	constexpr float kMudRainWash = 1.0f / 180.0f;
+	constexpr float kMudFlake = 1.0f / 900.0f;  // dry mud flakes off over about 15 minutes
+	constexpr float kMudDry = 1.0f / 90.0f;
+	constexpr uint32_t kMudForgetFrames = 600;
+	constexpr size_t kMudMaxActors = 48;
+}
+
+float4 SnowDeformation::GetActorMud(RE::FormID a_actor) const
+{
+	std::scoped_lock lock(actorMudLock);
+	const auto it = publishedMud.find(a_actor);
+	return it != publishedMud.end() ? it->second : float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+void SnowDeformation::UpdateActorMud(const std::vector<RE::ActorPtr>& a_actors, float a_deltaTime)
+{
+	const auto& wetness = globals::features::wetnessEffects;
+	const float strength = wetness.loaded ? std::clamp(wetness.surfaceWeather.Mud, 0.0f, 2.0f) : 0.0f;
+	if (strength <= 0.0f || a_actors.empty()) {
+		actorMud.clear();
+		std::scoped_lock lock(actorMudLock);
+		publishedMud.clear();
+		return;
+	}
+
+	auto tes = globals::game::tes;
+	const bool interior = Util::IsInterior();
+	const float rain = interior ? 0.0f : gatherRainfall;
+	const size_t count = std::min(a_actors.size(), kMudMaxActors);
+	for (size_t i = 0; i < count; ++i) {
+		auto* actor = a_actors[i].get();
+		if (!actor)
+			continue;
+		auto& mud = actorMud[actor->GetFormID()];
+		mud.frame = gatherFrame;
+		const RE::NiPoint3 position = actor->GetPosition();
+		float speed = 0.0f;
+		if (mud.hasPosition && a_deltaTime > 0.0f)
+			speed = position.GetDistance(mud.lastPosition) / a_deltaTime;
+		mud.lastPosition = position;
+		mud.hasPosition = true;
+		if (a_deltaTime <= 0.0f)
+			continue;
+
+		const bool inWater = actor->IsInWater();
+		float ground = 0.0f;
+		if (tes && !inWater && speed > kMudWalkSpeed && speed < kMudRunSpeed * 4.0f) {
+			const uint8_t kind = GroundKind(tes->GetLandTexture(position));
+			if (kind == kGroundMud)
+				ground = 1.0f;
+			else if (kind == kGroundDirt && gatherRainfall >= kWetDirtMinRain)
+				ground = kWetDirtDepth * (gatherRainfall - kWetDirtMinRain) / (1.0f - kWetDirtMinRain);
+		}
+		if (ground > 0.0f) {
+			const float pace = std::clamp((speed - kMudWalkSpeed) / (kMudRunSpeed - kMudWalkSpeed), 0.0f, 1.0f);
+			mud.amount = std::min(1.0f, mud.amount + a_deltaTime * kMudGain * ground);
+			const float target = std::lerp(kMudLineWalk, kMudLineRun, pace) * (0.5f + 0.5f * ground);
+			if (target > mud.line)
+				mud.line += (target - mud.line) * std::min(1.0f, a_deltaTime * kMudLineRise * 4.0f);
+			mud.wet = 1.0f;
+		} else {
+			mud.wet = std::max(mud.wet - a_deltaTime * kMudDry, rain * 0.6f);
+		}
+
+		// Water washes what it covers: the share of the mud line under the surface sets the rate
+		if (inWater && mud.line > 0.0f) {
+			const float waterHeight = actor->GetWaterHeight();
+			const float depth = waterHeight != -RE::NI_INFINITY ? waterHeight - position.z : mud.line;
+			mud.amount -= a_deltaTime * kMudWaterWash * std::clamp(depth / mud.line, 0.0f, 1.0f);
+			mud.wet = 1.0f;
+		}
+		mud.amount -= a_deltaTime * (kMudRainWash * rain + kMudFlake);
+		if (mud.amount <= 0.0f) {
+			mud.amount = 0.0f;
+			mud.line = 0.0f;
+		}
+	}
+	std::erase_if(actorMud, [this](const auto& a_entry) { return a_entry.second.frame + kMudForgetFrames < gatherFrame; });
+
+	std::scoped_lock lock(actorMudLock);
+	publishedMud.clear();
+	for (const auto& [formID, mud] : actorMud) {
+		if (mud.amount > 0.001f)
+			publishedMud.emplace(formID, float4(std::min(1.0f, mud.amount * strength), mud.line, mud.wet, 0.0f));
+	}
 }
 
 void SnowDeformation::UpdateSnowHeights(const std::vector<RE::ActorPtr>& a_actors, float a_deltaTime)
@@ -3438,9 +3607,9 @@ void SnowDeformation::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped("%s", T(TKEY("sink_actors_tooltip"), "Lowers characters standing in prints by the print depth so they do not float above them. Snow trenches under the blanket already reach the ground."));
 
-	ImGui::Checkbox(T(TKEY("soft_ground"), "Mud, Sand and Ash"), &settings.SoftGround);
+	ImGui::Checkbox(T(TKEY("soft_ground"), "Mud, Sand, Ash and Wet Dirt"), &settings.SoftGround);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("%s", T(TKEY("soft_ground_tooltip"), "Mud, sand and ash landscape takes prints too. Mud prints are deeper, wetter and last longest, and soften in rain; sand prints are wider and fill in fastest."));
+		ImGui::TextWrapped("%s", T(TKEY("soft_ground_tooltip"), "Mud, sand and ash landscape takes prints too. Mud prints are deeper, wetter and last longest, and soften in rain; sand prints are wider and fill in fastest. Dirt takes shallower mud prints while it rains."));
 
 	ImGui::Checkbox(T(TKEY("snow_height_variable"), "Snow Height For Animations"), &settings.SnowHeightVariable);
 	if (auto _tt = Util::HoverTooltipWrapper())

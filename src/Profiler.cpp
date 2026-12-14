@@ -196,6 +196,7 @@ void Profiler::EndFrame()
 	if (lastFrameTicks != 0)
 		frameHistory.PushSample(static_cast<float>(static_cast<double>(now.QuadPart - lastFrameTicks) * cpuTicksToMs));
 	lastFrameTicks = now.QuadPart;
+	waitHistory.PushSample(std::exchange(pendingWaitMs, 0.0f));
 
 	if (!initialized || !context)
 		return;
@@ -382,6 +383,17 @@ double Profiler::QpcTicksToMs()
 	LARGE_INTEGER freq;
 	QueryPerformanceFrequency(&freq);
 	return 1000.0 / static_cast<double>(freq.QuadPart);
+}
+
+Profiler::FrameStats Profiler::GetWaitStats() const
+{
+	return {
+		.lastMs = waitHistory.lastMs,
+		.avgMs = waitHistory.GetAverage(),
+		.p95Ms = waitHistory.GetPercentile(95.0f),
+		.p99Ms = waitHistory.GetPercentile(99.0f),
+		.count = waitHistory.count
+	};
 }
 
 Profiler::FrameStats Profiler::GetFrameStats() const

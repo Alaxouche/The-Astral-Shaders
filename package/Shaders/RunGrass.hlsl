@@ -866,6 +866,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// Astral, keep on syncs (Grass Wet Darkening): at a porosity of 1 rain turns grass near black.
 	float wetnessPorosity = SharedData::wetnessEffectsSettings.GrassWetnessDarkening;
 	WetnessEffects::ApplySurfaceWetnessAlbedo(material.BaseColor, wetnessState, wetnessPorosity);
+	// Astral, keep on syncs (Surface Weather): rime on the blades on clear cold mornings
+	[branch] if (!SharedData::InInterior && SharedData::wetnessEffectsSettings.SurfaceFrost > 0.0)
+	{
+		float grassFrost = SurfaceWeather::FrostCover(wetnessWorldPosition, float3(0, 0, 1), wetnessOcclusion) * 0.6;
+		material.BaseColor = lerp(material.BaseColor, SurfaceWeather::FrostAlbedo(), grassFrost);
+		material.Roughness = lerp(material.Roughness, 0.55, grassFrost);
+	}
 #				endif
 
 	float3 wetnessDirectSpecularColor = 0;
@@ -1239,6 +1246,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	// Astral, keep on syncs (Grass Wet Darkening): at a porosity of 1 rain turns grass near black.
 	float wetnessPorosity = SharedData::wetnessEffectsSettings.GrassWetnessDarkening;
 	WetnessEffects::ApplySurfaceWetnessAlbedo(baseColor.xyz, wetnessState, wetnessPorosity);
+	// Astral, keep on syncs (Surface Weather): rime on the blades on clear cold mornings
+	[branch] if (!SharedData::InInterior && SharedData::wetnessEffectsSettings.SurfaceFrost > 0.0)
+		baseColor.xyz = lerp(baseColor.xyz, SurfaceWeather::FrostAlbedo(), SurfaceWeather::FrostCover(wetnessWorldPosition, float3(0, 0, 1), wetnessOcclusion) * 0.6);
 #				endif
 
 	float3 dirLightColor = Color::DirectionalLight(SharedData::DirLightColor.xyz);

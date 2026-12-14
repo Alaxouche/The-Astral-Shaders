@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <random>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -84,6 +85,9 @@ struct LivingWindows : Feature
 		/** @brief Beam reach from the pane along the sun direction, game units. */
 		float ShaftLength = 900.0f;
 		float ShaftDensity = 1.0f;
+		/** @brief Thunderstorms reach interiors: lightning flashes through the windows, muffled thunder follows, rain runs on the glass. */
+		bool InteriorStorm = true;
+		float StormFlashIntensity = 1.0f;
 		/** @brief Extra case-insensitive path fragments that mark a material as a window. */
 		std::vector<std::string> ExtraWindowTokens;
 		/** @brief Case-insensitive path fragments that never count as windows. */
@@ -127,7 +131,7 @@ struct LivingWindows : Feature
 		float FrostStrength;
 		float FrostAmount;
 		float CondensationStrength;
-		float pad0;
+		float StormFlash;  ///< Interior storm flash brightness this frame, 0 between strikes
 	};
 	STATIC_ASSERT_ALIGNAS_16(GPUSettings);
 
@@ -298,6 +302,16 @@ private:
 	std::size_t ruleFileCount = 0;
 
 	float smoothedRain = 0.0f;
+	/** Interior storm: flash brightness this frame (0 between strikes) and the strike scheduler, main render thread only. */
+	float stormFlash = 0.0f;
+	double stormNextStrike = 0.0;
+	double stormStrikeStart = -1.0;
+	std::array<float, 3> stormPulses{};
+	double stormThunderAt = -1.0;
+	float stormThunderVolume = 0.0f;
+	RE::FormID stormThunderSound = 0;
+	std::minstd_rand stormRandom{ 0x5EED };
+	void UpdateInteriorStorm(float a_deltaTime);
 	float smoothedFrost = 0.0f;
 	/**
 	 * @brief How cold it is where the player stands, 0-1, eased like the others.

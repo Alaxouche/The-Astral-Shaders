@@ -17,6 +17,7 @@
 #include "EngineFixes/LODBlendRingFix.h"
 #include "EngineFixes/SunShadowMaskFix.h"
 #include "FeatureIssues.h"
+#include "Menu/QualityProfiles.h"
 #include "Features/CSEditor.h"
 #include "Features/CausticLight.h"
 #include "Features/CloudShadows.h"
@@ -53,6 +54,7 @@
 #include "PostProcessingMode.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "ShaderCache.h"
+#include "ShaderTools/LegacyGraphicsCompatibility.h"
 #include "TruePBR.h"
 #include "Utils/FileSystem.h"
 #include "Utils/SettingsCatalog.h"
@@ -101,6 +103,52 @@ namespace
 		return feature == RE::BSShaderMaterial::Feature::kEnvironmentMap &&
 		       a_pass->geometry &&
 		       ContainsEye(a_pass->geometry->name.c_str());
+	}
+
+	class LoadingMenuEvents final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	{
+	public:
+		RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+		{
+			if (event && event->menuName == RE::LoadingMenu::MENU_NAME) {
+				std::scoped_lock lock(mutex);
+				pending.push_back(event->opening);
+			}
+			return RE::BSEventNotifyControl::kContinue;
+		}
+
+		std::vector<bool> TakePending()
+		{
+			std::scoped_lock lock(mutex);
+			return std::exchange(pending, {});
+		}
+
+	private:
+		std::mutex mutex;
+		std::vector<bool> pending;
+	};
+
+	LoadingMenuEvents loadingMenuEvents;
+}
+
+void State::RegisterSceneTransitions()
+{
+	if (auto* ui = globals::game::ui)
+		ui->AddEventSink<RE::MenuOpenCloseEvent>(&loadingMenuEvents);
+	else
+		logger::error("Cannot register scene transitions: UI event source not found");
+}
+
+void State::DispatchSceneTransitions()
+{
+	// Never invalidate caches between shadow and world passes in one frame.
+	if (!sceneTransitionFrame.IsNewFrame(frameCount))
+		return;
+
+	for (bool opening : loadingMenuEvents.TakePending()) {
+		isLoadingMenuOpen = opening;
+		logger::debug("Dispatching loading menu {} on frame {}", opening ? "open" : "close", frameCount);
+		Feature::ForEachLoadedFeature("OnSceneTransitionReset", [opening](Feature* feature) { feature->OnSceneTransitionReset(opening); });
 	}
 }
 
@@ -481,7 +529,10 @@ void State::Debug()
 
 	if (currentShader && updateShader && AnnotateDraws()) {
 		BeginPerfEvent(std::format("Draw: CS {}::{:x}::{}", magic_enum::enum_name(currentShader->shaderType.get()), permutationData.PixelShaderDescriptor, currentShader->fxpFilename));
-		SetPerfMarker(std::format("Defines: {}", SIE::ShaderCache::GetDefinesString(*currentShader, permutationData.PixelShaderDescriptor)));
+		auto definesDescriptor = permutationData.PixelShaderDescriptor;
+		if (currentShader->shaderType.get() == RE::BSShader::Type::Utility && LegacyGraphicsCompatibility::IsLegacyVersion())
+			definesDescriptor = LegacyGraphicsCompatibility::NormalizeLegacyUtilityDescriptor(definesDescriptor);
+		SetPerfMarker(std::format("Defines: {}", SIE::ShaderCache::GetDefinesString(*currentShader, definesDescriptor)));
 		EndPerfEvent();
 	}
 }
@@ -566,6 +617,7 @@ void State::SetGrassFlags(bool sphereNormal, bool pbr)
 void State::Reset()
 {
 	globals::profiler->EndFrame();
+	QualityProfiles::Governor::Tick();
 
 	// Cache menu open states once per frame to avoid repeated IsMenuOpen calls
 	// (each call constructs a BSFixedString, which is expensive at scale).
@@ -582,13 +634,6 @@ void State::Reset()
 		isLoadingMenuOpen = false;
 		isMapMenuOpen = false;
 		isStatsMenuOpen = false;
-	}
-
-	// The first frame the Loading Menu is open, and the first frame it is closed again, bracket a scene transition
-	if (isLoadingMenuOpen != wasLoadingMenuOpen) {
-		wasLoadingMenuOpen = isLoadingMenuOpen;
-		const bool opening = isLoadingMenuOpen;
-		Feature::ForEachLoadedFeature("OnSceneTransitionReset", [opening](Feature* feature) { feature->OnSceneTransitionReset(opening); });
 	}
 
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
@@ -1010,6 +1055,7 @@ void State::SaveCoreToJson(json& settings)
 	general["Language"] = I18n::GetSingleton()->GetCurrentLocale();
 	general["Fire Color Preservation"] = fireColorPreservation;
 	PostProcessingMode::Save(general);
+	QualityProfiles::Governor::Save(general["Quality Governor"]);
 
 	settings["General"] = general;
 
@@ -1092,7 +1138,7 @@ void State::CheckCoreSettingsChanged()
 	coreSettingsChanged = current != saved;
 }
 
-bool State::SaveCoreSettings(std::span<const std::string_view> paths)
+bool State::SaveCoreSettings(std::span<const std::string_view> paths, bool force)
 {
 	if (savedCore.is_null())
 		return false;
@@ -1103,7 +1149,7 @@ bool State::SaveCoreSettings(std::span<const std::string_view> paths)
 		if (!current.contains(pointer))
 			continue;
 		const auto& value = current.at(pointer);
-		if (!savedCore.contains(pointer) || savedCore.at(pointer) != value)
+		if (force || !savedCore.contains(pointer) || savedCore.at(pointer) != value)
 			patch[pointer] = value;
 	}
 	if (patch.empty())
@@ -1172,6 +1218,7 @@ void State::LoadFromJson(nlohmann::json& settings)
 		if (general.contains("Show Background Compile Overlay") && general["Show Background Compile Overlay"].is_boolean())
 			shaderCache->SetShowBackgroundOverlay(general["Show Background Compile Overlay"]);
 		PostProcessingMode::Load(general);
+		QualityProfiles::Governor::Load(general.contains("Quality Governor") ? general["Quality Governor"] : json());
 
 		// Load i18n locale preference
 		if (general.contains("Fire Color Preservation") && general["Fire Color Preservation"].is_number()) {

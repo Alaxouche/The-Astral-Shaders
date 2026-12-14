@@ -2470,7 +2470,7 @@ namespace Util
 			{ "HeatHaze", "shimmer distortion fire" },
 			{ "HiZOcclusion", "hi-z performance fps" },
 			{ "ImageBasedLighting", "ibl ambient light environment lighting" },
-			{ "InteriorSun", "windows sunlight indoors" },
+			{ "InteriorSun", "windows sunlight indoors beams light shafts" },
 			{ "LandscapeSeams", "terrain quad borders texture limit" },
 			{ "LightLimitFix", "llf light count particle lights" },
 			{ "LinearLighting", "gamma srgb color space colour space" },
@@ -2497,7 +2497,7 @@ namespace Util
 			{ "UnifiedWater", "water lod seams" },
 			{ "Upscaling", "dlss dlaa fsr taa anti-aliasing antialiasing aa frame generation reflex resolution performance fps" },
 			{ "ViewAtmosphere", "haze aerial perspective" },
-			{ "VolumetricLighting", "god rays light shafts" },
+			{ "VolumetricLighting", "god rays godrays light shafts beams of light light beams sunbeams sun rays moon rays" },
 			{ "WaterEffects", "caustics underwater" },
 			{ "WetnessEffects", "rain puddles wet ripples" },
 		};

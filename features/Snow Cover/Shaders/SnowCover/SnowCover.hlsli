@@ -14,6 +14,7 @@ namespace SnowCover
 {
 
 	static const uint MaxFireMeltSources = 8;
+	static const uint MaxShakePatches = 16;
 	static const uint WorldMaterialFlags = Permutation::ExtraFlags::InWorld | Permutation::ExtraFlags::InReflection;
 	static const float WeatherDensityScale = 500.0;
 	static const float WeatherFadeWobble = 1000.0;
@@ -89,6 +90,23 @@ namespace SnowCover
 			melt = max(melt, 1 - smoothstep(radius * radius * 0.25, radius * radius, dot(delta, delta)));
 		}
 		return melt * SharedData::snowCoverSettings.FireMeltStrength;
+	}
+
+	// Share of the foliage snow shaken off at p: the strongest of the nearby patches, each an ellipsoid with a soft
+	// edge (mirrors Falloff in SnowShake.cpp).
+	float GetShakeClear(float3 p)
+	{
+		float clear = 0;
+		uint count = min(SharedData::snowCoverSettings.ShakeCount, MaxShakePatches);
+		[loop] for (uint i = 0; i < count; i++)
+		{
+			float4 sphere = SharedData::snowCoverSettings.ShakeSpheres[i];
+			float2 shape = SharedData::snowCoverSettings.ShakeShapes[i].xy;
+			float3 delta = p - sphere.xyz;
+			float q = dot(delta.xy, delta.xy) / max(sphere.w * sphere.w, 1.0) + delta.z * delta.z / max(shape.x * shape.x, 1.0);
+			clear = max(clear, shape.y * (1 - smoothstep(0.45, 1.0, q)));
+		}
+		return clear * SharedData::snowCoverSettings.ShakeStrength;
 	}
 
 	float GetHeightMult(float3 p)
@@ -289,6 +307,22 @@ namespace SnowCover
 #	endif
 
 #	if !defined(BASIC_SNOW_COVER)
+	/**
+	 * Wind-packed snow (fork, driven by Wetness Effects' Blowing Snow): drifts pile up on slopes that face downwind,
+	 * sheltered from it, and windward slopes are partly scoured bare.
+	 */
+	float ApplyWindDrift(float mult, float3 worldNormal)
+	{
+		const float drift = SharedData::wetnessEffectsSettings.SnowDrift;
+		const float2 wind = SharedData::WindFieldAmbient.xy;
+		const float speed = length(wind);
+		[branch] if (drift <= 0.0 || speed < 1e-3 || SharedData::InInterior)
+			return mult;
+		const float side = dot(worldNormal.xy, wind / speed);  // > 0: the face looks downwind, into the lee
+		const float strength = saturate(drift) * saturate(speed) * saturate(length(worldNormal.xy) * 2.0);
+		return saturate(mult * (1.0 + 0.8 * saturate(side) * strength) - 0.3 * saturate(-side) * strength);
+	}
+
 	float ApplySnowBase(float3 worldNormal, out float2 uv, out float2 uvDdx, out float2 uvDdy, out bool alt, float disp, float3 p, float environment, float skylight, float waterDist, float viewDist, float lift, float cover)
 	{
 		float2 snowUV = SharedData::snowCoverSettings.UVScale * (p.xy / TextureWorldScale + worldNormal.xy * disp);
@@ -306,11 +340,18 @@ namespace SnowCover
 		}
 #		endif
 		float mult = distMult * skylight * env_mult * smoothstep(SharedData::snowCoverSettings.minAngle, SharedData::snowCoverSettings.maxAngle, worldNormal.z);
+#		if !defined(TREE_ANIM)
+		mult = ApplyWindDrift(mult, worldNormal);
+#		endif
 		// real snow lying here covers whatever the mask says
 		mult = max(mult, cover);
 		[branch] if (mult > 0)
 		{
 			mult *= 1 - GetFireMelt(p);
+#		if defined(TREE_ANIM)
+			// Only tree foliage loses shaken snow; the ground under it keeps (and gains) its own.
+			mult *= 1 - GetShakeClear(p);
+#		endif
 		}
 		if (mult <= 0) {
 			alt = false;

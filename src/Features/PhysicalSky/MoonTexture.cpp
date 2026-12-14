@@ -1,6 +1,7 @@
 #include "MoonTexture.h"
 
 #include <DirectXTex.h>
+#include <future>
 
 namespace
 {
@@ -19,7 +20,10 @@ namespace
 		return result;
 	}
 
-	/** @brief Decodes the texture's top mip and averages its colour weighted by alpha, as the disc is alpha blended. */
+	/** @brief Largest mip edge measured. A box-filtered mip keeps the texture's mean; decoding 4K costs 16x more for the same answer. */
+	constexpr size_t kMeasureEdge = 1024;
+
+	/** @brief Decodes the first mip no larger than kMeasureEdge and averages its colour weighted by alpha, as the disc is alpha blended. */
 	std::optional<float3> Measure(const std::string& resourcePath, bool linearLighting)
 	{
 		RE::BSResourceNiBinaryStream stream(resourcePath);
@@ -32,7 +36,17 @@ namespace
 		DirectX::ScratchImage source, decoded;
 		if (FAILED(DirectX::LoadFromDDSMemory(bytes.data(), bytes.size(), DirectX::DDS_FLAGS_NONE, nullptr, source)))
 			return std::nullopt;
-		const auto& top = *source.GetImage(0, 0, 0);
+		size_t mip = 0;
+		while (mip + 1 < source.GetMetadata().mipLevels) {
+			const auto* image = source.GetImage(mip, 0, 0);
+			if (!image || std::max(image->width, image->height) <= kMeasureEdge)
+				break;
+			++mip;
+		}
+		const auto* measured = source.GetImage(mip, 0, 0);
+		if (!measured)
+			return std::nullopt;
+		const auto& top = *measured;
 		const HRESULT decodeResult = DirectX::IsCompressed(top.format) ? DirectX::Decompress(top, kDecodeFormat, decoded) :
 		                                                                 DirectX::Convert(top, kDecodeFormat, DirectX::TEX_FILTER_DEFAULT, 0.f, decoded);
 		if (FAILED(decodeResult))
@@ -55,19 +69,31 @@ namespace
 	}
 }
 
-std::optional<float3> MoonTexture::GetMeanColor(std::string_view path, bool linearLighting)
+MoonTexture::MeanColor MoonTexture::GetMeanColor(std::string_view path, bool linearLighting)
 {
 	if (path.empty())
-		return std::nullopt;
+		return {};
 
-	static std::array<std::unordered_map<std::string, std::optional<float3>>, 2> caches;
+	// Only the render thread calls this, so the maps need no lock; the workers only see their own copies.
+	static std::array<std::unordered_map<std::string, std::shared_future<std::optional<float3>>>, 2> caches;
 	auto& cache = caches[linearLighting];
 	auto resourcePath = ResourcePath(path);
-	if (const auto found = cache.find(resourcePath); found != cache.end())
-		return found->second;
-
-	const auto mean = Measure(resourcePath, linearLighting);
-	if (!mean)
-		logger::warn("[Physical Sky] Cannot read moon texture '{}'; its disc falls back to vanilla brightness", resourcePath);
-	return cache.emplace(std::move(resourcePath), mean).first->second;
+	auto found = cache.find(resourcePath);
+	if (found == cache.end()) {
+		auto task = std::async(std::launch::async, [resourcePath, linearLighting]() -> std::optional<float3> {
+			try {
+				const auto mean = Measure(resourcePath, linearLighting);
+				if (!mean)
+					logger::warn("[Physical Sky] Cannot read moon texture '{}'; its disc falls back to vanilla brightness", resourcePath);
+				return mean;
+			} catch (...) {
+				logger::warn("[Physical Sky] Moon texture '{}' failed to decode; its disc falls back to vanilla brightness", resourcePath);
+				return std::nullopt;
+			}
+		});
+		found = cache.emplace(std::move(resourcePath), task.share()).first;
+	}
+	if (found->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+		return { .pending = true };
+	return { .mean = found->second.get() };
 }

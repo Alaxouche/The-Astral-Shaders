@@ -123,14 +123,31 @@ public:
 		Settings settings;
 		float CharacterImpactIntensity;
 		float CharacterRetainedWetness;
-		float TailPadding[3]{};
+		float SurfaceDrying = 0.0f;      ///< 0 to 1: how strongly sun and open sky reorder drying after rain
+		float SurfaceFrost = 0.0f;       ///< 0 to 1: morning frost on faces under the open sky
+		float SurfaceLeafLitter = 0.0f;  ///< 0 to 1: autumn leaves on flat ground
+		uint32_t StepCount = 0;          ///< Footsteps in Steps
+		float SurfaceDust = 0.0f;        ///< 0 to 2: dust settled on upward faces in old ruins (interiors only)
+		float SurfaceSoot = 0.0f;        ///< 0 to 2: soot blackening the walls and ceilings above Fires (interiors only)
+		uint32_t FireCount = 0;          ///< Fires in Fires
+		float4 Steps[8]{};  ///< Recent footsteps for puddle ripples: xyz absolute foot position, w Time the foot came down
+		float4 Fires[8]{};  ///< Nearest fires (Heat Haze): xyz absolute centre, w radius
+		float SurfaceMoss = 0.0f;    ///< 0 to 2: moss on damp, shaded rock and old stone (exteriors)
+		float SurfaceLichen = 0.0f;  ///< 0 to 2: lichen crusts on exposed rock and old stone (exteriors)
+		float PuddleIce = 0.0f;      ///< 0 to 1: standing water frozen over in the cold months
+		float SnowDrift = 0.0f;      ///< 0 to 2: wind-blown spindrift on snow and leeward drifts (scaled by wind in the shader)
+		float WaterMist = 0.0f;      ///< 0 to 2: mist over water on cold, calm dawns (drawn by Exponential Height Fog)
+		uint32_t MistBoxCount = 0;   ///< Water planes in MistBoxes
+		float2 NaturePad{};
+		float4 MistBoxes[8]{};    ///< Nearest water planes: xy min corner, zw max corner (absolute)
+		float4 MistHeights[2]{};  ///< Water surface height of each MistBoxes entry
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 	bool rainFlowLatched = false;
 	bool rainFlowAtBoot = false;
 	static_assert(sizeof(Settings) == 204);
 	static_assert(offsetof(PerFrame, settings) == 80);
-	static_assert(sizeof(PerFrame) == 304);
+	static_assert(sizeof(PerFrame) == 768);
 
 	struct DebugSettings
 	{
@@ -144,6 +161,43 @@ public:
 	} debugSettings;
 
 	Settings settings;
+
+	/** @brief Surface weather strengths (CPU only, saved under "SurfaceWeather"): 0 turns each effect off. */
+	struct SurfaceWeather
+	{
+		float Drying = 1.0f;      ///< Sunlit, open faces dry before sheltered ones once the rain stops.
+		float Frost = 1.0f;       ///< Frost on clear cold nights, melting where the morning sun lands.
+		float LeafLitter = 1.0f;  ///< Fallen leaves on the ground in autumn, under trees most.
+		float Mud = 1.0f;         ///< Mud caked on actors' boots and legs (simulated by SnowDeformation, drawn by Skin).
+		float Dust = 1.0f;        ///< Dust settled on floors and ledges in crypts and Dwemer ruins.
+		float Soot = 1.0f;        ///< Soot above indoor fires (needs Heat Haze, which finds the fires).
+		float Moss = 1.0f;        ///< Moss on the damp, shaded, north and top faces of rocks and old stone.
+		float Lichen = 1.0f;      ///< Lichen crusts on exposed rocks and old stone, more of it up high.
+		float PuddleIce = 1.0f;   ///< Puddles frozen over in the cold months.
+		float SnowDrift = 1.0f;   ///< Spindrift snaking over snow in strong wind, and snow piled on leeward slopes.
+		float WaterMist = 1.0f;   ///< Mist lying on lakes and rivers at cold, calm dawns (needs Exponential Height Fog volumetrics).
+	} surfaceWeather;
+	/** @brief Collects the nearest water planes for the dawn water mist. */
+	void GatherMistBoxes(PerFrame& a_data) const;
+	/** @brief Fills the interior surface amounts: dust in old ruins, soot above the nearest fires. */
+	void UpdateInteriorSurfaces(PerFrame& a_data) const;
+	mutable const RE::BGSLocation* dustLocation = nullptr;
+	mutable bool dustyLocation = false;
+	/** @brief Session-only: shows frost and leaf litter at full strength whatever the date and weather, to check them. */
+	bool surfaceWeatherPreview = false;
+
+	/** @brief Records a footstep so standing water under it rings out (called by ParticleSim for every footstep it resolves). */
+	void RecordStep(const RE::NiPoint3& a_footPosition);
+	static constexpr uint32_t kMaxSteps = 8;
+	static constexpr uint32_t kMaxMistBoxes = 8;
+	static constexpr float kStepRippleLife = 2.0f;  ///< Mirrors StepRippleLife in WetnessEffects.hlsli
+	mutable std::mutex stepsLock;
+	std::array<float4, kMaxSteps> steps{};
+	uint32_t nextStep = 0;
+
+	/** @brief Fills the surface weather amounts from the calendar, the weather and Seasons. */
+	void UpdateSurfaceWeather(PerFrame& a_data) const;
+
 	// Climate preset system
 	enum class ClimatePreset : uint32_t
 	{

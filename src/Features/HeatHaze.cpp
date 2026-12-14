@@ -20,6 +20,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 namespace
 {
 	constexpr float kScanInterval = 0.5f;
+	constexpr uint32_t kSceneCopyIdleFrames = 600;
 	constexpr uint32_t kMaxClassificationsPerScan = 64;
 	constexpr float kMinRadius = 8.0f;
 	constexpr float kMaxRadius = 64.0f;
@@ -420,8 +421,30 @@ float HeatHaze::GetNearestFireDistance() const
 	return std::max(nearest, 0.0f);
 }
 
+uint32_t HeatHaze::GetNearestFires(const RE::NiPoint3& a_position, float a_range, float4* a_out, uint32_t a_max) const
+{
+	if (!loaded || !settings.Enabled || fires.empty() || !a_out || a_max == 0)
+		return 0;
+	std::vector<std::pair<float, uint32_t>> order;
+	order.reserve(fires.size());
+	for (uint32_t i = 0; i < fires.size(); ++i) {
+		const float distance = a_position.GetDistance(fires[i].center);
+		if (distance < a_range)
+			order.emplace_back(distance, i);
+	}
+	const size_t count = std::min<size_t>(order.size(), a_max);
+	std::partial_sort(order.begin(), order.begin() + count, order.end());
+	for (size_t i = 0; i < count; ++i) {
+		const auto& fire = fires[order[i].second];
+		a_out[i] = float4{ fire.center.x, fire.center.y, fire.center.z, fire.radius };
+	}
+	return static_cast<uint32_t>(count);
+}
+
 void HeatHaze::Prepass()
 {
+	if (sceneCopy && globals::state->frameCount - lastRenderedFrame > kSceneCopyIdleFrames)
+		sceneCopy.reset();
 	plumeCount = 0;
 	if (!settings.Enabled || settings.Strength <= 0.0f || globals::state->isLoadingMenuOpen) {
 		fires.clear();

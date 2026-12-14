@@ -641,11 +641,16 @@ void VolumetricLighting::SetDimensionsCB() const
 
 void VolumetricLighting::SetGenerateResources(const bool bind) const
 {
+	auto* context = globals::d3d::context;
+	// God ray strength and shaft definition reach the generate pass through SharedData (b5) and FeatureData (b6).
+	// Other compute passes rebind or clear those slots during the frame, so bind them for this dispatch.
+	if (bind)
+		globals::state->BindSharedDataCS(context, true);
+
 	const auto& physicalSky = globals::features::physicalSky;
 	if (!physicalSky.loaded)
 		return;
 
-	auto* context = globals::d3d::context;
 	// The game binds no per-frame buffer for this dispatch, but the shadow volume lookup reads the camera position from it
 	if (bind) {
 		ID3D11Buffer* perFrame = *globals::game::perFrame.get();

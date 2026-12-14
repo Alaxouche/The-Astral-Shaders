@@ -74,11 +74,10 @@ struct LightLimitFix : OverlayFeature
 	/** @brief Adds the particle lights reaching a point to the light level NPC detection reads. */
 	void AddParticleLightLuminance(const RE::NiPoint3& a_targetPosition, int& a_numHits, float& a_lightLevel);
 
-	bool CheckParticleLights(RE::BSRenderPass* a_pass, uint32_t a_technique);
 	bool IsParticleLightEmitter(RE::BSGeometry* a_geometry);
 
-	/** @brief Queues or culls a candidate particle light pass. Kept out of line so other passes skip its vector register saves. */
-	[[msvc::noinline]] bool CheckParticleLightPass(RE::BSRenderPass* a_pass);
+	/** @brief Queues the particle lights a pass carries; true when the pass is a culled particle light source. */
+	bool QueueParticleLightPass(const RE::BSRenderPass* a_pass);
 
 public:
 	virtual inline std::string GetName() override { return "Light Limit Fix"; }
@@ -147,6 +146,7 @@ public:
 	static constexpr uint32_t MAX_LOCAL_SHADOW_SLOTS = 64;
 	/** @brief Frames to wait before retrying a cache allocation that failed. */
 	static constexpr uint32_t LOCAL_SHADOW_ALLOC_RETRY_FRAMES = 600;
+	static constexpr uint32_t LOCAL_SHADOW_IDLE_RELEASE_FRAMES = 600;
 	static constexpr uint32_t LOCAL_SHADOW_SWEEP_INTERVAL = 30;
 	static constexpr uint32_t LOCAL_SHADOW_EVICT_AGE = 120;
 	static constexpr uint32_t LOCAL_SHADOW_REJECT_MAX_FRAMES = 120;
@@ -399,7 +399,7 @@ public:
 	/** @brief Unlocks the vanilla magic light limit and loads the shadow mesh exclusion lists on data load. */
 	virtual void DataLoaded() override;
 	bool WantsRenderPassSkipHook() const override { return true; }
-	/** @brief Drops point-light shadow-map draws of meshes listed in the shadow mesh exclusions. */
+	/** @brief Drops point-light shadow-map draws of meshes listed in the shadow mesh exclusions, and queues particle lights, dropping their culled source passes. */
 	bool ShouldSkipRenderPass(const RE::BSRenderPass* a_pass) override;
 	/** @brief Recompiles the cluster building and culling compute shaders. */
 	virtual void ClearShaderCache() override;
@@ -455,6 +455,7 @@ public:
 	uint32_t localShadowEngineSlices = 0;
 	bool localShadowDirectCopy = false;
 	uint32_t localShadowAllocFailedFrame = 0;
+	uint32_t localShadowLastCasterFrame = 0;
 	RE::Setting* poissonRadiusScaleSetting = nullptr;
 	bool poissonRadiusScaleLookedUp = false;
 
@@ -568,11 +569,11 @@ public:
 		uint LocalShadowResolution = 0;
 		uint LocalShadowSamples = 8;
 		float LocalShadowFilterScale = 1.0f;
-		uint LocalShadowUpdatesPerFrame = 4;
+		uint LocalShadowUpdatesPerFrame = 3;
 		/// Contact-hardened penumbra scale for point-light shadows; widens the filter with the light's source radius. 0 = off.
 		float LocalShadowSoftness = 0.0f;
 		/// Frame time the rotation may spend redrawing cached shadow maps, in ms; 0 = only Shadow Updates Per Frame limits it.
-		float LocalShadowRedrawBudgetMs = 2.0f;
+		float LocalShadowRedrawBudgetMs = 1.5f;
 
 		// Particle lights: particle systems become one light per particle (merged when close), billboards one light.
 		bool EnableParticleLightsDetection = true;
@@ -644,18 +645,6 @@ public:
 		using ValidLight1 = ValidLight<1>;
 		using ValidLight2 = ValidLight<2>;
 		using ValidLight3 = ValidLight<3>;
-
-		template <int N>
-		struct BSBatchRenderer_RenderPassImmediately
-		{
-			static void thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		using RenderPass1 = BSBatchRenderer_RenderPassImmediately<1>;
-		using RenderPass2 = BSBatchRenderer_RenderPassImmediately<2>;
-		using RenderPass3 = BSBatchRenderer_RenderPassImmediately<3>;
-		using RenderPass4 = BSBatchRenderer_RenderPassImmediately<4>;
 
 		/** @brief Wraps the AI light-level query so particle lights count toward NPC detection. */
 		struct AIProcess_CalculateLightValue_GetLuminance
@@ -756,9 +745,9 @@ private:
 	static constexpr float ScaledUnitsSq = Scale * MetresToUnitsSq;
 	static constexpr float FadeZoneBase = 4.5f * Scale * MetresToUnits;
 
-	static constexpr float SourceRadiusScale = 0.015f;
-	static constexpr float MinSourceRadius = 1.5f;
-	static constexpr float MaxSourceRadius = 30.0f;
+	static constexpr float SourceRadiusScale = 0.05f;
+	static constexpr float MinSourceRadius = 4.0f;
+	static constexpr float MaxSourceRadius = 64.0f;
 	static constexpr float MaxLightSourceSize = 4.0f;
 
 	float GetSourceRadius(float a_lightRadius) const;
@@ -767,8 +756,10 @@ private:
 
 	static inline float SmoothStep(float edge0, float edge1, float x);
 
+	// Keep vector register saves off the common non-particle path.
+	[[msvc::noinline]] bool ShouldCullParticleLight(const RE::BSRenderPass* a_pass);
 	VertexColorCacheEntry GetParticleLightConfig(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_shaderProperty);
-	bool QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
+	bool QueueParticleLight(const RE::BSRenderPass* a_pass, VertexColorCacheEntry& a_reference);
 	/** @brief Expands a particle system's live particles into lights, merging neighbours within the cluster threshold. */
 	void QueueParticleSystemLights(RE::NiParticleSystem* a_system, const RE::NiColorA& a_color, float a_radiusMult);
 	void DrawParticleLightSettings();

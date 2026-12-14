@@ -115,6 +115,8 @@ namespace
 			sort = Category;
 		if (ImGui::MenuItem(T("menu.features.sort_alphabetically", "Alphabetical"), nullptr, sort == Alphabetical))
 			sort = Alphabetical;
+		if (ImGui::MenuItem(T("menu.features.sort_by_cost", "By Cost"), nullptr, sort == Cost))
+			sort = Cost;
 	}
 
 	/// Set when a shortcut moved the selection, so the list scrolls the newly selected row into view.
@@ -848,17 +850,28 @@ std::vector<FeatureListRenderer::MenuFuncInfo> FeatureListRenderer::BuildMenuLis
 	// rendered as sub-tabs of the Advanced page instead of as their own list category.
 	std::map<std::string, std::vector<Feature*>, std::less<>> categorizedFeatures;
 	std::vector<Feature*> settingsFreeFeatures;
-	const bool alphabetical = globals::menu->GetSettings().FeatureListSort == Menu::FeatureSortMode::Alphabetical;
+	const auto sortMode = globals::menu->GetSettings().FeatureListSort;
+	const bool byCost = sortMode == Menu::FeatureSortMode::Cost;
+	const bool flat = sortMode == Menu::FeatureSortMode::Alphabetical || byCost;
+	std::vector<Feature*> flatFeatures;
 	for (Feature* feat : sortedFeatureList) {
 		if (!feat->IsInFeatureList() || !feat->loaded || feat->GetCategory() == FeatureCategories::kUtility)
 			continue;
 		if (!feat->HasSettings())
 			settingsFreeFeatures.push_back(feat);
-		else if (alphabetical)  // already in display-name order
-			menuList.push_back(feat);
+		else if (flat)  // already in display-name order
+			flatFeatures.push_back(feat);
 		else
 			categorizedFeatures[std::string(feat->GetCategory())].push_back(feat);
 	}
+	if (byCost) {
+		// Measured once per sort, then ordered most expensive first; equal costs keep the name order
+		std::unordered_map<Feature*, float> costs;
+		for (Feature* feat : flatFeatures)
+			costs[feat] = ProfilingRenderer::FeatureListCostMs(feat->GetShortName());
+		std::ranges::stable_sort(flatFeatures, std::greater{}, [&costs](Feature* feat) { return costs[feat]; });
+	}
+	std::ranges::copy(flatFeatures, std::back_inserter(menuList));
 
 	auto appendSection = [&](const std::string& key, std::string label, const std::vector<Feature*>& features, bool expandedByDefault) {
 		if (features.empty())
@@ -1468,6 +1481,31 @@ void FeatureListRenderer::ListMenuVisitor::DrawFeatureRow(Feature* feat, bool in
 			if (auto _tt = Util::HoverTooltipWrapper())
 				ImGui::TextUnformatted(T("menu.features.scene_indicator_sketched",
 					"Has settings sketched over the Scene Manager's values. They revert once you leave this feature."));
+		}
+	}
+
+	// Measured cost at the row's right edge: the larger of the feature's GPU and CPU time
+	if (isLoaded && !isDisabled && globals::menu->GetSettings().ShowFeatureCostInList) {
+		float gpuMs = 0.0f;
+		float cpuMs = 0.0f;
+		if (ProfilingRenderer::GetFeatureListCost(featureName, gpuMs, cpuMs)) {
+			MenuFonts::FontRoleGuard subtextGuard(Menu::FontRole::Subtext);
+			const float costMs = std::max(gpuMs, cpuMs);
+			const std::string text = Util::FormatMilliseconds(costMs);
+			const auto& theme = globals::menu->GetTheme();
+			const ImVec4 color = Util::GetThresholdColor(costMs, ThemeManager::Constants::FEATURE_COST_GOOD_MS,
+				ThemeManager::Constants::FEATURE_COST_WARNING_MS, theme.StatusPalette.SuccessColor, theme.StatusPalette.Warning, theme.StatusPalette.Error);
+			const ImVec2 textSize = ImGui::CalcTextSize(text.c_str());
+			const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - ImGui::GetStyle().ItemSpacing.x;
+			const ImVec2 at(right - textSize.x, rowTop + (rowHeight - textSize.y) * 0.5f);
+			ImGui::GetWindowDrawList()->AddText(at, ImGui::GetColorU32(color), text.c_str());
+			if (ImGui::IsMouseHoveringRect(at, ImVec2(at.x + textSize.x, at.y + textSize.y))) {
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::TextUnformatted(T("menu.features.cost_tooltip", "Measured cost of this feature each frame."));
+					ImGui::Text(T("menu.features.cost_tooltip_gpu", "GPU: %s"), Util::FormatMilliseconds(gpuMs).c_str());
+					ImGui::Text(T("menu.features.cost_tooltip_cpu", "CPU: %s"), Util::FormatMilliseconds(cpuMs).c_str());
+				}
+			}
 		}
 	}
 

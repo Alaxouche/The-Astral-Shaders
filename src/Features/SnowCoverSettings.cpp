@@ -57,6 +57,10 @@ void SnowCover::DrawSettings()
 			ice.DrawSettings();
 			Util::EndPillTabItem();
 		}
+		if (Util::BeginPillTabItem(T(TKEY("tab_shake"), "Shaken snow"))) {
+			shake.DrawSettings();
+			Util::EndPillTabItem();
+		}
 		if (Util::BeginPillTabItem(T(TKEY("tab_fires"), "Fires"))) {
 			ImGui::Checkbox(T(TKEY("fire_melt"), "Melt snow near fires"), &fireMeltSettings.Enabled);
 			if (auto tooltip = Util::HoverTooltipWrapper()) {

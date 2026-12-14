@@ -4,7 +4,7 @@
 // frame, then one instanced quad per slot drawn into the forward target from the BSShaderAccumulator::RenderEffects
 // hook, before the engine's own effects. Unlike footsteps there are no spawn events: every slot below the season's
 // target count respawns as soon as it dies, at a random point around the camera (autumn leaves mostly under the
-// deciduous trees of a coarse grid the main thread rebuilds about once a second).
+// trees of a coarse grid the main thread rebuilds about once a second; dead needles under its conifers).
 
 #include "Features/Seasons.h"
 
@@ -37,7 +37,7 @@ namespace
 
 	constexpr float kTreeCellSize = 512.0f;
 	constexpr float kTreeScanInterval = 1.0f;
-	// Deciduous trees within reach at which a place counts as wooded.
+	// Trees within reach at which a place counts as wooded.
 	constexpr float kTreesForFullCover = 40.0f;
 	// A single cell's weight is capped so a dense copse does not take every leaf.
 	constexpr float kMaxTreesPerCell = 4.0f;
@@ -294,6 +294,15 @@ float4 Seasons::GetParticleCurves() const
 	}
 }
 
+void Seasons::FillTreeGrid(GPUSettings& a_data) const
+{
+	static_assert(std::size(GPUSettings{}.TreeNeedle) == kTreeCells / 4);
+	if (!treeGrid.valid)
+		return;
+	a_data.TreeGrid = { treeGrid.origin.x, treeGrid.origin.y, 1.0f / kTreeCellSize, 1.0f };
+	std::copy(std::begin(treeGrid.needle), std::end(treeGrid.needle), std::begin(a_data.TreeNeedle));
+}
+
 void Seasons::UpdateParticleTrees()
 {
 	if (!settings.Enabled || !settings.Particles || !settings.ParticleLeaves)
@@ -314,6 +323,8 @@ void Seasons::UpdateParticleTrees()
 
 		std::array<float, kTreeCells> counts{};
 		std::array<float, kTreeCells> heights{};
+		std::array<float, kTreeCells> conifers{};
+		uint32_t coniferTotal = 0;
 		tes->ForEachReferenceInRange(player, kHalfExtent, [&](RE::TESObjectREFR* a_ref) {
 			if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted())
 				return RE::BSContainer::ForEachResult::kContinue;
@@ -325,8 +336,8 @@ void Seasons::UpdateParticleTrees()
 				const auto* model = static_cast<const RE::TESObjectTREE*>(base)->GetModel();
 				it->second = static_cast<std::uint8_t>((model && IsEvergreenModel(model) ? 1u : 0u) | (!model || IsLeaflessModel(model) ? 2u : 0u));
 			}
-			// Conifers shed only while Keep Conifers Green is off (they turn with the rest then).
-			if ((it->second & 2u) || ((it->second & 1u) && settings.KeepConifersGreen))
+			// Conifers shed dead needles whatever their colour; leafless trees drop nothing.
+			if (it->second & 2u)
 				return RE::BSContainer::ForEachResult::kContinue;
 			const auto position = a_ref->GetPosition();
 			const auto cellX = static_cast<int32_t>(std::floor((position.x - grid.origin.x) / kTreeCellSize));
@@ -336,6 +347,10 @@ void Seasons::UpdateParticleTrees()
 			const auto cell = static_cast<size_t>(cellY) * kTreeGridSize + static_cast<size_t>(cellX);
 			counts[cell] += 1.0f;
 			heights[cell] += position.z;
+			if (it->second & 1u) {
+				conifers[cell] += 1.0f;
+				++coniferTotal;
+			}
 			++grid.trees;
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
@@ -353,8 +368,10 @@ void Seasons::UpdateParticleTrees()
 				const float baseZ = counts[cell] > 0.0f ? heights[cell] / counts[cell] : center.z;
 				reinterpret_cast<float*>(grid.cdf)[cell] = value;
 				reinterpret_cast<float*>(grid.baseZ)[cell] = baseZ;
+				reinterpret_cast<float*>(grid.needle)[cell] = counts[cell] > 0.0f ? conifers[cell] / counts[cell] : 0.0f;
 			}
 			grid.coverage = std::clamp(static_cast<float>(grid.trees) / kTreesForFullCover, 0.0f, 1.0f);
+			grid.needleShare = static_cast<float>(coniferTotal) / static_cast<float>(std::max(grid.trees, 1u));
 			grid.valid = true;
 		}
 	}
@@ -515,9 +532,11 @@ void Seasons::RenderParticles(RE::BSShaderAccumulator* a_accumulator)
 		frame.TreeGrid = { treeGrid.origin.x, treeGrid.origin.y, 1.0f / kTreeCellSize, kTreeCellSize };
 		std::copy(std::begin(treeGrid.cdf), std::end(treeGrid.cdf), std::begin(frame.TreeCdf));
 		std::copy(std::begin(treeGrid.baseZ), std::end(treeGrid.baseZ), std::begin(frame.TreeBaseZ));
+		std::copy(std::begin(treeGrid.needle), std::end(treeGrid.needle), std::begin(frame.TreeNeedle));
 	}
 	frame.Params = { distance, settings.ParticleSize, deltaTime, particleTime };
 	frame.Params2 = { trees ? kOpenLeafShare / (kOpenLeafShare + (1.0f - kOpenLeafShare) * coverage) : 1.0f, rain, std::clamp(curves.z, 0.0f, 1.0f), 0.0f };
+	frame.Params3 = { trees ? treeGrid.needleShare : 0.0f, 0.0f, 0.0f, 0.0f };
 	frame.ActiveCount = activeCount;
 	frame.SlotCount = slotCount;
 	particleFrameSeed = particleFrameSeed * 1664525u + 1013904223u;
@@ -664,7 +683,7 @@ void Seasons::DrawParticleDebug()
 	ImGui::Text(T(TKEY("debug_particle_count"), "Live: %u  Asked for: %u  Cap: %u"), particleDebug.liveCount, particleDebug.activeCount, settings.ParticleMaxCount);
 	ImGui::Text(T(TKEY("debug_particle_densities"), "Leaves %.2f  Pollen %.2f  Petals %.2f  Seeds %.2f"), particleDebug.densities.x, particleDebug.densities.y, particleDebug.densities.z, particleDebug.densities.w);
 	ImGui::Text(T(TKEY("debug_particle_weather"), "Wind %.2f  Rain %.2f  Snow %.2f"), particleDebug.windSpeed, particleDebug.rain, particleDebug.snow);
-	ImGui::Text(T(TKEY("debug_particle_trees"), "Broadleaf trees around the player: %u (cover %.2f)"), treeGrid.trees, treeGrid.coverage);
+	ImGui::Text(T(TKEY("debug_particle_trees"), "Trees around the player: %u (cover %.2f, conifers %.2f)"), treeGrid.trees, treeGrid.coverage, treeGrid.needleShare);
 	ImGui::Text(T(TKEY("debug_particle_frames"), "Rendered frames: %llu"), particleDebug.renderedFrames);
 
 	const char* previews[] = {

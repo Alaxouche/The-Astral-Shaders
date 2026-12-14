@@ -103,6 +103,12 @@ cbuffer PerGeometry : register(b2)
 	float4 TreeParams : packoffset(c7);
 };
 
+// GPU-Driven Statics draws repeated static meshes of the depth prepass as one instanced draw
+#	if defined(GPU_INSTANCED)
+#		define GPU_INSTANCED_WORLD4X4
+#		include "GpuDrivenStatics/GpuInstancing.hlsli"
+#	endif
+
 float2 SmoothSaturate(float2 value)
 {
 	return value * value * (3 - 2 * value);
@@ -119,13 +125,21 @@ float2 SmoothSaturate(float2 value)
 #		include "Common/TreeWind.hlsli"
 #	endif
 
-#	if defined(TREE_WIND_VS)
+#	if defined(GPU_INSTANCED) && defined(TREE_WIND_VS)
+VS_OUTPUT main(VS_INPUT input, uint gpuInstanceID : SV_InstanceID, uint vertexID : SV_VertexID)
+#	elif defined(GPU_INSTANCED)
+VS_OUTPUT main(VS_INPUT input, uint gpuInstanceID : SV_InstanceID)
+#	elif defined(TREE_WIND_VS)
 VS_OUTPUT main(VS_INPUT input, uint vertexID : SV_VertexID)
 #	else
 VS_OUTPUT main(VS_INPUT input)
 #	endif
 {
 	VS_OUTPUT vsout;
+
+#	if defined(GPU_INSTANCED)
+	GpuInstancing_Setup(gpuInstanceID);
+#	endif
 
 #	if (defined(RENDER_DEPTH) && defined(RENDER_SHADOWMASK_ANY)) || SHADOWFILTER == 2
 	vsout.PositionCS.xy = input.PositionMS.xy;

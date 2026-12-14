@@ -6,6 +6,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
+#include "Menu/SettingsTabRenderer.h"
 #include "State.h"
 
 // Static member definitions
@@ -27,7 +28,8 @@ void SetupRenderer::RenderFirstTimeSetupDialog()
 	ImVec2 center = ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
 	ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSizeConstraints(ImVec2(DIALOG_MIN_WIDTH * uiScale, 0), ImVec2(DIALOG_MAX_WIDTH * uiScale, FLT_MAX));
-	ImGui::SetNextWindowFocus();
+	if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		ImGui::SetNextWindowFocus();
 
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, DIALOG_CORNER_ROUNDING * uiScale);
 
@@ -67,6 +69,14 @@ void SetupRenderer::RenderFirstTimeSetupDialog()
 	ImGui::SetCursorPosY(ImGui::GetCursorPosY() - DIALOG_LINE_TIGHTEN * uiScale);
 	centerText(versionLine2);
 	ImGui::Text("%s", versionLine2);
+
+	ImGui::Spacing();
+
+	ImGui::SetNextItemWidth(LANGUAGE_COMBO_WIDTH * uiScale);
+	centerWidth(LANGUAGE_COMBO_WIDTH * uiScale);
+	SettingsTabRenderer::RenderLanguageCombo("##SetupLanguage");
+	if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		Menu::GetSingleton()->settingToggleKey = false;
 
 	ImGui::Spacing();
 

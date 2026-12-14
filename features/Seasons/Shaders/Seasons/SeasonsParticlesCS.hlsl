@@ -48,6 +48,15 @@ namespace SeasonsParticles
 			motion.turbulence = 25.0;
 			motion.reach = 1.0;
 			motion.opacity = 1.0;
+		} else if (type == TypeNeedle) {
+			// Thin and heavy for their area: they drop fast and spin rather than flutter.
+			motion.fallSpeed = lerp(95.0, 150.0, Hash(seed, 30));
+			motion.windCoupling = 0.7;
+			motion.swing = lerp(8.0, 20.0, Hash(seed, 31));
+			motion.drag = 3.0;
+			motion.turbulence = 15.0;
+			motion.reach = 0.9;
+			motion.opacity = 1.0;
 		} else if (type == TypePetal) {
 			motion.fallSpeed = lerp(30.0, 50.0, Hash(seed, 30));
 			motion.windCoupling = 0.9;
@@ -142,6 +151,14 @@ namespace SeasonsParticles
 				hsv = float3(0.06 + 0.02 * Hash(seed, 44), 0.5, 0.3);  // Already dead and brown
 			else if (variant < 0.15 + 0.15 * (1.0 - Params2.z))
 				hsv = float3(0.19, 0.55, 0.45);  // Early fall, still yellow-green
+		} else if (type == TypeNeedle) {
+			// Dead needles: rust to russet brown, a few still dull yellow-green or already grey.
+			hsv = float3(lerp(0.045, 0.085, Hash(seed, 40)), lerp(0.55, 0.8, Hash(seed, 41)), lerp(0.3, 0.5, Hash(seed, 42)));
+			float variant = Hash(seed, 43);
+			if (variant < 0.12)
+				hsv = float3(0.07, 0.25, 0.32);
+			else if (variant < 0.2)
+				hsv = float3(0.13, 0.45, 0.42);
 		} else if (type == TypePetal) {
 			hsv = float3(0.95 + 0.04 * Hash(seed, 40), lerp(0.08, 0.3, Hash(seed, 41)), 0.95);
 		} else if (type == TypePollen) {
@@ -158,6 +175,7 @@ namespace SeasonsParticles
 		float pick = Hash(seed, 1);
 		uint type = pick < Shares.x ? TypeLeaf : (pick < Shares.y ? TypePollen : (pick < Shares.z ? TypePetal : TypeSeed));
 		Motion motion = GetMotion(type, seed);
+		float needleShare = Params3.x;
 
 		float radius = Params.x * motion.reach * sqrt(Hash(seed, 2));
 		float angle = Hash(seed, 3) * TAU;
@@ -165,12 +183,19 @@ namespace SeasonsParticles
 		float3 position = float3(camera.xy + float2(cos(angle), sin(angle)) * radius, camera.z);
 		if (type == TypeLeaf) {
 			position.z += lerp(-100.0, 900.0, height);
-			// Most leaves fall from the deciduous trees nearby: pick a tree cell by its weight, then a point in it.
+			// Most leaves fall from the trees nearby: pick a tree cell by its weight, then a point in it.
 			if ((FrameFlags & FrameFlagTrees) && Hash(seed, 5) >= Params2.x) {
 				uint cell = FindTreeCell(Hash(seed, 6));
 				float2 xy = TreeGrid.xy + (float2(cell & 15u, cell >> 4) + float2(Hash(seed, 7), Hash(seed, 8))) * TreeGrid.w;
-				if (distance(xy, camera.xy) < Params.x)
+				if (distance(xy, camera.xy) < Params.x) {
 					position = float3(xy, TreeBaseZ[cell >> 2][cell & 3] + lerp(350.0, 1100.0, height));
+					needleShare = TreeNeedle[cell >> 2][cell & 3];
+				}
+			}
+			// Under conifers the falling foliage is dead needles.
+			if (Hash(seed, 12) < needleShare) {
+				type = TypeNeedle;
+				motion = GetMotion(type, seed);
 			}
 		} else if (type == TypePetal) {
 			position.z += lerp(0.0, 700.0, height);
@@ -182,14 +207,14 @@ namespace SeasonsParticles
 		particle.Position = position;
 		particle.Age = 0.0;
 		particle.Velocity = float3(wind.xy * motion.windCoupling, -motion.fallSpeed * 0.5);
-		float lifetime = type == TypeLeaf ? lerp(9.0, 15.0, Hash(seed, 9)) : (type == TypePollen ? lerp(6.0, 11.0, Hash(seed, 9)) : (type == TypePetal ? lerp(8.0, 13.0, Hash(seed, 9)) : lerp(8.0, 14.0, Hash(seed, 9))));
+		float lifetime = (type == TypeLeaf || type == TypeNeedle) ? lerp(9.0, 15.0, Hash(seed, 9)) : (type == TypePollen ? lerp(6.0, 11.0, Hash(seed, 9)) : (type == TypePetal ? lerp(8.0, 13.0, Hash(seed, 9)) : lerp(8.0, 14.0, Hash(seed, 9))));
 		particle.Lifetime = lifetime;
 		particle.Color = 0.0;
 		particle.Alpha = 0.0;
 		particle.Packed = PackAlbedo(GetAlbedo(type, seed, position)) | (type << 24);
 		particle.Seed = seed;
 		particle.Spin = Hash(seed, 10) * TAU;
-		float size = type == TypeLeaf ? lerp(2.6, 4.4, Hash(seed, 15)) : (type == TypePetal ? lerp(1.4, 2.2, Hash(seed, 15)) : (type == TypePollen ? lerp(0.35, 0.7, Hash(seed, 15)) : lerp(1.6, 2.8, Hash(seed, 15))));
+		float size = type == TypeNeedle ? lerp(1.6, 2.4, Hash(seed, 15)) : type == TypeLeaf ? lerp(2.6, 4.4, Hash(seed, 15)) : (type == TypePetal ? lerp(1.4, 2.2, Hash(seed, 15)) : (type == TypePollen ? lerp(0.35, 0.7, Hash(seed, 15)) : lerp(1.6, 2.8, Hash(seed, 15))));
 		particle.Size = size * Params.y;
 	}
 

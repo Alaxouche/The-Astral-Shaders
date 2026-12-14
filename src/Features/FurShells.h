@@ -47,6 +47,10 @@ struct FurShells : Feature
 		float InertiaMaxBend = 2.0f;
 		float TouchStrength = 1.0f;
 		bool ShowTouchEdges = false;
+		bool RoofSnow = true;            ///< Snow slabs on building roofs where Snow Cover lays snow
+		float RoofSnowDepth = 7.0f;      ///< Full slab depth in game units
+		uint32_t RoofSnowShells = 10;    ///< Layers drawn up close
+		float RoofSnowDistance = 3500.0f;  ///< Slabs sink into the roof over the last quarter of this distance
 	} settings;
 
 	/** @brief Per-shell-texture values, loaded from the .json beside the texture. */
@@ -137,7 +141,8 @@ private:
 		float TouchMove[FurInteractors::MaxCapsulesPerPass][4];
 		float SingleChannel = 0.0f;
 		float ShellEncoding = 0.0f;
-		float SingleChannelPad[2] = {};
+		float SnowMode = 0.0f;
+		float SnowPad = 0.0f;
 	};
 	static_assert(sizeof(PerPass) == 720);
 
@@ -213,6 +218,8 @@ private:
 	[[nodiscard]] bool IsTouchActive() const { return settings.TouchStrength > 0.0f || settings.ShowTouchEdges; }
 
 	void BeginOverlayPass(RE::BSShader* a_shader, RE::BSRenderPass* a_pass, const FrameBody& a_body);
+	/** @brief Draws the pass as a roof snow slab when Snow Cover marks it as a snowy rooftop; false leaves it to the fur path. */
+	bool BeginSnowPass(RE::BSShader* a_shader, RE::BSGeometry* a_geometry, float a_distance);
 	void BindPass(const PerPass& a_perPass, ID3D11ShaderResourceView* a_shellView, ID3D11ShaderResourceView* a_normalView);
 	const DepthStates* GetDepthStates(ID3D11DepthStencilState* a_source);
 	ShellOverride GetGlobalValues(bool a_skin) const;
@@ -239,6 +246,7 @@ private:
 	winrt::com_ptr<ID3D11Texture2D> depthCopy;
 	winrt::com_ptr<ID3D11ShaderResourceView> depthCopyView;
 	bool depthCopyFailed = false;
+	uint32_t depthCopyIdleFrames = 0;
 	bool deferralClosed = false;
 	bool replaying = false;
 	bool rootTest = false;

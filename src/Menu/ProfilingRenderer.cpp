@@ -402,6 +402,9 @@ void ProfilingRenderer::ExportTimings()
 	csv += "section,time,cell,interior,name,cpu_only,gpu_avg_ms,gpu_p95_ms,gpu_p99_ms,cpu_avg_ms,cpu_p95_ms,cpu_p99_ms,draw_calls\n";
 	const auto prefix = std::format("{},{},{},", stamp, csvText(cell), interior ? 1 : 0);
 	csv += std::format("frame,{}Frame,0,,,,{:.3f},{:.3f},{:.3f},\n", prefix, frame.avgMs, frame.p95Ms, frame.p99Ms);
+	// Render thread blocked in Present or the Reflex sleep: a small share of the frame means CPU bound
+	const auto wait = profiler.GetWaitStats();
+	csv += std::format("frame,{}GPU or limiter wait,0,,,,{:.3f},{:.3f},{:.3f},\n", prefix, wait.avgMs, wait.p95Ms, wait.p99Ms);
 	for (int i = 0; i <= magic_enum::enum_integer(RE::BSShader::Type::Total); ++i) {
 		const auto name = i < magic_enum::enum_integer(RE::BSShader::Type::Total) ? std::string(magic_enum::enum_name(static_cast<RE::BSShader::Type>(i))) : std::string("Total");
 		csv += std::format("shader_type,{}{},0,,,,{:.3f},,,{:.0f}\n", prefix, name, state->smoothFrameTimePerType[i], state->smoothDrawCalls[i]);
@@ -441,6 +444,7 @@ void ProfilingRenderer::ExportTimings()
 		rows("sampler_cs_inclusive", samples.csInclusive);
 		rows("sampler_cs_self", samples.csSelf);
 		rows("sampler_engine_self", samples.engineSelf);
+		rows("sampler_feature_self", samples.featureSelf);
 	}
 
 	if (std::ofstream latest(directory / "latest.csv", std::ios::trunc); latest)
@@ -451,6 +455,49 @@ void ProfilingRenderer::ExportTimings()
 	if (std::ofstream session(directory / sessionExportName, std::ios::trunc); session)
 		session << sessionExportText;
 	logger::info("[Profiling] Exported timings for {} to {}", cell, (directory / "latest.csv").string());
+}
+
+ProfilingRenderer::Bound ProfilingRenderer::ClassifyBound(float frameMs, float waitMs)
+{
+	if (frameMs <= 0.0f)
+		return Bound::Unknown;
+	const float share = waitMs / frameMs;
+	if (share < kCpuBoundWaitShare)
+		return Bound::Cpu;
+	if (share > kGpuBoundWaitShare)
+		return Bound::Gpu;
+	return Bound::Balanced;
+}
+
+void ProfilingRenderer::RenderBoundIndicator()
+{
+	const auto frame = globals::profiler->GetFrameStats();
+	const auto wait = globals::profiler->GetWaitStats();
+	const auto bound = ClassifyBound(frame.avgMs, wait.avgMs);
+	if (bound == Bound::Unknown)
+		return;
+	const auto& palette = globals::menu->GetTheme().StatusPalette;
+	const char* verdict = nullptr;
+	ImVec4 color;
+	switch (bound) {
+	case Bound::Cpu:
+		verdict = T("menu.profiling.bound_cpu", "CPU bound: GPU settings cost no frame rate here, CPU work (draw calls, shadows, hooks) does.");
+		color = palette.Warning;
+		break;
+	case Bound::Gpu:
+		verdict = T("menu.profiling.bound_gpu", "GPU bound, or held by VSync or a frame limiter: GPU settings decide the frame rate.");
+		color = palette.InfoColor;
+		break;
+	default:
+		verdict = T("menu.profiling.bound_balanced", "Balanced: CPU and GPU take about as long.");
+		color = palette.SuccessColor;
+		break;
+	}
+	ImGui::TextColored(color, "%s", verdict);
+	ImGui::TextDisabled(T("menu.profiling.bound_detail", "Frame %.1f ms, render thread waiting on the GPU or a limiter %.1f ms (%.0f%%)"),
+		frame.avgMs, wait.avgMs, frame.avgMs > 0.0f ? wait.avgMs / frame.avgMs * 100.0f : 0.0f);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("menu.profiling.bound_tooltip", "Time blocked in the swap chain's Present and the Reflex sleep. The render thread blocks there while the GPU has frames queued, so a small share means the CPU sets the pace. VSync and frame limiters also block there."));
 }
 
 void ProfilingRenderer::AutoExportTimings()
@@ -483,6 +530,8 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle, fl
 		MainThreadSampler::Reset();
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextUnformatted(T("menu.profiling.reset_sampler_tooltip", "Clears the main-thread sampler and starts a new capture. Its counts add up without decay while the profiler is shown, so start here, play a minute in one place, then export."));
+
+	RenderBoundIndicator();
 
 	bool cpuMode = (timingMode == TimingMode::CPU);
 	if (showModeToggle) {
@@ -684,7 +733,31 @@ ProfilingRenderer::FeatureTimings ProfilingRenderer::CollectFeatureTimings(const
 		timings.maxP95Ms = std::max(timings.maxP95Ms, p95);
 		timings.maxP99Ms = std::max(timings.maxP99Ms, p99);
 	}
+	// Hooks and per-draw code have no pass timer: the main-thread sampler attributes their time to the feature
+	if (cpuMode) {
+		if (const float sampled = SampledFeatureMs(featurePrefix); sampled > 0.0f) {
+			timings.entries.push_back({ T("menu.profiling.sampled_code", "Hooks and per-draw code (sampled)"), sampled, sampled, sampled, sampled });
+			timings.totalAvgMs += sampled;
+			timings.totalP95Ms += sampled;
+			timings.totalP99Ms += sampled;
+			timings.maxAvgMs = std::max(timings.maxAvgMs, sampled);
+			timings.maxP95Ms = std::max(timings.maxP95Ms, sampled);
+			timings.maxP99Ms = std::max(timings.maxP99Ms, sampled);
+		}
+	}
 	return timings;
+}
+
+float ProfilingRenderer::SampledFeatureMs(const std::string& featurePrefix)
+{
+	const double now = ImGui::GetTime();
+	if (sampledFeatureRefresh < 0.0 || now - sampledFeatureRefresh >= kStatsRefreshSeconds) {
+		sampledFeatureMs = MainThreadSampler::FeatureSelfMs();
+		sampledFeatureRefresh = now;
+	}
+	const auto it = sampledFeatureMs.find(featurePrefix);
+	// Below a microsecond a feature's own code is noise in the sampler
+	return it != sampledFeatureMs.end() && it->second >= 0.001 ? static_cast<float>(it->second) : 0.0f;
 }
 
 std::vector<legit::ProfilerTask> ProfilingRenderer::BuildFeatureTasks(const std::string& featurePrefix, const FeatureTimings& timings)
@@ -722,6 +795,42 @@ std::string ProfilingRenderer::FeatureCostChipLabel(const FeatureTimings& gpu, c
 		label += std::format("{} {}", T("menu.profiling.cpu", "CPU"), Util::FormatMilliseconds(cpu.totalAvgMs));
 	}
 	return label;
+}
+
+bool ProfilingRenderer::GetFeatureListCost(const std::string& featurePrefix, float& gpuMs, float& cpuMs)
+{
+	// Every feature row asks each frame; collecting walks the profiler's passes twice, so answer from a per-feature
+	// cache refreshed at the statistics rate instead
+	struct CachedCost
+	{
+		double time = -1.0;
+		float gpuMs = 0.0f;
+		float cpuMs = 0.0f;
+		bool measured = false;
+	};
+	static std::unordered_map<std::string, CachedCost> cache;
+	const double now = ImGui::GetTime();
+	auto& cached = cache[featurePrefix];
+	if (cached.time < 0.0 || now - cached.time >= kStatsRefreshSeconds) {
+		cached = { now, 0.0f, 0.0f, false };
+		if (HasFeatureTimers(featurePrefix)) {
+			auto& state = featureGraphs[featurePrefix];
+			const auto gpu = CollectFeatureTimings(featurePrefix, state, TimingMode::GPU);
+			const auto cpu = CollectFeatureTimings(featurePrefix, state, TimingMode::CPU);
+			if (!gpu.entries.empty() || !cpu.entries.empty())
+				cached = { now, gpu.totalAvgMs, cpu.totalAvgMs, true };
+		}
+	}
+	gpuMs = cached.gpuMs;
+	cpuMs = cached.cpuMs;
+	return cached.measured;
+}
+
+float ProfilingRenderer::FeatureListCostMs(const std::string& featurePrefix)
+{
+	float gpuMs = 0.0f;
+	float cpuMs = 0.0f;
+	return GetFeatureListCost(featurePrefix, gpuMs, cpuMs) ? std::max(gpuMs, cpuMs) : 0.0f;
 }
 
 float ProfilingRenderer::MeasureFeatureCostChip(const std::string& featurePrefix)
@@ -957,7 +1066,7 @@ bool ProfilingRenderer::HasFeatureTimers(const std::string& featurePrefix)
 	globals::profiler->KeepActive();
 	const auto& results = globals::profiler->GetResults();
 
-	return std::ranges::any_of(results, [&prefix](const auto& result) {
+	return SampledFeatureMs(featurePrefix) > 0.0f || std::ranges::any_of(results, [&prefix](const auto& result) {
 		return IsFeatureTimerResult(result, prefix);
 	});
 }

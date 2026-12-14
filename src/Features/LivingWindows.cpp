@@ -54,6 +54,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShaftIntensity,
 	ShaftLength,
 	ShaftDensity,
+	InteriorStorm,
+	StormFlashIntensity,
 	ExtraWindowTokens,
 	ExcludedTokens)
 
@@ -191,6 +193,11 @@ void LivingWindows::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("shafts_enable_tooltip"), "Volumetric sun beams entering interiors through the windows this feature tracks. Depth-bounded, so walls occlude them."));
 	}
+	ImGui::Checkbox(T(TKEY("interior_storm"), "Storms Indoors"), &settings.InteriorStorm);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("interior_storm_tooltip"), "During a thunderstorm outside, lightning flashes light rooms through their windows, muffled thunder follows a moment later, and rain runs down the panes seen from inside."));
+	if (settings.InteriorStorm)
+		ImGui::SliderFloat(T(TKEY("storm_flash_intensity"), "Storm Flash Intensity"), &settings.StormFlashIntensity, 0.0f, 3.0f, "%.2f");
 	if (settings.LightShafts) {
 		ImGui::SliderFloat(T(TKEY("shafts_intensity"), "Shaft Intensity"), &settings.ShaftIntensity, 0.0f, 3.0f, "%.2f");
 		ImGui::SliderFloat(T(TKEY("shafts_length"), "Shaft Length"), &settings.ShaftLength, 200.0f, 2500.0f, "%.0f");
@@ -358,6 +365,88 @@ void LivingWindows::SetupResources()
 		Util::SetResourceName(windowListBuffer.get(), "LivingWindows::WindowList");
 }
 
+namespace
+{
+	// Interior storm timing, seconds
+	constexpr float kStormMinGap = 7.0f;
+	constexpr float kStormMaxGap = 28.0f;
+	constexpr float kStormPulseDecay = 0.07f;
+	constexpr float kStormDuration = 1.2f;
+	// Sound travels about 340 m/s: a strike a few hundred metres off rumbles a second or more later
+	constexpr float kThunderMinDelay = 0.8f;
+	constexpr float kThunderMaxDelay = 4.0f;
+
+	/** @brief The weather's thunder sound (SNAM type 3), the marker the engine's own lightning plays from; 0 when it has none. */
+	RE::FormID ThunderSound(RE::TESWeather* a_weather)
+	{
+		if (!a_weather)
+			return 0;
+		for (auto* sound : a_weather->sounds) {
+			if (sound && sound->type.get() == RE::TESWeather::SoundType::kThunder)
+				return sound->soundFormID;
+		}
+		return 0;
+	}
+}
+
+void LivingWindows::UpdateInteriorStorm(float a_deltaTime)
+{
+	stormFlash = 0.0f;
+	const auto* sky = RE::Sky::GetSingleton();
+	const RE::FormID thunder = sky ? ThunderSound(sky->currentWeather) : 0;
+	const bool paused = globals::game::ui && globals::game::ui->GameIsPaused();
+	if (!settings.Enabled || !settings.InteriorStorm || !thunder || !Util::IsInterior() || paused) {
+		stormStrikeStart = -1.0;
+		stormThunderAt = -1.0;
+		stormNextStrike = 0.0;
+		return;
+	}
+	const double now = RE::GetDurationOfApplicationRunTime() / 1000.0;
+	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+	if (stormNextStrike <= 0.0)
+		stormNextStrike = now + std::lerp(kStormMinGap, kStormMaxGap, unit(stormRandom)) * 0.5;
+	if (now >= stormNextStrike) {
+		// A strike is a few return strokes in quick succession
+		stormStrikeStart = now;
+		stormPulses = { 0.0f, 0.08f + 0.12f * unit(stormRandom), unit(stormRandom) < 0.5f ? 0.3f + 0.3f * unit(stormRandom) : -1.0f };
+		stormNextStrike = now + std::lerp(kStormMinGap, kStormMaxGap, unit(stormRandom));
+		stormThunderAt = now + std::lerp(kThunderMinDelay, kThunderMaxDelay, unit(stormRandom));
+		stormThunderVolume = std::lerp(0.35f, 0.7f, unit(stormRandom));
+		stormThunderSound = thunder;
+	}
+	if (stormStrikeStart >= 0.0) {
+		const float t = static_cast<float>(now - stormStrikeStart);
+		if (t > kStormDuration) {
+			stormStrikeStart = -1.0;
+		} else {
+			float flash = 0.0f;
+			for (const float pulse : stormPulses) {
+				if (pulse >= 0.0f && t >= pulse)
+					flash = std::max(flash, std::exp(-(t - pulse) / kStormPulseDecay) * (pulse == 0.0f ? 1.0f : 0.75f));
+			}
+			stormFlash = flash * std::max(settings.StormFlashIntensity, 0.0f);
+		}
+	}
+	if (stormThunderAt >= 0.0 && now >= stormThunderAt) {
+		stormThunderAt = -1.0;
+		auto* audio = RE::BSAudioManager::GetSingleton();
+		auto* descriptor = RE::TESForm::LookupByID<RE::BGSSoundDescriptorForm>(stormThunderSound);
+		auto* player = globals::game::player;
+		if (audio && descriptor && player) {
+			// Positional at the player, so the walls' acoustics muffle it; clib passes NiPoint3 by pointer, the engine reads xmm1-3
+			static REL::Relocation<bool(RE::BSSoundHandle*, float, float, float)> setPosition{ RELOCATION_ID(66370, 67631) };  // BSSoundHandle::SetPosition
+			RE::BSSoundHandle handle;
+			if (audio->GetSoundHandle(handle, descriptor, 0x10)) {
+				const auto position = player->GetPosition();
+				setPosition(&handle, position.x, position.y, position.z + 120.0f);
+				handle.SetVolume(stormThunderVolume);
+				handle.Play();
+			}
+		}
+	}
+	(void)a_deltaTime;
+}
+
 void LivingWindows::UpdateWeatherSmoothing()
 {
 	// Once per frame. GetCommonBufferData runs again for every shared-data update (reflections,
@@ -367,9 +456,14 @@ void LivingWindows::UpdateWeatherSmoothing()
 
 	// Glass wets and dries over a few seconds instead of snapping with the weather flag.
 	bool raining = false;
-	if (auto* sky = RE::Sky::GetSingleton())
+	if (auto* sky = RE::Sky::GetSingleton()) {
 		raining = sky->mode.get() == RE::Sky::Mode::kFull && sky->IsRaining();
+		// Indoors the sky keeps the worldspace weather: its rain still runs down the panes seen from inside
+		if (!raining && settings.InteriorStorm && Util::IsInterior() && sky->currentWeather)
+			raining = sky->currentWeather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy);
+	}
 	smoothedRain += ((raining ? 1.0f : 0.0f) - smoothedRain) * std::clamp(deltaTime * 0.25f, 0.0f, 1.0f);
+	UpdateInteriorStorm(deltaTime);
 
 	// Frost and condensation are not part of this build, so the glass never ices or mists and
 	// nothing here reads Snow Cover. The GPU fields below stay zero and the shader's frost and
@@ -734,7 +828,7 @@ LivingWindows::GPUSettings LivingWindows::GetCommonBufferData()
 		.FrostStrength = 0.0f,
 		.FrostAmount = 0.0f,
 		.CondensationStrength = 0.0f,
-		.pad0 = 0.0f
+		.StormFlash = settings.Enabled && settings.InteriorStorm ? stormFlash : 0.0f
 	};
 }
 
@@ -858,7 +952,7 @@ void LivingWindows::RecordShaftWindow(const RE::NiPoint3& a_center, float a_radi
 {
 	// Render-thread only (the forward draw hook); DrawLightShafts consumes and clears later
 	// in the same frame on the same thread.
-	if (!settings.LightShafts || a_radius <= 0.0f || shaftWindows.size() >= 256)
+	if (!(settings.LightShafts || settings.InteriorStorm) || a_radius <= 0.0f || shaftWindows.size() >= 256)
 		return;
 	shaftWindows.push_back({ a_center, a_radius, a_normal });
 }
@@ -878,6 +972,7 @@ namespace
 		float4 Dims;
 		float4 Dims2;
 		float4 Params;
+		float4 FlashColor;
 		float4 WindowCenter[16];
 		float4 WindowNormal[16];
 	};
@@ -888,15 +983,18 @@ void LivingWindows::DrawLightShafts()
 	auto windows = std::move(shaftWindows);
 	shaftWindows.clear();
 
-	if (!loaded || !settings.Enabled || !settings.LightShafts || windows.empty() || !Util::IsInterior())
+	if (!loaded || !settings.Enabled || windows.empty() || !Util::IsInterior())
 		return;
 
 	auto* sky = globals::game::sky;
 	if (!sky)
 		return;
 	const RE::NiPoint3 toSun = globals::features::skySync.GetCelestialDirection(sky, SkySync::Caster::Sun);
-	if (toSun.z <= 0.05f)
-		return;  // sun below or grazing the horizon: no beams
+	// Beams need the sun above the horizon; a storm flash lights the panes day or night
+	const bool beams = settings.LightShafts && toSun.z > 0.05f;
+	const bool flash = settings.InteriorStorm && stormFlash > 0.0f;
+	if (!beams && !flash)
+		return;
 
 	auto* device = globals::d3d::device;
 	auto* context = globals::d3d::context;
@@ -1001,7 +1099,10 @@ void LivingWindows::DrawLightShafts()
 	data.Slopes = float4(0.5f * (fr.fRight - fr.fLeft), 0.5f * (fr.fRight + fr.fLeft), 0.5f * (fr.fTop - fr.fBottom), 0.5f * (fr.fTop + fr.fBottom));
 	data.DepthParams = float4(projF, projNF, settings.ShaftLength * 4.0f, 8.0f);
 	data.SunDir = float4(sunDir.x, sunDir.y, sunDir.z, 0.6f);
-	data.SunColor = float4(1.0f * settings.ShaftIntensity, 0.92f * settings.ShaftIntensity, 0.78f * settings.ShaftIntensity, 0.15f / std::max(settings.ShaftLength, 1.0f));
+	const float beamIntensity = beams ? settings.ShaftIntensity : 0.0f;
+	data.SunColor = float4(1.0f * beamIntensity, 0.92f * beamIntensity, 0.78f * beamIntensity, 0.15f / std::max(settings.ShaftLength, 1.0f));
+	// Lightning is a cold blue-white; w scales how far a pane's light reaches into the room
+	data.FlashColor = float4(0.8f * stormFlash, 0.88f * stormFlash, 1.0f * stormFlash, 6.0f);
 	data.Dims = float4(static_cast<float>(halfW), static_cast<float>(halfH), static_cast<float>(dynW), static_cast<float>(dynH));
 	data.Dims2 = float4(static_cast<float>(shaftTexW), static_cast<float>(shaftTexH), 0.0f, 0.0f);
 	data.Params = float4(settings.ShaftLength, settings.ShaftDensity, static_cast<float>(windows.size()), static_cast<float>(globals::game::graphicsState->frameCount & 1023u));

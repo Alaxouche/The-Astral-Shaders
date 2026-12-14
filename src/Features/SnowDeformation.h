@@ -202,6 +202,13 @@ struct SnowDeformation : Feature
 		static void Install();
 	};
 
+	/**
+	 * @brief Mud an actor carries, for the Skin per-geometry buffer: x coverage 0 to 1 (Surface Weather strength
+	 * applied), y height of the mud line above the feet in game units, z how wet the mud still is, 0 to 1.
+	 * @note Any thread: reads the copy the main thread publishes once a frame. Zero for actors without mud.
+	 */
+	float4 GetActorMud(RE::FormID a_actor) const;
+
 private:
 	enum class DrawKind
 	{
@@ -390,6 +397,8 @@ private:
 	bool InBlanketRange(const RE::NiBound& a_bound) const;
 	void ClearLevel(Level& a_level);
 	void ClearField();
+	void EnsureFieldTextures();
+	void ReleaseFieldTextures();
 	void UpdateField();
 	void GatherStamps();
 	void MeasureBlanket();
@@ -435,6 +444,8 @@ private:
 
 	std::array<Level, kLevels> levels{};
 	Texture2D* beforeTexture = nullptr;
+	uint32_t inactiveFrames = 0;
+	static constexpr uint32_t kReleaseInactiveFrames = 600;
 	eastl::unique_ptr<ConstantBuffer> updateConstants;
 	eastl::unique_ptr<ConstantBuffer> drawConstants;
 	eastl::unique_ptr<StructuredBuffer> tileList;
@@ -516,6 +527,20 @@ private:
 	std::unordered_map<RE::FormID, SnowHeight> snowHeights;
 	std::unordered_map<const RE::TESLandTexture*, uint8_t> groundKinds;
 	float gatherRainfall = 0.0f;
+	/** Main-thread mud state per actor; feet position from the last gather gives the walking speed. */
+	struct ActorMud
+	{
+		float amount = 0.0f;
+		float line = 0.0f;
+		float wet = 0.0f;
+		RE::NiPoint3 lastPosition{};
+		bool hasPosition = false;
+		uint64_t frame = 0;
+	};
+	std::unordered_map<RE::FormID, ActorMud> actorMud;
+	mutable std::mutex actorMudLock;
+	std::unordered_map<RE::FormID, float4> publishedMud;
+	void UpdateActorMud(const std::vector<RE::ActorPtr>& a_actors, float a_deltaTime);
 	uint32_t snowHeightActors = 0;
 	float playerSnowHeight = 0.0f;
 	std::unordered_map<RE::FormID, ActorSink> actorSinks;

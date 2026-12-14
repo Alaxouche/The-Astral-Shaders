@@ -30,7 +30,7 @@ public:
 		float BilinearThreshold = 0.02f;
 		float ShadowContrast = 1.0f;
 		uint Enable = 1;
-		uint SampleCount = 1;
+		uint SampleCount = 2;
 		float MaxRayLength = 24.0f;
 		uint FilterShadowMask = 1;
 		uint Denoise = 1;

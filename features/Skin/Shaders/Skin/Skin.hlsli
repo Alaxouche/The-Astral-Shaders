@@ -3,9 +3,11 @@
 
 #include "Common/BRDF.hlsli"
 #include "Common/Color.hlsli"
+#include "Common/ColorManagement.hlsli"
 #include "Common/LightDisk.hlsli"
 #include "Common/LightingCommon.hlsli"
 #include "Common/Math.hlsli"
+#include "Common/Random.hlsli"
 #include "Common/Shading.hlsli"
 #include "Common/SharedData.hlsli"
 
@@ -26,6 +28,9 @@ namespace Skin
 		SharedData::SkinData skinPerGeometryProfile;
 		float4 skinFlowParams;
 		float4 skinFlowLook;
+		float4 skinMud;         // x coverage, y mud line above the feet, z wetness of the mud, w feet height (absolute world z)
+		float4 skinGrime;       // x travel grime 0-1, y feet height (absolute world z)
+		float4 skinGearParams;  // x darkening, y gloss, z patch noise scale, w enabled (Advanced Skin gear wetness)
 	};
 
 	SharedData::SkinData GetSkinData()
@@ -206,9 +211,11 @@ namespace Skin
 		float film = 0;
 		float trail = 0;
 		float weights = 0;
-		[unroll] for (int y = -2; y <= 2; ++y)
+		// Loops, not unrolled: 25 inlined copies of the bead test were a fifth of the Lighting pixel shader at
+		// D3DCOMPILE_SKIP_OPTIMIZATION and of its compile time. The body only Loads, so no gradient forces an unroll.
+		[loop] for (int y = -2; y <= 2; ++y)
 		{
-			[unroll] for (int x = -2; x <= 2; ++x)
+			[loop] for (int x = -2; x <= 2; ++x)
 			{
 				const int2 id = base + int2(x, y);
 				if (any(id < 0) || any(id > hi))
@@ -575,6 +582,57 @@ namespace Skin
 			sweat_intensity = sweat_intensity * saturate(0.99f - (strength - 0.8f) * 5.0f) + (strength - 0.8f) * 5.0f;
 		}
 		return pow(sweat_intensity, 0.1f);
+	}
+#endif
+
+#if defined(PSHADER)
+	/**
+	 * @brief Mud caked on an actor's boots and legs, 0 to 1 (Astral fork, simulated by SnowDeformation).
+	 * @param z Absolute world height of the pixel.
+	 * @param modelPosition Model-space position, so the splatter rides with the mesh.
+	 */
+	float GetMud(float z, float3 modelPosition)
+	{
+		[branch] if (skinMud.x <= 0.0)
+			return 0.0;
+		const float height = z - skinMud.w;
+		const float splatter = Random::perlinNoise(modelPosition * 0.35) * 0.5 + 0.5;
+		const float mudLine = skinMud.y * lerp(0.7, 1.15, splatter);
+		const float below = 1.0 - smoothstep(mudLine - 3.0, mudLine + 1.0, height);
+		// Solid near the feet, breaking into blotches toward the line
+		const float depth = 1.0 - saturate(height / max(skinMud.y, 1.0));
+		const float blotches = smoothstep(0.3, 0.6, splatter + depth * 0.6);
+		// Above the line, flung drops build up on whatever is worn there (trousers, robe hems, greaves): sparse
+		// specks up to 2.5 lines high, thinning with height and filling in as the mud amount grows.
+		const float splashTop = skinMud.y * 2.5;
+		const float splashHeight = saturate((height - mudLine) / max(splashTop - mudLine, 1.0));
+		const float specks = Random::perlinNoise(modelPosition * 0.6 + 31.7) * 0.5 + 0.5;
+		const float splash = smoothstep(0.78 - 0.18 * skinMud.x, 0.86 - 0.18 * skinMud.x, specks + 0.25 * (1.0 - splashHeight)) * (1.0 - splashHeight) * step(mudLine, height);
+		return saturate(skinMud.x * max(below * blotches, splash * 0.85));
+	}
+
+	/**
+	 * @brief Travel grime on the player and followers, 0 to 1: road dust and dirt worked into skin and clothes.
+	 * Patchy at every height, heaviest from the knees down, where the road throws it up.
+	 * @param z Absolute world height of the pixel.
+	 * @param modelPosition Model-space position, so the patches ride with the mesh.
+	 */
+	float GetGrime(float z, float3 modelPosition)
+	{
+		[branch] if (skinGrime.x <= 0.0)
+			return 0.0;
+		const float height = saturate((z - skinGrime.y) / 150.0);
+		const float patches = Random::perlinNoise(modelPosition * 0.12 + 7.3) * 0.5 + 0.5;
+		const float fine = Random::perlinNoise(modelPosition * 0.9 + 3.1) * 0.5 + 0.5;
+		const float shape = saturate(patches * 0.75 + fine * 0.25 + (1.0 - height) * 0.35);
+		const float threshold = 1.0 - skinGrime.x;
+		return smoothstep(threshold * 0.9, threshold * 0.9 + 0.35, shape) * lerp(1.0, 0.55, height) * skinGrime.x;
+	}
+
+	/** @brief Mud albedo in the working space: dark when fresh, lighter and dusty as it dries. */
+	float3 MudAlbedo()
+	{
+		return Color::Albedo(ColorManagement::DiffuseToWorking(lerp(float3(0.30, 0.24, 0.18), float3(0.13, 0.10, 0.07), skinMud.z)));
 	}
 #endif
 

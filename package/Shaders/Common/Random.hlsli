@@ -343,44 +343,22 @@ namespace Random
 	}
 
 	// https://www.shadertoy.com/view/slB3z3
+	// Ken Perlin's 12 cube-edge gradients, four of them repeated to fill 16 entries.
+	static const float3 PerlinGradients[16] = {
+		float3(1, 1, 0), float3(-1, 1, 0), float3(1, -1, 0), float3(-1, -1, 0),
+		float3(1, 0, 1), float3(-1, 0, 1), float3(1, 0, -1), float3(-1, 0, -1),
+		float3(0, 1, 1), float3(0, -1, 1), float3(0, 1, -1), float3(0, -1, -1),
+		float3(1, 1, 0), float3(-1, 1, 0), float3(0, -1, 1), float3(0, -1, -1)
+	};
+
+	/**
+	 * Gradient picked by the hash's last four bits. A table lookup compiles to one immediate-constant-buffer read;
+	 * the equivalent 16-case switch is expanded in full at every call under D3DCOMPILE_SKIP_OPTIMIZATION, which made
+	 * perlinNoise (8 calls) the largest block of the Lighting pixel shader and of its compile time.
+	 */
 	float3 perlinGradient(uint hash)
 	{
-		switch (hash & 15u) {  // look at the last four bits to pick a gradient direction
-		case 0:
-			return float3(1, 1, 0);
-		case 1:
-			return float3(-1, 1, 0);
-		case 2:
-			return float3(1, -1, 0);
-		case 3:
-			return float3(-1, -1, 0);
-		case 4:
-			return float3(1, 0, 1);
-		case 5:
-			return float3(-1, 0, 1);
-		case 6:
-			return float3(1, 0, -1);
-		case 7:
-			return float3(-1, 0, -1);
-		case 8:
-			return float3(0, 1, 1);
-		case 9:
-			return float3(0, -1, 1);
-		case 10:
-			return float3(0, 1, -1);
-		case 11:
-			return float3(0, -1, -1);
-		case 12:
-			return float3(1, 1, 0);
-		case 13:
-			return float3(-1, 1, 0);
-		case 14:
-			return float3(0, -1, 1);
-		case 15:
-			return float3(0, -1, -1);
-		default:
-			return float3(0, 0, 0);  // Should never reach here
-		}
+		return PerlinGradients[hash & 15u];
 	}
 
 	// range: -1 to 1
@@ -389,19 +367,19 @@ namespace Random
 		float3 i_f = floor(position);
 		float3 f = position - i_f;
 		uint3 i = asuint(int3(i_f));
-		float value1 = dot(perlinGradient(murmur3(i, seed)), f);
-		float value2 = dot(perlinGradient(murmur3((i + uint3(1, 0, 0)), seed)), f - float3(1, 0, 0));
-		float value3 = dot(perlinGradient(murmur3((i + uint3(0, 1, 0)), seed)), f - float3(0, 1, 0));
-		float value4 = dot(perlinGradient(murmur3((i + uint3(1, 1, 0)), seed)), f - float3(1, 1, 0));
-		float value5 = dot(perlinGradient(murmur3((i + uint3(0, 0, 1)), seed)), f - float3(0, 0, 1));
-		float value6 = dot(perlinGradient(murmur3((i + uint3(1, 0, 1)), seed)), f - float3(1, 0, 1));
-		float value7 = dot(perlinGradient(murmur3((i + uint3(0, 1, 1)), seed)), f - float3(0, 1, 1));
-		float value8 = dot(perlinGradient(murmur3((i + uint3(1, 1, 1)), seed)), f - float3(1, 1, 1));
+		// One loop over the eight cell corners (corner bits x, y, z). Left without an attribute on purpose: the
+		// optimizer unrolls it, while D3DCOMPILE_SKIP_OPTIMIZATION (the Lighting pixel shader at runtime) keeps one
+		// copy of murmur3 instead of eight inlined per call, a large share of that shader's compile time.
+		float values[8];
+		for (uint corner = 0; corner < 8; corner++) {
+			const uint3 offset = uint3(corner & 1u, (corner >> 1) & 1u, corner >> 2);
+			values[corner] = dot(perlinGradient(murmur3(i + offset, seed)), f - float3(offset));
+		}
 
 		float3 u = f * f * (3.0 - 2.0 * f);  // wetness specific
 		return lerp(
-			lerp(lerp(value1, value2, u.x), lerp(value3, value4, f.x), u.y),
-			lerp(lerp(value5, value6, u.x), lerp(value7, value8, f.x), u.y),
+			lerp(lerp(values[0], values[1], u.x), lerp(values[2], values[3], f.x), u.y),
+			lerp(lerp(values[4], values[5], u.x), lerp(values[6], values[7], f.x), u.y),
 			u.z);
 	}
 

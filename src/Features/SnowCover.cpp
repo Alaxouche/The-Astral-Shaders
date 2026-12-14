@@ -10,6 +10,7 @@
 #include "Utils/Serialize.h"
 #include "Utils/UI.h"
 #include "Utils/Game.h"
+#include "Utils/StepTimer.h"
 
 #define I18N_KEY_PREFIX "feature.snow_cover."
 
@@ -142,6 +143,7 @@ void SnowCover::PostPostLoad()
 {
 	Hooks::Install();
 	ice.PostPostLoad();
+	shake.PostPostLoad();
 }
 
 SnowCover::PerFrame SnowCover::GetCommonBufferData(bool inWorld)
@@ -188,6 +190,7 @@ void SnowCover::UpdateFrame()
 	perFrame.wsettings = wsettings;
 	perFrame.wsettings.EnableSnowCover = wsettings.EnableSnowCover && texturesLoaded;
 	UpdateFireMelt();
+	shake.CopyGPUData(perFrame.shake);
 	UpdateSurvival();
 	UpdateGroundSnowRevision();
 	if (wsettings.EnableSnowCover && texturesLoaded) {
@@ -762,8 +765,11 @@ void SnowCover::ValidateSettings()
 
 void SnowCover::Prepass()
 {
+	Util::StepTimer stepTimer("SnowCover::Prepass");
 	BindSnow();
+	stepTimer.Mark("bind snow");
 	ice.Prepass();
+	stepTimer.Mark("ice");
 }
 
 void SnowCover::BindSnow()
@@ -790,6 +796,7 @@ void SnowCover::LoadSettings(json& o_json)
 	fireMeltSettings.Strength = o_json.value("FireMeltStrength", defaults.Strength);
 	survivalEnabled = o_json.value("SurvivalEnabled", true);
 	ice.LoadSettings(o_json.value("Ice", json::object()));
+	shake.LoadSettings(o_json.value("Shake", json::object()));
 	ValidateSettings();
 	if (!resourcesReady) {
 		active.store(settings.Enable != 0, std::memory_order_relaxed);
@@ -804,6 +811,7 @@ void SnowCover::SaveSettings(json& o_json)
 	o_json["FireMeltStrength"] = fireMeltSettings.Strength;
 	o_json["SurvivalEnabled"] = survivalEnabled;
 	ice.SaveSettings(o_json["Ice"]);
+	shake.SaveSettings(o_json["Shake"]);
 }
 
 void SnowCover::RestoreDefaultSettings()
@@ -814,6 +822,7 @@ void SnowCover::RestoreDefaultSettings()
 	SummerHeightOffset = DEFAULT_SUMMER_SNOW_ALTITUDE;
 	WinterHeightOffset = DEFAULT_WINTER_SNOW_ALTITUDE;
 	ice.RestoreDefaultSettings();
+	shake.RestoreDefaultSettings();
 	if (!resourcesReady) {
 		active.store(false, std::memory_order_relaxed);
 	}
@@ -1153,9 +1162,20 @@ void SnowCover::UpdateGrassPassFlags(const float* a_lo, const float* a_hi, float
 	descriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::SnowInactive);
 }
 
+void SnowCover::UpdateShake()
+{
+	const bool covering = active.load(std::memory_order_relaxed) && wsettings.EnableSnowCover && texturesLoaded && !globals::state->isLoadingMenuOpen;
+	float snowing = 0.0f;
+	if (auto* sky = globals::game::sky; covering && sky && sky->currentWeather && sky->currentWeather->data.flags.any(RE::TESWeather::WeatherDataFlag::kSnow)) {
+		snowing = 1.0f;
+	}
+	shake.UpdateMain(*this, covering, snowing);
+}
+
 void SnowCover::DataLoaded()
 {
 	ice.DataLoaded();
+	shake.DataLoaded();
 	if (auto* events = RE::ScriptEventSourceHolder::GetSingleton()) {
 		events->AddEventSink<RE::TESCellFullyLoadedEvent>(this);
 	}

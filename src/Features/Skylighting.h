@@ -56,8 +56,8 @@ public:
 		float MinDiffuseVisibility = 0.1f;
 		float MinSpecularVisibility = 0.1f;
 		float OcclusionUpdateInterval = 33.f;
-		float OcclusionDistanceCulling = 0.f;
-		float OcclusionMinRadius = kEngineMinOccluderRadius;
+		float OcclusionDistanceCulling = 0.5f;  // far occluders must grow up to 128 units larger: fewer CPU draws
+		float OcclusionMinRadius = 64.f;        // sub-64-unit clutter barely shades the sky and costs a draw each
 	} settings;
 
 	struct SkylightingCB
@@ -116,6 +116,8 @@ public:
 
 	// cached variables
 	bool queuedResetSkylighting = true;
+	uint32_t interiorFrames = 0;
+	static constexpr uint32_t kReleaseInteriorFrames = 60;
 	bool inOcclusion = false;
 	RE::NiPoint3 occlusionEyePosition;
 	// World height of the probe grid's bottom layer, from the snapped grid origin.
@@ -135,6 +137,8 @@ public:
 	uint32_t zenithFreshUntil = 0;
 
 	static constexpr uint OcclusionConvergenceFrames = 64;
+	/** @brief Fewest frames between two occlusion renders, so a frame slower than OcclusionUpdateInterval does not redraw it every frame. */
+	static constexpr uint32_t OcclusionMinFrameGap = 2;
 	float3 lastOccCell = { 0, 0, 0 };
 	bool haveLastOccCell = false;
 	uint occlusionConvergedFrames = 0;
@@ -144,9 +148,16 @@ public:
 
 	/** @brief Clears the accumulation frames array to force a full rebuild of skylighting probes. */
 	void ResetSkylighting();
+	/// Creates the probe volumes when missing and queues a rebuild.
+	void EnsureProbeVolumes();
+	/// Frees the probe volumes; nothing samples them inside an interior cell.
+	void ReleaseProbeVolumes();
+	/// Binds the probe volumes and zenith map to the pixel shader slots.
+	void BindProbeVolumes();
 	void CaptureShadowCascadeSRV();
 
 	std::chrono::steady_clock::time_point lastUpdateTimer = std::chrono::steady_clock::now();
+	uint32_t lastOcclusionFrame = 0;  // State::frameCount of the last occlusion render
 
 	//////////////////////////////////////////////////////////////////////////////////
 

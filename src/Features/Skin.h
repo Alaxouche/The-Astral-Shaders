@@ -10,6 +10,7 @@
 #include "Skin/Runtime/Textures.h"
 #include "SkinFlowBridge.h"
 
+#include <future>
 #include <mutex>
 
 struct Skin : Feature
@@ -75,6 +76,14 @@ struct Skin : Feature
 		float StartSweat = 0.75f;
 		float FullSweat = 0.15f;
 		float4 WetParams{ 512.0f, 0.7f, 10.0f, 4.0f };
+		/// Travel grime on the player and followers: strength (0 off) and in-game days to build up fully.
+		float TravelGrime = 1.0f;
+		float GrimeDays = 3.0f;
+		bool GearWetness = true;      ///< Clothing, armour and hair soak in rain and water, then dry.
+		float GearSoakTime = 30.0f;   ///< Seconds of steady rain until gear is soaked.
+		float GearDryTime = 120.0f;   ///< Seconds soaked gear takes to dry.
+		float GearDarkening = 1.5f;   ///< How much soaked gear darkens.
+		float GearGloss = 0.55f;      ///< Sheen of the water film on soaked gear.
 		/// Mod folder that receives material files saved by the editor; empty means the game's Data folder.
 		std::string MaterialOutputFolder;
 	} settings;
@@ -97,9 +106,12 @@ struct Skin : Feature
 		SkinData profile;
 		float4 skinFlowParams;
 		float4 skinFlowLook;
+		float4 skinMud;     ///< SnowDeformation::GetActorMud of the owning actor
+		float4 skinGrime;   ///< x travel grime 0-1, y feet height (absolute world z)
+		float4 gearParams;  ///< Darkening, gloss, patch noise scale, enabled.
 	};
 	static_assert(sizeof(SkinData) == 128);
-	static_assert(sizeof(PerGeometryData) == 192);
+	static_assert(sizeof(PerGeometryData) == 240);
 	SkinData GetCommonBufferData();
 
 	enum class Layer
@@ -120,6 +132,7 @@ private:
 	struct TextureEntry
 	{
 		SkinTextures::Resource resource;
+		std::shared_future<SkinTextures::Resource> loading;  // read and created on a worker thread, collected by Prepass
 		bool prepared = false;
 	};
 	struct GeometryEntry
@@ -153,7 +166,25 @@ private:
 		float4 output{ 0, 0, 0, 0 };
 		float externalSweat = 0.0f;
 		float externalWet = 0.0f;
+		float4 mud{ 0, 0, 0, 0 };
+		float4 grime{ 0, 0, 0, 0 };
 		uint32_t frameCount = 0;
+		float4 gearOutput{ 0, 0, 0, 0 };
+		double clock = 0.0;
+		float soak = 0.0f;
+		float gearWater = 0.0f;
+		float gearDepth = 0.0f;
+		float skyTimer = 0.0f;
+		bool openSky = false;
+		bool skyKnown = false;
+	};
+	struct GearWeather
+	{
+		uint32_t frame = UINT32_MAX;
+		uint32_t picks = 0;
+		float rain = 0.0f;
+		float wetness = 0.0f;
+		double clock = 0.0;
 	};
 	struct Editor
 	{
@@ -218,6 +249,7 @@ private:
 	std::unordered_map<std::string, bool> conventionResources;
 	static constexpr std::array<std::string_view, 2> ConventionSuffixes{ "_rfaos.dds", "_wet.dds" };
 	std::unordered_map<uint32_t, ActorWetnessCacheEntry> actorWetnessMap;
+	GearWeather gearWeather;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, SkinMaterials::TextureCount> pendingViews;
 	ID3D11ShaderResourceView* pendingSubsurface = nullptr;
 	winrt::com_ptr<ID3D11SamplerState> detailSampler;
@@ -296,7 +328,21 @@ private:
 	void DrawEditorDialogs();
 	void DrawGlobalSettings();
 	float GetWaterHeight(const RE::TESObjectREFR* a_ref, const RE::NiPoint3& a_pos);
-	float4 GetWetness(RE::BSGeometry* a_geometry);
+	/** @brief The owning actor's wetness for the per-geometry buffer; also leaves its mud in lastMud. */
+	float4 GetWetness(RE::BSGeometry* a_geometry, bool a_gear = false);
+	void UpdateGearWetness(RE::Actor* a_actor, ActorWetnessCacheEntry& a_entry, bool a_inWater, float a_depth, float a_positionZ);
+	float4 lastMud{ 0, 0, 0, 0 };
+	/** @brief Travel grime of the actor GetWetness last resolved, for the per-geometry buffer. */
+	float4 lastGrime{ 0, 0, 0, 0 };
+	/** Travel grime per player or follower: builds with game time spent outdoors, washed by water and rain. */
+	struct ActorGrime
+	{
+		float amount = 0.0f;
+		float lastGameDays = -1.0f;
+		uint32_t frame = 0;
+	};
+	std::unordered_map<RE::FormID, ActorGrime> actorGrime;
+	float UpdateGrime(RE::Character* a_actor, float a_mud, float a_waterDepth);
 	struct Hooks
 	{
 		struct SetupGeometry

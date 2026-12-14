@@ -49,6 +49,12 @@ struct HeatHaze : Feature
 
 	void Render(RE::BSShaderAccumulator* a_accumulator);
 	float GetNearestFireDistance() const;
+	/**
+	 * @brief The fires nearest a point, nearest first, from the last scan (empty while Heat Haze is off).
+	 * @param a_out Receives xyz absolute centre and w radius for each fire.
+	 * @return Number of fires written, at most a_max.
+	 */
+	uint32_t GetNearestFires(const RE::NiPoint3& a_position, float a_range, float4* a_out, uint32_t a_max) const;
 
 private:
 	struct Fire

@@ -1,5 +1,6 @@
 #include "MainThreadSampler.h"
 
+#include "Feature.h"
 #include "Globals.h"
 #include "Profiler.h"
 #include "State.h"
@@ -16,6 +17,9 @@
 #include <unordered_map>
 
 #include <psapi.h>
+
+#include <DbgHelp.h>
+#pragma comment(lib, "dbghelp.lib")
 
 namespace MainThreadSampler
 {
@@ -53,6 +57,7 @@ namespace MainThreadSampler
 		Counts csInclusive;
 		Counts csSelf;
 		Counts engineSelf;
+		Counts featureSelf;
 
 		/** @brief C runtime modules: time in them belongs to the function that called them. */
 		bool IsRuntimeModule(const std::string& a_name)
@@ -180,6 +185,130 @@ namespace MainThreadSampler
 			return std::prev(it)->id;
 		}
 
+		/**
+		 * In-game names for CommunityShaders.dll functions, read from the PDB next to the DLL with DbgHelp.
+		 * DbgHelp is single threaded: only the sampler thread calls it, under its own handle, and the PDB is
+		 * released after a minute without sampling. Each function also gets the feature that owns it, from the
+		 * source file it is defined in (src/Features/<Feature>...); code outside src/Features counts as "Core".
+		 */
+		struct Symbol
+		{
+			std::string name;     ///< Undecorated name, or empty without a PDB.
+			std::string feature;  ///< Owning feature's short name, "Core", or empty without a PDB.
+		};
+		std::unordered_map<uintptr_t, Symbol> symbols;  // by function RVA; sampler thread only
+		int symbolsDummy = 0;
+		const HANDLE symbolHandle = reinterpret_cast<HANDLE>(&symbolsDummy);  // unique, not the process handle
+		bool symbolsReady = false;
+		bool symbolsFailed = false;
+		std::chrono::steady_clock::time_point lastSymbolUse;
+		constexpr auto kSymbolIdleRelease = std::chrono::seconds(60);
+
+		bool LoadSymbols(uintptr_t a_selfBase)
+		{
+			if (symbolsReady)
+				return true;
+			if (symbolsFailed)
+				return false;
+			symbolsFailed = true;  // until proven otherwise
+			wchar_t path[MAX_PATH]{};
+			if (!GetModuleFileNameW(reinterpret_cast<HMODULE>(a_selfBase), path, MAX_PATH))
+				return false;
+			MODULEINFO info{};
+			if (!K32GetModuleInformation(GetCurrentProcess(), reinterpret_cast<HMODULE>(a_selfBase), &info, sizeof(info)))
+				return false;
+			const auto directory = std::filesystem::path(path).parent_path();
+			SymSetOptions(SymGetOptions() | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS);
+			if (!SymInitializeW(symbolHandle, directory.c_str(), FALSE)) {
+				logger::info("[MainThreadSampler] DbgHelp unavailable ({}); functions stay as RVAs", GetLastError());
+				return false;
+			}
+			if (!SymLoadModuleExW(symbolHandle, nullptr, path, nullptr, a_selfBase, info.SizeOfImage, nullptr, 0)) {
+				logger::info("[MainThreadSampler] cannot load CommunityShaders.dll symbols ({}); functions stay as RVAs", GetLastError());
+				SymCleanup(symbolHandle);
+				return false;
+			}
+			IMAGEHLP_MODULEW64 module{};
+			module.SizeOfStruct = sizeof(module);
+			SymGetModuleInfoW64(symbolHandle, a_selfBase, &module);
+			symbolsFailed = false;
+			symbolsReady = true;
+			lastSymbolUse = std::chrono::steady_clock::now();
+			logger::info("[MainThreadSampler] symbols loaded from {}", std::filesystem::path(module.LoadedPdbName).filename().string());
+			return true;
+		}
+
+		void ReleaseSymbols()
+		{
+			if (!symbolsReady)
+				return;
+			SymCleanup(symbolHandle);
+			symbolsReady = false;
+		}
+
+		/** @brief Feature short name for a source file, "Core" outside src/Features. */
+		std::string FeatureOfFile(std::string_view a_file)
+		{
+			std::string lower(a_file);
+			std::ranges::transform(lower, lower.begin(), [](char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+			constexpr std::string_view kFeatures = "\\src\\features\\";
+			const auto at = lower.rfind(kFeatures);
+			if (at == std::string::npos)
+				return "Core";
+			std::string component = lower.substr(at + kFeatures.size());
+			component = component.substr(0, component.find_first_of("\\."));
+			if (component == "ibl")
+				component = "imagebasedlighting";
+
+			// Exact short name, else the longest short name the file name starts with (InteriorSunOpenings -> InteriorSun)
+			std::string best;
+			for (auto* feature : Feature::GetFeatureList()) {
+				const auto shortName = feature->GetShortName();
+				std::string key(shortName);
+				std::ranges::transform(key, key.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+				if (key == component)
+					return shortName;
+				if (component.starts_with(key) && key.size() > best.size())
+					best = shortName;
+			}
+			return best.empty() ? std::string("Core") : best;
+		}
+
+		/** @brief Name and feature of a CommunityShaders.dll function; resolved once per RVA. Sampler thread only. */
+		const Symbol& Resolve(uintptr_t a_selfBase, uintptr_t a_rva)
+		{
+			auto [it, inserted] = symbols.try_emplace(a_rva);
+			if (!inserted || !LoadSymbols(a_selfBase))
+				return it->second;
+			lastSymbolUse = std::chrono::steady_clock::now();
+
+			const DWORD64 address = a_selfBase + a_rva;
+			alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 512]{};
+			auto* info = reinterpret_cast<SYMBOL_INFO*>(buffer);
+			info->SizeOfStruct = sizeof(SYMBOL_INFO);
+			info->MaxNameLen = 512;
+			DWORD64 displacement = 0;
+			if (SymFromAddr(symbolHandle, address, &displacement, info)) {
+				std::string name(info->Name, info->NameLen);
+				constexpr std::string_view kAnonymous = "`anonymous namespace'::";
+				for (auto pos = name.find(kAnonymous); pos != std::string::npos; pos = name.find(kAnonymous))
+					name.erase(pos, kAnonymous.size());
+				it->second.name = std::move(name);
+			}
+			IMAGEHLP_LINE64 line{};
+			line.SizeOfStruct = sizeof(line);
+			DWORD lineDisplacement = 0;
+			if (SymGetLineFromAddr64(symbolHandle, address, &lineDisplacement, &line) && line.FileName)
+				it->second.feature = FeatureOfFile(line.FileName);
+			return it->second;
+		}
+
+		/** @brief Row key of a CommunityShaders.dll function: its RVA, then its name when the PDB has it. */
+		std::string CsKey(std::string_view a_tag, uintptr_t a_rva, const Symbol& a_symbol)
+		{
+			return a_symbol.name.empty() ? std::format("{}CS+0x{:X}", a_tag, a_rva) : std::format("{}CS+0x{:X} {}", a_tag, a_rva, a_symbol.name);
+		}
+
 		// Accumulation window: opened when the profiler becomes active or on Reset(), never decayed
 		std::chrono::steady_clock::time_point windowStart;
 		uint32_t windowStartFrame = 0;
@@ -195,7 +324,7 @@ namespace MainThreadSampler
 		{
 			total = 0.0;
 			render = 0.0;
-			for (auto* counts : { &phases, &leafModules, &stackModules, &engineFunctions, &engineInclusive, &csFunctions, &csInclusive, &csSelf, &engineSelf })
+			for (auto* counts : { &phases, &leafModules, &stackModules, &engineFunctions, &engineInclusive, &csFunctions, &csInclusive, &csSelf, &engineSelf, &featureSelf })
 				counts->clear();
 			windowStart = std::chrono::steady_clock::now();
 			windowStartFrame = CurrentFrame();
@@ -236,6 +365,8 @@ namespace MainThreadSampler
 						std::lock_guard guard(lock);
 						windowOpen = false;
 					}
+					if (symbolsReady && std::chrono::steady_clock::now() - lastSymbolUse > kSymbolIdleRelease)
+						ReleaseSymbols();
 					Sleep(100);
 					continue;
 				}
@@ -325,10 +456,17 @@ namespace MainThreadSampler
 					}
 				}
 
+				// Names resolved before the lock: a new function can wait on the PDB
+				std::array<const Symbol*, kMaxFrames> csSymbols{};
+				for (size_t i = 0; i < count; ++i) {
+					if (csStarts[i])
+						csSymbols[i] = &Resolve(selfBase, csStarts[i]);
+				}
+
 				std::string csInnermost;
 				for (size_t i = 0; i < count; ++i) {
 					if (csStarts[i]) {
-						csInnermost = std::format("CS+0x{:X}", csStarts[i]);
+						csInnermost = CsKey("", csStarts[i], *csSymbols[i]);
 						break;
 					}
 				}
@@ -351,9 +489,11 @@ namespace MainThreadSampler
 				if (!csInnermost.empty())
 					csFunctions[tag + csInnermost] += 1.0;
 				if (selfFrame < count) {
-					if (csStarts[selfFrame])
-						csSelf[std::format("{}CS+0x{:X}", tag, csStarts[selfFrame])] += 1.0;
-					else if (frameIds[selfFrame])
+					if (csStarts[selfFrame]) {
+						csSelf[CsKey(tag, csStarts[selfFrame], *csSymbols[selfFrame])] += 1.0;
+						if (!csSymbols[selfFrame]->feature.empty())
+							featureSelf[csSymbols[selfFrame]->feature] += 1.0;
+					} else if (frameIds[selfFrame])
 						engineSelf[std::format("{}ID {}", tag, frameIds[selfFrame])] += 1.0;
 				}
 				// Inclusive: each engine ID and CS function once per sample, however deep the recursion
@@ -367,7 +507,7 @@ namespace MainThreadSampler
 					if (frameIds[i])
 						engineInclusive[std::format("{}ID {}", tag, frameIds[i])] += 1.0;
 					else
-						csInclusive[std::format("{}CS+0x{:X}", tag, csStarts[i])] += 1.0;
+						csInclusive[CsKey(tag, csStarts[i], *csSymbols[i])] += 1.0;
 				}
 				std::array<const ModuleRange*, kMaxFrames> seen{};
 				size_t seenCount = 0;
@@ -428,6 +568,23 @@ namespace MainThreadSampler
 		report.csInclusive = Top(csInclusive, a_top);
 		report.csSelf = Top(csSelf, a_top);
 		report.engineSelf = Top(engineSelf, a_top);
+		report.featureSelf = Top(featureSelf, a_top);
 		return report;
+	}
+
+	std::unordered_map<std::string, double> FeatureSelfMs()
+	{
+		std::lock_guard guard(lock);
+		std::unordered_map<std::string, double> result;
+		if (!windowOpen || total < 1.0)
+			return result;
+		const uint32_t frames = CurrentFrame() - windowStartFrame;
+		if (!frames)
+			return result;
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - windowStart).count();
+		const double frameMs = seconds * 1000.0 / frames;
+		for (const auto& [feature, samples] : featureSelf)
+			result.emplace(feature, samples / total * frameMs);
+		return result;
 	}
 }

@@ -272,7 +272,8 @@ VS_OUTPUT main(VS_INPUT input)
 #		else
 	const float3 furNormal = input.Normal.xyz * 2.0 - 1.0;
 #		endif
-	const float3 furOffset = furNormal * (FurShells::Length * FurShells::GetWetLength(GetFurWet()) * furShell);
+	// Snow mode lifts in world space below, after the World transform.
+	const float3 furOffset = FurShells::SnowMode > 0.0 ? 0.0.xxx : furNormal * (FurShells::Length * FurShells::GetWetLength(GetFurWet()) * furShell);
 	inputPosition.xyz += furOffset;
 	previousInputPosition.xyz += furOffset;
 #	endif
@@ -357,11 +358,15 @@ VS_OUTPUT main(VS_INPUT input)
 	float3 furTouchDebug;
 	const float3 furTouch = FurShells::GetTouchDisplacement(worldPosition.xyz + FurShells::TouchEye[0].xyz, furWorldNormal, furShell, FurShells::Length * furWetLength, furTouchDebug);
 	const float3 furBend = FurShells::LimitBend(FurShells::GetWindDisplacement(furWorldNormal, furShell) + FurShells::GetInertiaDisplacement(furShell, GetFurWet()), furShell, furWetLength, furWorldScale);
-	const float3 furDisplacement = float3(0.0, 0.0, -furDroop) + furBend + furTouch;
+	// Roof snow slabs (snow mode) rise straight up; the touch debug interpolator carries the sky facing to the PS there.
+	const float furSnowLift = FurShells::GetSnowLift(furWorldNormal, furShell);
+	if (FurShells::SnowMode > 0.0)
+		furTouchDebug = float3(FurShells::GetSnowFacing(furWorldNormal), 0.0, 0.0);
+	const float3 furDisplacement = float3(0.0, 0.0, furSnowLift - furDroop) + furBend + furTouch;
 	worldPosition.xyz += furDisplacement;
 	previousWorldPosition.xyz += furDisplacement;
 	float4 furRootViewPos = mul(modelView, furRootPosition);
-	viewPos -= furDroop * float4(ViewProj[0].z, ViewProj[1].z, ViewProj[2].z, ViewProj[3].z);
+	viewPos += (furSnowLift - furDroop) * float4(ViewProj[0].z, ViewProj[1].z, ViewProj[2].z, ViewProj[3].z);
 #		endif
 #	endif  // SKINNED
 
@@ -1390,7 +1395,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(FUR_SHELLS)
 	const float furMipScale = exp2(SharedData::MipBias);
-	float4 furSample = FurShells::TexShell.SampleGrad(SampColorSampler, FurShells::GetClumpedUv(uv, input.FurShell, GetFurWet()), ddx(uv) * furMipScale, ddy(uv) * furMipScale);
+	// Rain wets the whole coat; swimming and wading also soak the fur below the water line (Advanced Skin tracks it per actor).
+	float furWetPS = GetFurWet();
+#		if defined(CS_SKIN) && defined(SKINNED)
+	furWetPS = max(furWetPS, FurShells::GetWetFactor(Skin::GetWetness(input.WorldPosition.z + FrameBuffer::CameraPosAdjust.z, float3(0, 0, 1)).y, true));
+#		endif
+	if (FurShells::SnowMode > 0.0)
+		furWetPS = 0.0;
+	float4 furSample = FurShells::TexShell.SampleGrad(SampColorSampler, FurShells::GetClumpedUv(uv, input.FurShell, furWetPS), ddx(uv) * furMipScale, ddy(uv) * furMipScale);
 	bool furRootCovered = FurShells::IsRootCovered(input.FurRoot);
 #		if !defined(MODELSPACENORMALS)
 	float furFacing = abs(dot(tbnTr[2], viewDirection));
@@ -1400,7 +1412,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 	FurShells::Coverage furCoverage = FurShells::GetCoverage(FurShells::GetStrandAlpha(furSample), FurShells::GetThreshold(input.FurShell), uv);
 	furCoverage.Value *= FurShells::GetLayerWeight(input.FurShell);
-	if (input.FurShell > 0.0 && (furRootCovered || furCoverage.Value < screenNoise))
+	[branch] if (FurShells::SnowMode > 0.0)
+	{
+		// Snow mode has no shell texture: the slab is solid, Snow Cover trims it after the snow factor below.
+		furCoverage.Value = 1.0;
+		furCoverage.StrandOffset = 0.0;
+		if (input.FurShell > 0.0 && input.FurTouch.x <= 0.0)
+			discard;
+	}
+	else if (input.FurShell > 0.0 && (furRootCovered || furCoverage.Value < screenNoise))
 		discard;
 #	endif
 
@@ -2080,7 +2100,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float furFacing = abs(dot(normalize(mul(tbn, normal.xyz)), viewDirection));
 #		endif
 		furOcclusion = FurShells::GetDarkening(input.FurShell, furFacing);
-		baseColor.xyz *= furOcclusion * FurShells::GetWetDarkening(GetFurWet());
+		baseColor.xyz *= furOcclusion * FurShells::GetWetDarkening(furWetPS);
 	}
 	if (input.FurShell > 0.0 && FurShells::TouchDebug > 0.0) {
 		const float4 touchDebug = FurShells::GetTouchDebugColor(input.FurTouch);
@@ -2459,7 +2479,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif  // WORLD_MAP
 
 #	if defined(FUR_SHELLS)
-	if (input.FurShell > 0.0) {
+	if (input.FurShell > 0.0 && FurShells::SnowMode <= 0.0) {
 		worldNormal = FurShells::GetStrandNormal(worldNormal, input.WorldPosition.xyz, input.TexCoord0.xy, furCoverage.StrandOffset);
 		worldNormal = normalize(worldNormal - viewDirection * (min(dot(worldNormal, viewDirection), 0.0) - 1e-3));
 	}
@@ -3111,13 +3131,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		else
 		snowFactor = SnowCover::ApplySnow(material, snowNormal, disp, adjustedWorldPos, snowEnvironment, snowOcclusion, snowWaterDist, length(viewPosition.xyz), rooftopLift, snowBuried);
 #		endif
-#		if defined(MODELSPACENORMALS) && !defined(SKINNED)
-		float2 snowFactorGrad = float2(ddx_fine(snowFactor), ddy_fine(snowFactor));
-#		endif
 		if (snowFactor > 0) {
 #		if defined(MODELSPACENORMALS) && !defined(SKINNED)
-			float3 sd = FrameBuffer::ViewToWorld(-float3(snowFactorGrad, 0), false);
-			worldNormal = normalize(lerp(worldNormal, snowNormal, snowFactor * SnowCover::NormalBlendStrength) + sd);
+			float3 snowShadingNormal = normalize(ReorientNormal(normalize(worldNormal), snowNormal));
+			worldNormal = normalize(lerp(worldNormal, snowShadingNormal, snowFactor * SnowCover::NormalBlendStrength));
 #		elif defined(TREE_ANIM)
 			worldNormal = normalize(lerp(worldNormal, treeSnowNormal, snowFactor * SnowCover::NormalBlendStrength));
 #		else
@@ -3144,6 +3161,21 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 #	endif  // SNOW_COVER
 
+#	if defined(FUR_SHELLS)
+	// Roof snow slab: a shell survives where the snow here is deep enough to reach it. Thin snow at the edge of
+	// Snow Cover's mask keeps only the lower layers, and no snow drops the slab entirely.
+	[branch] if (input.FurShell > 0.0 && FurShells::SnowMode > 0.0)
+	{
+#		if defined(SNOW_COVER)
+		const float furSnowDepth = smoothstep(0.35, 0.9, snowFactor) * input.FurTouch.x * FurShells::GetSnowProfile(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz);
+		if (input.FurShell > furSnowDepth)
+			discard;
+#		else
+		discard;
+#		endif
+	}
+#	endif
+
 #	if defined(LANDSCAPE)
 	[branch] if (input.LandBlendWeights2.z > 0.0)
 	{
@@ -3162,6 +3194,105 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if !defined(TRUE_PBR)
 		material.Shininess *= lerp(1.0, 1.6, pressedWet);
 #		endif
+	}
+#	endif
+
+	// Surface weather (fork): autumn leaf litter, morning frost, moss and lichen on stone, spindrift on snow,
+	// see WetnessEffects/SurfaceWeather.hlsli
+#	if defined(WETNESS_EFFECTS) && !defined(SKINNED) && !defined(HAIR) && !defined(EYE)
+	[branch] if (inWorld && !SharedData::InInterior &&
+				 (SharedData::wetnessEffectsSettings.SurfaceFrost > 0.0 || SharedData::wetnessEffectsSettings.SurfaceLeafLitter > 0.0 ||
+					 SharedData::wetnessEffectsSettings.SurfaceMoss > 0.0 || SharedData::wetnessEffectsSettings.SurfaceLichen > 0.0 ||
+					 SharedData::wetnessEffectsSettings.SnowDrift > 0.0))
+	{
+#		if defined(SKYLIGHTING)
+		const float surfaceSky = saturate(SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1)));
+#		else
+		const float surfaceSky = 1.0;
+#		endif
+		const float3 surfacePositionWS = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
+		float surfaceUncovered = 1.0;
+#		if defined(SNOW_COVER)
+		surfaceUncovered = 1.0 - snowFactor;
+#		endif
+#		if defined(LANDSCAPE)
+		float3 leafAlbedo;
+		float leafCover = SurfaceWeather::LeafLitter(surfacePositionWS, worldNormal.xyz, surfaceSky, length(viewPosition.xyz), leafAlbedo) * surfaceUncovered;
+#			if defined(RAIN_RUNOFF_ACTIVE)
+		// running water carried the leaves off; standing water floats them away
+		[branch] if (leafCover > 0.0)
+			leafCover *= 1.0 - RainRunoff::SampleSwept(surfacePositionWS);
+#			endif
+		material.BaseColor = lerp(material.BaseColor, leafAlbedo, leafCover);
+		material.Roughness = lerp(material.Roughness, 0.75, leafCover);
+#		endif
+#		if !defined(LANDSCAPE)
+		// Seasons tags rock and old stone with its grass bit alone (grass statics carry the foliage bit as well)
+		const bool stoneSurface = (Permutation::ExtraShaderDescriptor & (Permutation::ExtraFlags::SeasonsFoliage | Permutation::ExtraFlags::SeasonsGrass)) == Permutation::ExtraFlags::SeasonsGrass;
+		[branch] if (stoneSurface && (SharedData::wetnessEffectsSettings.SurfaceMoss > 0.0 || SharedData::wetnessEffectsSettings.SurfaceLichen > 0.0))
+		{
+			float3 mossAlbedo, lichenAlbedo;
+			const float2 growth = SurfaceWeather::StoneGrowth(surfacePositionWS, worldNormal.xyz, surfaceSky, length(viewPosition.xyz), mossAlbedo, lichenAlbedo) * surfaceUncovered;
+			material.BaseColor = lerp(lerp(material.BaseColor, mossAlbedo, growth.x), lichenAlbedo, growth.y);
+			material.Roughness = lerp(material.Roughness, 0.9, growth.x);
+			material.Roughness = lerp(material.Roughness, 0.8, growth.y);
+#			if defined(TRUE_PBR)
+			material.Metallic *= 1.0 - max(growth.x, growth.y);
+#			endif
+		}
+#		endif
+		const float frostCover = SurfaceWeather::FrostCover(surfacePositionWS, worldNormal.xyz, surfaceSky) * surfaceUncovered;
+		material.BaseColor = lerp(material.BaseColor, SurfaceWeather::FrostAlbedo(), frostCover * 0.7);
+		material.Roughness = lerp(material.Roughness, 0.55, frostCover);
+#		if defined(SNOW_COVER)
+		// Spindrift brightens and mattes the snow it runs over
+		[branch] if (SharedData::wetnessEffectsSettings.SnowDrift > 0.0 && snowFactor > 0.3)
+		{
+			const float spindrift = SurfaceWeather::Spindrift(surfacePositionWS, worldNormal.xyz, length(viewPosition.xyz)) * smoothstep(0.3, 0.8, snowFactor);
+			material.BaseColor = lerp(material.BaseColor, min(material.BaseColor * 1.18, 1.0), spindrift);
+			material.Roughness = lerp(material.Roughness, 0.95, spindrift * 0.7);
+		}
+#		endif
+	}
+#	endif
+
+	// Interior surfaces (fork): dust in old ruins and soot above fires, see WetnessEffects/SurfaceWeather.hlsli
+#	if defined(WETNESS_EFFECTS) && !defined(SKINNED) && !defined(HAIR) && !defined(EYE)
+	[branch] if (inWorld && SharedData::InInterior && (SharedData::wetnessEffectsSettings.SurfaceDust > 0.0 || SharedData::wetnessEffectsSettings.FireCount > 0))
+	{
+		const float3 surfacePositionWS = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz;
+		const float dustCover = SurfaceWeather::DustCover(surfacePositionWS, worldNormal.xyz);
+		material.BaseColor = lerp(material.BaseColor, SurfaceWeather::DustAlbedo(), dustCover);
+		material.Roughness = lerp(material.Roughness, 0.95, dustCover);
+		const float sootCover = SurfaceWeather::SootCover(surfacePositionWS, worldNormal.xyz);
+		material.BaseColor *= 1.0 - sootCover * 0.8;
+		material.Roughness = lerp(material.Roughness, 0.9, sootCover);
+#		if defined(TRUE_PBR)
+		material.Metallic = lerp(material.Metallic, 0.0, max(dustCover, sootCover));
+#		endif
+	}
+#	endif
+
+	// Mud on actors (fork): boots and legs caked from mud and rain-soaked dirt, see Skin::GetMud
+#	if defined(CS_SKIN) && defined(SKINNED) && !defined(HAIR) && !defined(EYE)
+	{
+		// Travel grime first, so fresh mud covers it: dust darkens, greys and dulls, see Skin::GetGrime
+		const float grimeCover = Skin::GetGrime(input.WorldPosition.z + FrameBuffer::CameraPosAdjust.z, input.ModelPosition.xyz);
+		[branch] if (grimeCover > 0.0)
+		{
+			const float3 dusty = material.BaseColor * float3(0.72, 0.66, 0.58);
+			material.BaseColor = lerp(material.BaseColor, lerp(dusty, Color::RGBToLuminance(dusty).xxx, 0.3), grimeCover * 0.7);
+			material.Roughness = lerp(material.Roughness, max(material.Roughness, 0.8), grimeCover * 0.6);
+		}
+		const float mudCover = Skin::GetMud(input.WorldPosition.z + FrameBuffer::CameraPosAdjust.z, input.ModelPosition.xyz);
+		[branch] if (mudCover > 0.0)
+		{
+			material.BaseColor = lerp(material.BaseColor, Skin::MudAlbedo(), mudCover);
+			material.Roughness = lerp(material.Roughness, lerp(0.9, 0.4, Skin::skinMud.z), mudCover);
+#		if defined(TRUE_PBR)
+			material.Metallic = lerp(material.Metallic, 0.0, mudCover);
+#		endif
+		}
 	}
 #	endif
 
@@ -3269,6 +3400,21 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 	WetnessEffects::SurfaceWetnessState wetnessState = WetnessEffects::GetSurfaceWetnessState(input.WorldPosition.xyz, wetnessRipplePosition, wetnessPuddlePosition, wetnessBaseNormal, vertexNormal.xyz, waterHeight, wetnessOcclusion, nearFactor, rainWetnessOverride, rainWetnessAdd, enableWetnessPuddleEffects, enableWetnessRainFlowEffects, attachWetnessToModel, float2(0.0, 0.0), float2(0.5, 0.0), rainRunoff);
 
+	// Frozen puddles (fork): in the cold months standing water skins over with cracked, whitish ice and stops rippling
+	[branch] if (enableWetnessPuddleEffects && inWorld && !SharedData::InInterior && SharedData::wetnessEffectsSettings.PuddleIce > 0.0)
+	{
+		const float puddleMask = smoothstep(SharedData::wetnessEffectsSettings.PuddleMinWetness - 0.25, SharedData::wetnessEffectsSettings.PuddleMinWetness, wetnessState.glossinessSpecular);
+		const float freeze = puddleMask * SharedData::wetnessEffectsSettings.PuddleIce;
+		[branch] if (freeze > 0.0)
+		{
+			const float crack = SurfaceWeather::PuddleIceCracks(wetnessPuddlePosition);
+			wetnessState.normal = normalize(lerp(wetnessState.normal, vertexNormal.xyz, freeze));
+			wetnessState.rippleLens *= 1.0 - freeze;
+			wetnessState.roughness = lerp(wetnessState.roughness, lerp(0.12, 0.5, crack), freeze);
+			material.BaseColor = lerp(material.BaseColor, SurfaceWeather::FrostAlbedo(), freeze * (0.2 + 0.5 * crack));
+		}
+	}
+
 
 #		if defined(CS_SKIN_SHADING)
 	if (skinEnabled) {
@@ -3281,6 +3427,21 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (skinEnabled && (skinWetness > 0.0f)) {
 		wetnessState.glossinessSpecular = saturate(max(wetnessState.glossinessSpecular, skinWetness));
 		wetnessState.roughness = WetnessEffects::GetSurfaceWetnessRoughness(wetnessState.glossinessSpecular);
+	}
+#		endif
+
+#		if defined(CS_SKIN) && !defined(SKIN) && !defined(EYE)
+	[branch] if (Skin::skinGearParams.w > 0.0)
+	{
+		float gearSoak = saturate(Skin::GetWetness(input.WorldPosition.z + FrameBuffer::CameraPosAdjust.z, worldNormal.xyz).y);
+		[branch] if (gearSoak > 0.0)
+		{
+			float gearPatch = 0.7 * saturate(Random::perlinNoise(input.ModelPosition.xyz * Skin::skinGearParams.z) * 0.5 + 0.5);
+			gearSoak = smoothstep(gearPatch, gearPatch + 0.3, gearSoak);
+			wetnessState.glossinessAlbedo = max(wetnessState.glossinessAlbedo, gearSoak * Skin::skinGearParams.x);
+			wetnessState.glossinessSpecular = max(wetnessState.glossinessSpecular, gearSoak * Skin::skinGearParams.y);
+			wetnessState.roughness = WetnessEffects::GetSurfaceWetnessRoughness(wetnessState.glossinessSpecular);
+		}
 	}
 #		endif
 
@@ -3787,6 +3948,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			if defined(DEFERRED) && defined(LLF_CONTACT_SHADOWS)
 	float contactShadowStrengthScale = 0.0;
 	const uint contactShadowSteps = LightLimitFix::GetContactShadowSteps(viewPosition.z, contactShadowStrengthScale);
+	const float contactShadowBackground = Color::RGBToLuminance(dirLightColor) * saturate(dirLightAngle) * dirDetailedShadow + Color::RGBToLuminance(Color::Ambient(max(0, mul(DirectionalAmbient, float4(worldNormal.xyz, 1.0)))));
 #			endif
 
 	[loop] for (uint lightIndex = 0; lightIndex < totalLightCount; lightIndex++)
@@ -3851,10 +4013,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float lightAngle = dot(shadowGateNormal, normalizedLightDirection.xyz);
 
 #			if defined(DEFERRED) && defined(LLF_CONTACT_SHADOWS)
-		[branch] if (contactShadowSteps > 0 && shadowComponent > 0.0 && lightAngle > 0.0 && !(light.lightFlags & LightLimitFix::LightFlags::Simple))
+		const float contactShadowWeight = LightLimitFix::GetContactShadowLightWeight(Color::RGBToLuminance(lightColor) * lightAngle, contactShadowBackground);
+		[branch] if (contactShadowSteps > 0 && contactShadowWeight > 0.0 && shadowComponent > 0.0 && lightAngle > 0.0 && !(light.lightFlags & LightLimitFix::LightFlags::Simple))
 		{
 			float3 lightVectorVS = mul((float3x3)FrameBuffer::CameraView, lightDirection);
-			float contactShadow = LightLimitFix::ContactShadows(LinearSampler, visibleViewPosition, screenNoise, lightVectorVS, lightDist, contactShadowSteps, contactShadowStrengthScale);
+			float contactShadow = LightLimitFix::ContactShadows(LinearSampler, visibleViewPosition, screenNoise, lightVectorVS, lightDist, contactShadowSteps, contactShadowStrengthScale * contactShadowWeight);
 			shadowComponent *= contactShadow;
 			lightShadow *= contactShadow;
 		}
@@ -4215,7 +4378,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(TREE_ANIM)
 		const bool vegetation = true;
 #		else
-		bool vegetation = (Permutation::ExtraShaderDescriptor & (Permutation::ExtraFlags::SeasonsFoliage | Permutation::ExtraFlags::SeasonsGrass)) != 0;
+		// Grass statics carry both Seasons bits; the grass bit alone tags rock and stone (moss), which is not vegetation.
+		bool vegetation = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SeasonsFoliage) != 0;
 #			if defined(TRUE_PBR)
 		vegetation = vegetation || isFoliage;
 #			endif

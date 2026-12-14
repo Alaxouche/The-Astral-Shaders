@@ -31,6 +31,15 @@ struct ParticleSim : Feature
 				T("feature.particle_sim.key_feature_14", "Pollen drifting in the sunlight over meadows and gnat swarms over water and marsh on warm, calm days") } };
 	}
 
+	/** @brief Why dust motes are or are not being emitted, shown in the Debug section. */
+	enum class MoteState : uint32_t
+	{
+		Off,
+		Exterior,
+		NoInteriorSun,
+		Emitting
+	};
+
 	enum class LeafKind : uint32_t
 	{
 		None,
@@ -40,6 +49,11 @@ struct ParticleSim : Feature
 		Firefly,
 		Pollen,
 		Gnat,
+		Butterfly,
+		Moth,
+		Dragonfly,
+		Bird,
+		Mote,
 		Count
 	};
 
@@ -93,6 +107,12 @@ struct ParticleSim : Feature
 		float ForceIntensity = 1.0f;
 		float PollenIntensity = 1.0f;
 		float InsectIntensity = 1.0f;
+		/** @brief Dust motes drifting in interior sun shafts (0 off). */
+		float DustMoteIntensity = 1.0f;
+		float ButterflyIntensity = 1.0f;
+		float MothIntensity = 1.0f;
+		float DragonflyIntensity = 1.0f;
+		float BirdIntensity = 1.0f;
 		bool BloodInWater = true;
 		bool UndeadBleed = false;
 		float ParticleSize = 1.0f;
@@ -240,6 +260,14 @@ struct ParticleSim : Feature
 	void QueuePrecisionHit(const RE::NiPoint3& a_position, const RE::NiPoint3& a_normal, const RE::NiPoint3& a_velocity, const RE::HitData& a_hit);
 	/** @brief Queues an actor that has just died, so its blood colours the water if it lies in it. Called on the game thread from the death event. */
 	void QueueDeath(RE::ActorHandle a_actor);
+	/** @brief Queues snow shaken off a tree: clumps that fall to the ground and a powder cloud, spread through the shaken volume.
+	 *  Called from Snow Cover's snow shake on the main thread.
+	 *  @param a_center Centre of the shaken foliage, in world space.
+	 *  @param a_radius Horizontal radius of the shaken volume.
+	 *  @param a_height Vertical half-height of the shaken volume.
+	 *  @param a_groundZ Ground height under the tree, where the clumps land.
+	 *  @param a_amount Snow freed, 0 to 1. */
+	void QueueSnowDump(const RE::NiPoint3& a_center, float a_radius, float a_height, float a_groundZ, float a_amount);
 	/** @brief Logs an effect mesh the engine spawns shortly after a player weapon hit, so an unexplained hit effect can be traced to its model. Called from the temporary particle effect spawner on any thread.
 	 *  @param a_modelName The mesh path the engine is about to load.
 	 *  @param a_position Where the effect is placed, in world space. */
@@ -324,6 +352,16 @@ private:
 		uint32_t pollenLastSecond = 0;
 		uint32_t gnatsThisSecond = 0;
 		uint32_t gnatsLastSecond = 0;
+		uint32_t motesThisSecond = 0;
+		MoteState moteState = MoteState::Off;
+		uint32_t motesLastSecond = 0;
+		uint32_t wingedThisSecond = 0;
+		uint32_t wingedLastSecond = 0;
+		uint32_t mothLights = 0;
+		uint32_t birdFlocks = 0;
+		uint32_t driftThisSecond = 0;
+		uint32_t driftLastSecond = 0;
+		float driftWind = 0.0f;
 		uint32_t activeForces = 0;
 		float daylight = 0.0f;
 		std::string lastHit;
@@ -358,6 +396,10 @@ private:
 	void GatherNearbyActors(const RE::NiPoint3& a_cameraPosition);
 	void BuildHitEvents(const RE::NiPoint3& a_cameraPosition, float a_deltaTime);
 	void BuildLifeEvents(const RE::NiPoint3& a_cameraPosition, float a_deltaTime);
+	/** @brief Emits dust mote clouds in front of the camera indoors while the interior has sun shadows. */
+	void BuildMoteEvents(const RE::NiPoint3& a_cameraPosition, float a_deltaTime);
+	/** @brief Turns queued snow dumps into spawn events, a few per dump depending on the shaken volume. */
+	void BuildSnowDumpEvents(const RE::NiPoint3& a_cameraPosition);
 	void AddForce(const RE::NiPoint3& a_position, const RE::NiPoint3& a_direction, float a_radius, float a_strength, float a_lifetime, uint32_t a_key = 0);
 	void UpdateForces(float a_deltaTime);
 	LeafCover GetLeafCover(RE::TESObjectCELL* a_cell, const RE::NiPoint3& a_position, std::string* o_dominant);
@@ -375,6 +417,17 @@ private:
 
 	std::mutex pendingMutex;
 	std::vector<PendingFootstep> pendingFootsteps;
+	struct PendingSnowDump
+	{
+		RE::NiPoint3 center;
+		float radius;
+		float height;
+		float groundZ;
+		float amount;
+	};
+	std::mutex snowDumpMutex;
+	std::vector<PendingSnowDump> pendingSnowDumps;
+	std::vector<PendingSnowDump> processingSnowDumps;
 	std::mutex hitMutex;
 	std::vector<PendingHit> pendingHits;
 	void NoteWeaponHit(const RE::HitData& a_hit);
@@ -408,6 +461,14 @@ private:
 	std::vector<ForceField> forces;
 	float pollenBudget = 0.0f;
 	float gnatBudget = 0.0f;
+	float moteBudget = 0.0f;
+	float butterflyBudget = 0.0f;
+	float mothBudget = 0.0f;
+	float dragonflyBudget = 0.0f;
+	std::vector<RE::NiPoint3> mothLights;
+	void BuildMothEvents(const RE::NiPoint3& a_cameraPosition, float a_deltaTime, float a_activity, float a_windStrength);
+	float birdBudget = 0.0f;
+	void BuildBirdEvents(const RE::NiPoint3& a_cameraPosition, float a_deltaTime, float a_activity, float a_cameraYaw);
 	std::vector<SpawnEvent> frameEvents;
 	std::unordered_map<RE::FormID, WadeTravel> wadeTravel;
 	std::unordered_map<RE::FormID, ActorBreath> actorBreath;

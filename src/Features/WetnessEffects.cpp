@@ -1,5 +1,8 @@
 #include "WetnessEffects.h"
+#include "Seasons.h"
+#include "SnowDeformation.h"
 #include "CharacterRainSurfaces.h"
+#include "HeatHaze.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
@@ -128,6 +131,20 @@ static void SanitizeGrassSettings(WetnessEffects::Settings& settings)
 	settings.GrassWetnessDarkening = std::isfinite(settings.GrassWetnessDarkening) ? std::clamp(settings.GrassWetnessDarkening, 0.0f, 1.0f) : WetnessEffects::Settings{}.GrassWetnessDarkening;
 	settings.GrassWetnessRoughness = std::isfinite(settings.GrassWetnessRoughness) ? std::clamp(settings.GrassWetnessRoughness, 0.05f, 0.5f) : WetnessEffects::Settings{}.GrassWetnessRoughness;
 }
+
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
+	WetnessEffects::SurfaceWeather,
+	Drying,
+	Frost,
+	LeafLitter,
+	Mud,
+	Dust,
+	Soot,
+	Moss,
+	Lichen,
+	PuddleIce,
+	SnowDrift,
+	WaterMist)
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WetnessEffects::DebugSettings,
@@ -734,6 +751,58 @@ void WetnessEffects::DrawSettings()
 		ImGui::TreePop();
 	}
 
+	if (ImGui::TreeNodeEx(T(TKEY("surface_weather"), "Surface Weather"), ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::SliderFloat(T(TKEY("surface_drying"), "Sun Drying"), &surfaceWeather.Drying, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_drying_tooltip"), "Once the rain stops, ground in the sun and under the open sky dries first, while shade, forest floor and sheltered walls stay wet much longer. 0 dries everything evenly."));
+		ImGui::SliderFloat(T(TKEY("surface_frost"), "Morning Frost"), &surfaceWeather.Frost, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_frost_tooltip"), "Clear nights in the cold months frost the ground, rocks and rooftops under the open sky. The frost builds through the night and melts over the morning, first where the sun lands. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_leaf_litter"), "Autumn Leaf Litter"), &surfaceWeather.LeafLitter, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_leaf_litter_tooltip"), "Fallen leaves cover the ground in autumn, thickest under trees, following the Seasons feature's autumn. Needs Seasons. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_mud"), "Mud on Actors"), &surfaceWeather.Mud, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_mud_tooltip"), "Walking through mud, or dirt soaked by rain, cakes boots and legs; running splashes it higher. Water washes it off below the water line, rain rinses it slowly, and it dries lighter over time. Needs Snow Deformation (with its NPC option for NPCs) and Skin. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_dust"), "Dust in Ruins"), &surfaceWeather.Dust, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_dust_tooltip"), "Centuries of dust on the floors, ledges and tops of everything in Nordic crypts, Dwemer ruins, Falmer hives and vampire lairs. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_soot"), "Soot Above Fires"), &surfaceWeather.Soot, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_soot_tooltip"), "Indoors, smoke blackens the walls and ceilings above hearths, braziers and torches, darkest straight over the flame. Needs Heat Haze, which finds the fires. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_moss"), "Moss on Stone"), &surfaceWeather.Moss, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_moss_tooltip"), "Moss grows on the tops and north faces of rocks, cliffs and old stone, thickest in shade, under trees and low down; snow covers it. Needs Seasons, which tags rock and stone. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_lichen"), "Lichen on Stone"), &surfaceWeather.Lichen, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_lichen_tooltip"), "Pale green, grey and orange lichen crusts on exposed rocks and ruins, taking over from moss higher up the mountains. Needs Seasons. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_puddle_ice"), "Frozen Puddles"), &surfaceWeather.PuddleIce, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_puddle_ice_tooltip"), "In the cold months standing water freezes into a thin, cracked, whitish skin with no ripples, most at night and all day while it snows; rain thaws it. 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_snow_drift"), "Blowing Snow"), &surfaceWeather.SnowDrift, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_snow_drift_tooltip"), "In strong wind, fine snow snakes along the snow-covered ground, and snow piles up on slopes sheltered from the wind while windward crests are scoured. Follows the wind; needs loose snow (snowfall or deep winter). 0 turns it off."));
+		ImGui::SliderFloat(T(TKEY("surface_water_mist"), "Mist on Water"), &surfaceWeather.WaterMist, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_water_mist_tooltip"), "On cold, calm mornings a low mist lies on lakes and rivers and burns off as the sun climbs, most in autumn and spring. Drawn by Exponential Height Fog's volumetric fog, which must be on. 0 turns it off."));
+
+		// What the weather and calendar give right now: these effects only show in their season and hour
+		ImGui::TextDisabled(T(TKEY("surface_now"), "Now: drying %.2f, frost %.2f, leaf litter %.2f"),
+			lastPerFrame.SurfaceDrying, lastPerFrame.SurfaceFrost, lastPerFrame.SurfaceLeafLitter);
+		ImGui::TextDisabled(T(TKEY("surface_now_nature"), "Puddle ice %.2f, blowing snow %.2f, water mist %.2f over %u water planes"),
+			lastPerFrame.PuddleIce, lastPerFrame.SnowDrift, lastPerFrame.WaterMist, lastPerFrame.MistBoxCount);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_now_tooltip"), "Drying runs in daylight once the rain stops, on ground that was wet. Frost needs a clear, dry night or early morning in a cold month, and stays under any snow cover. Leaf litter follows Seasons' autumn, on terrain only. All three are off indoors."));
+		if (auto* player = globals::game::player; player && globals::features::snowDeformation.loaded) {
+			const float4 mud = globals::features::snowDeformation.GetActorMud(player->GetFormID());
+			ImGui::TextDisabled(T(TKEY("surface_player_mud"), "Player mud: %.2f up to %.0f units"), mud.x, mud.y);
+		}
+		ImGui::Checkbox(T(TKEY("surface_preview"), "Preview Frost and Leaves"), &surfaceWeatherPreview);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("surface_preview_tooltip"), "Shows frost, leaf litter, puddle ice, blowing snow and water mist at full strength now, whatever the date, hour and weather, to check how they look. Not saved."));
+		ImGui::TreePop();
+	}
+
 	if (ImGui::TreeNodeEx(T(TKEY("advanced"), "Advanced"), ImGuiTreeNodeFlags_DefaultOpen)) {
 		ImGui::SliderFloat(T(TKEY("weather_transition_speed"), "Weather transition speed"), &settings.WeatherTransitionSpeed, 0.2f, 8.0f);
 		if (ImGui::IsItemDeactivatedAfterEdit())
@@ -1126,9 +1195,193 @@ WetnessEffects::PerFrame WetnessEffects::GetCommonBufferData() const
 	data.settings.PuddleRadius = positive(settings.PuddleRadius, defaults.PuddleRadius);
 	data.settings.PuddleMaxAngle = positive(settings.PuddleMaxAngle, defaults.PuddleMaxAngle);
 	UpdateCharacterRainData(data);
+	UpdateSurfaceWeather(data);
+	if (surfaceWeatherPreview) {
+		data.SurfaceFrost = 1.0f;
+		data.SurfaceLeafLitter = 1.0f;
+		data.PuddleIce = 1.0f;
+		data.SnowDrift = 1.0f;
+		data.WaterMist = 1.0f;
+		GatherMistBoxes(data);
+	}
+
+	UpdateInteriorSurfaces(data);
+	{
+		std::scoped_lock lock(stepsLock);
+		for (const auto& step : steps) {
+			const float age = data.Time - step.w;
+			if (step.w > 0.0f && age >= 0.0f && age < kStepRippleLife && data.StepCount < kMaxSteps)
+				data.Steps[data.StepCount++] = step;
+		}
+	}
 
 	lastPerFrame = data;
 	return data;
+}
+
+namespace
+{
+	constexpr float kSootRange = 3000.0f;
+	constexpr uint32_t kMaxFires = 8;
+}
+
+void WetnessEffects::UpdateInteriorSurfaces(PerFrame& a_data) const
+{
+	a_data.SurfaceDust = 0.0f;
+	a_data.SurfaceSoot = 0.0f;
+	a_data.FireCount = 0;
+	auto* player = globals::game::player;
+	if (!settings.EnableWetnessEffects || !player || !Util::IsInterior())
+		return;
+
+	// Old ruins only: tombs and Dwemer halls nobody sweeps. Lived-in interiors stay clean.
+	const RE::BGSLocation* location = player->GetCurrentLocation();
+	if (location != dustLocation) {
+		dustLocation = location;
+		dustyLocation = false;
+		for (const auto* loc = location; loc && !dustyLocation; loc = loc->parentLoc) {
+			for (const char* keyword : { "LocTypeDraugrCrypt", "LocTypeDwarvenAutomatons", "LocTypeFalmerHive", "LocTypeVampireLair" })
+				dustyLocation |= loc->HasKeywordString(keyword);
+		}
+	}
+	if (dustyLocation)
+		a_data.SurfaceDust = std::clamp(surfaceWeather.Dust, 0.0f, 2.0f);
+
+	const float soot = std::clamp(surfaceWeather.Soot, 0.0f, 2.0f);
+	const auto& heatHaze = globals::features::heatHaze;
+	if (soot > 0.0f && heatHaze.loaded) {
+		a_data.FireCount = heatHaze.GetNearestFires(Util::GetEyePosition(), kSootRange, a_data.Fires, kMaxFires);
+		a_data.SurfaceSoot = a_data.FireCount > 0 ? soot : 0.0f;
+	}
+}
+
+void WetnessEffects::RecordStep(const RE::NiPoint3& a_footPosition)
+{
+	if (!loaded || !settings.EnableWetnessEffects)
+		return;
+	const float time = static_cast<float>(static_cast<double>(rainTimer) / 1000000.0);
+	std::scoped_lock lock(stepsLock);
+	steps[nextStep] = float4(a_footPosition.x, a_footPosition.y, a_footPosition.z, std::max(time, 1e-3f));
+	nextStep = (nextStep + 1) % kMaxSteps;
+}
+
+void WetnessEffects::UpdateSurfaceWeather(PerFrame& a_data) const
+{
+	a_data.SurfaceDrying = 0.0f;
+	a_data.SurfaceFrost = 0.0f;
+	a_data.SurfaceLeafLitter = 0.0f;
+	a_data.SurfaceMoss = 0.0f;
+	a_data.SurfaceLichen = 0.0f;
+	a_data.PuddleIce = 0.0f;
+	a_data.SnowDrift = 0.0f;
+	a_data.WaterMist = 0.0f;
+	a_data.MistBoxCount = 0;
+	auto sky = globals::game::sky;
+	auto calendar = RE::Calendar::GetSingleton();
+	if (!settings.EnableWetnessEffects || !sky || sky->mode.get() != RE::Sky::Mode::kFull || !calendar)
+		return;
+
+	auto smoothstep = [](float a_edge0, float a_edge1, float a_value) {
+		const float t = std::clamp((a_value - a_edge0) / (a_edge1 - a_edge0), 0.0f, 1.0f);
+		return t * t * (3.0f - 2.0f * t);
+	};
+	const float hour = calendar->GetHour();
+	const float day = smoothstep(6.0f, 8.0f, hour) * (1.0f - smoothstep(18.0f, 20.0f, hour));
+
+	// Drying only reorders a falling wetness: off while it rains, and at night the sun term means nothing
+	a_data.SurfaceDrying = std::clamp(surfaceWeather.Drying, 0.0f, 1.0f) * (1.0f - std::clamp(a_data.Raining, 0.0f, 1.0f)) * day;
+
+	// Frost: clear, dry, cold nights; grows through the night, melts over the morning.
+	// Calendar months run from 0 (Morning Star, January) to 11 (Evening Star, December).
+	static constexpr std::array<float, 12> kFrostByMonth{ 1.0f, 1.0f, 0.9f, 0.6f, 0.2f, 0.0f, 0.0f, 0.1f, 0.4f, 0.8f, 1.0f, 1.0f };
+	const uint32_t month = std::min(calendar->GetMonth(), 11u);
+	const auto* weather = sky->currentWeather;
+	const bool precipitation = weather && weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy, RE::TESWeather::WeatherDataFlag::kSnow);
+	const float clear = precipitation ? 0.0f : (weather && weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kCloudy) ? 0.4f : 1.0f);
+	const float night = hour < 12.0f ? 1.0f - smoothstep(6.5f, 10.5f, hour) : smoothstep(19.0f, 23.0f, hour);
+	const float dry = 1.0f - std::clamp(a_data.Wetness, 0.0f, 1.0f);
+	a_data.SurfaceFrost = std::clamp(surfaceWeather.Frost, 0.0f, 1.0f) * kFrostByMonth[month] * clear * night * dry;
+
+	// Leaf litter follows Seasons' autumn curve (already scaled by its Autumn Strength)
+	if (auto& seasons = globals::features::seasons; seasons.loaded)
+		a_data.SurfaceLeafLitter = std::clamp(surfaceWeather.LeafLitter, 0.0f, 2.0f) * std::clamp(seasons.GetCommonBufferData().Amounts.z, 0.0f, 1.0f);
+
+	// Moss and lichen do not follow the weather; the shader limits them to rock and old stone (Seasons tags those draws)
+	a_data.SurfaceMoss = std::clamp(surfaceWeather.Moss, 0.0f, 2.0f);
+	a_data.SurfaceLichen = std::clamp(surfaceWeather.Lichen, 0.0f, 2.0f);
+
+	// Puddle ice: the months that frost also freeze standing water; rain thaws it, snowfall keeps it all day
+	const bool raining = weather && weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy);
+	const bool snowing = weather && weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kSnow);
+	const float cold = kFrostByMonth[month];
+	a_data.PuddleIce = raining ? 0.0f : std::clamp(surfaceWeather.PuddleIce, 0.0f, 1.0f) * smoothstep(0.55f, 0.95f, cold) * (snowing ? 1.0f : std::lerp(0.5f, 1.0f, night));
+
+	// Spindrift needs loose snow: falling now, or lying in the deep cold months; the shader scales it by wind and snow cover
+	a_data.SnowDrift = std::clamp(surfaceWeather.SnowDrift, 0.0f, 2.0f) * (snowing ? 1.0f : smoothstep(0.75f, 1.0f, cold));
+
+	// Water mist: cold air over warmer water on calm mornings, most in autumn and spring
+	static constexpr std::array<float, 12> kMistByMonth{ 0.3f, 0.3f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f, 0.6f, 1.0f, 1.0f, 0.7f, 0.4f };
+	const float dawn = smoothstep(3.5f, 5.5f, hour) * (1.0f - smoothstep(8.5f, 10.5f, hour));
+	const float calm = weather ? 1.0f - smoothstep(0.25f, 0.6f, static_cast<float>(weather->data.windSpeed) / 255.0f) : 1.0f;
+	a_data.WaterMist = std::clamp(surfaceWeather.WaterMist, 0.0f, 2.0f) * kMistByMonth[month] * dawn * calm * (precipitation ? 0.3f : 1.0f);
+	if (a_data.WaterMist > 0.0f)
+		GatherMistBoxes(a_data);
+}
+
+void WetnessEffects::GatherMistBoxes(PerFrame& a_data) const
+{
+	a_data.MistBoxCount = 0;
+	auto* waterSystem = RE::TESWaterSystem::GetSingleton();
+	if (!waterSystem)
+		return;
+	const auto& camera = globals::game::frameBufferCached.GetCameraPosAdjust();
+	constexpr float kMistReach = 12000.0f;  // past the volumetric fog grid, mist is not drawn anyway
+	constexpr float kMaxFlatThickness = 64.0f;
+
+	struct Candidate
+	{
+		float4 box;
+		float height;
+		float distance;
+	};
+	std::array<Candidate, kMaxMistBoxes> nearest{};
+	uint32_t count = 0;
+	for (const auto& waterObject : waterSystem->waterObjects) {
+		if (!waterObject)
+			continue;
+		for (const auto& bound : waterObject->multiBounds) {
+			if (!bound)
+				continue;
+			const auto& center = bound->center;
+			const auto& size = bound->size;
+			if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) || !std::isfinite(size.x) || !std::isfinite(size.y) || !(size.z <= kMaxFlatThickness))
+				continue;
+			const float4 box{ center.x - size.x, center.y - size.y, center.x + size.x, center.y + size.y };
+			const float dx = std::max({ box.x - camera.x, camera.x - box.z, 0.0f });
+			const float dy = std::max({ box.y - camera.y, camera.y - box.w, 0.0f });
+			const float distance = std::sqrt(dx * dx + dy * dy) + std::fabs(camera.z - center.z) * 0.5f;
+			if (distance > kMistReach)
+				continue;
+			// Keep the closest kMaxMistBoxes: replace the farthest kept one when full
+			uint32_t slot = count;
+			if (count == kMaxMistBoxes) {
+				slot = 0;
+				for (uint32_t i = 1; i < count; ++i)
+					if (nearest[i].distance > nearest[slot].distance)
+						slot = i;
+				if (nearest[slot].distance <= distance)
+					continue;
+			} else {
+				++count;
+			}
+			nearest[slot] = { box, center.z, distance };
+		}
+	}
+	for (uint32_t i = 0; i < count; ++i) {
+		a_data.MistBoxes[i] = nearest[i].box;
+		reinterpret_cast<float*>(a_data.MistHeights)[i] = nearest[i].height;
+	}
+	a_data.MistBoxCount = count;
 }
 
 void WetnessEffects::UpdateCharacterRainData(PerFrame& a_data) const
@@ -1332,6 +1585,12 @@ void WetnessEffects::LoadSettings(json& o_json)
 	if (o_json.contains("DebugSettings")) {
 		debugSettings = o_json["DebugSettings"].get<DebugSettings>();
 	}
+	surfaceWeather = {};
+	if (const auto it = o_json.find("SurfaceWeather"); it != o_json.end() && it->is_object())
+		surfaceWeather = it->get<SurfaceWeather>();
+	for (float* value : { &surfaceWeather.Drying, &surfaceWeather.Frost, &surfaceWeather.LeafLitter, &surfaceWeather.Mud, &surfaceWeather.Dust, &surfaceWeather.Soot,
+			 &surfaceWeather.Moss, &surfaceWeather.Lichen, &surfaceWeather.PuddleIce, &surfaceWeather.SnowDrift, &surfaceWeather.WaterMist })
+		*value = std::isfinite(*value) ? std::clamp(*value, 0.0f, 2.0f) : 1.0f;
 }
 
 void WetnessEffects::SaveSettings(json& o_json)
@@ -1339,11 +1598,13 @@ void WetnessEffects::SaveSettings(json& o_json)
 	o_json = settings;
 
 	o_json["DebugSettings"] = debugSettings;
+	o_json["SurfaceWeather"] = surfaceWeather;
 }
 
 void WetnessEffects::RestoreDefaultSettings()
 {
 	settings = {};
+	surfaceWeather = {};
 	characterSurfaceWetness = 0.0f;
 	characterWetnessFrame.Reset();
 	climatePreset = defaultPreset;

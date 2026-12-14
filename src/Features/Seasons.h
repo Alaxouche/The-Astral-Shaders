@@ -88,8 +88,12 @@ struct Seasons : Feature
 		uint Flags;
 		float InvPatchSize;
 		float2 Pad;
+		/** xy world origin of the tree grid, z 1 / cell size, w 1 when the grid holds a scan. */
+		float4 TreeGrid;
+		/** Conifer share per tree grid cell (16x16, row-major), for needle litter on the ground. */
+		float4 TreeNeedle[64];
 	};
-	static_assert(sizeof(GPUSettings) == 32);
+	static_assert(sizeof(GPUSettings) == 32 + 16 + 64 * 16);
 
 	virtual void DrawSettings() override;
 	virtual bool HasDebugSection() const override { return true; }
@@ -126,6 +130,8 @@ struct Seasons : Feature
 	 * @note Main thread, from the engine's main update: it walks loaded references.
 	 */
 	void UpdateParticleTrees();
+	/** @brief Copies the render-thread tree grid's conifer shares into the GPU settings (needle litter). */
+	void FillTreeGrid(GPUSettings& a_data) const;
 
 	/** @brief One particle, mirrored by SeasonsParticles::Particle in SeasonsParticles.hlsli. */
 	struct alignas(16) Particle
@@ -159,12 +165,14 @@ struct Seasons : Feature
 		float4 Shares;
 		float4 Params;
 		float4 Params2;
+		float4 Params3;
 		uint32_t ActiveCount;
 		uint32_t SlotCount;
 		uint32_t FrameSeed;
 		uint32_t FrameFlags;
 		float4 TreeCdf[kTreeCells / 4];
 		float4 TreeBaseZ[kTreeCells / 4];
+		float4 TreeNeedle[kTreeCells / 4];
 	};
 	static_assert(sizeof(ParticleFrame) % 16 == 0);
 
@@ -186,21 +194,28 @@ private:
 		Evergreen,
 		Foliage,
 		Grass,
+		Stone,  ///< Rock, cliff and old masonry: Wetness Effects grows moss and lichen on it
 	};
 	/** Base form -> vegetation class (trees, and statics/flora whose model names a plant). Render thread only. */
 	ankerl::unordered_dense::map<RE::FormID, Vegetation> evergreenTrees;
 	/** @brief Whether a non-tree model path names seasonal vegetation (bush, fern, ivy...). */
 	static bool IsFoliageModel(std::string_view a_model);
+	/** @brief Whether a static's model path names bare rock or old stonework (moss and lichen grow there). */
+	static bool IsStoneModel(std::string_view a_model);
 	/** @brief Whether a tree model path names a conifer. */
 	static bool IsEvergreenModel(std::string_view a_model);
 
-	/** @brief Deciduous trees around the player, built on the main thread and read on the render thread. */
+	/** @brief Trees around the player, with their conifer share, built on the main thread and read on the render thread. */
 	struct TreeGridData
 	{
 		float2 origin{};
 		float4 cdf[kTreeCells / 4]{};
 		float4 baseZ[kTreeCells / 4]{};
-		/** 0 without deciduous trees nearby, 1 in a wood. */
+		/** Share of conifers per cell: that share of the foliage falling there is dead needles. */
+		float4 needle[kTreeCells / 4]{};
+		/** Share of conifers among all the trees around the player. */
+		float needleShare = 0.0f;
+		/** 0 without trees nearby, 1 in a wood. */
 		float coverage = 0.0f;
 		uint32_t trees = 0;
 		bool valid = false;

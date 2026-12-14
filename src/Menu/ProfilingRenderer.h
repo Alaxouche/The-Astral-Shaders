@@ -83,6 +83,16 @@ public:
 	static float MeasureFeatureCostChip(const std::string& featurePrefix);
 
 	/**
+	 * @brief A feature's measured GPU and CPU time per frame (passes plus sampled hook code), for the feature list.
+	 * Keeps the profiler running while it is asked.
+	 * @return False when nothing of the feature has been measured.
+	 */
+	static bool GetFeatureListCost(const std::string& featurePrefix, float& gpuMs, float& cpuMs);
+
+	/** @brief The larger of GetFeatureListCost's GPU and CPU times, 0 when unmeasured. */
+	static float FeatureListCostMs(const std::string& featurePrefix);
+
+	/**
 	 * @brief Checks whether any profiler timer results exist for the given feature.
 	 *
 	 * @param featurePrefix The profiler timer name prefix to search for.
@@ -226,6 +236,22 @@ private:
 	static ImVec4 HeatColor(float value, float maxValue);
 	static void TextHeat(const char* fmt, float value, float maxValue);
 	static void RenderTimingModeToggle();
+
+	enum class Bound
+	{
+		Unknown,
+		Cpu,
+		Balanced,
+		Gpu
+	};
+	/** @brief Below this share of the frame spent waiting on the GPU or a limiter, the CPU sets the frame rate. */
+	static constexpr float kCpuBoundWaitShare = 0.1f;
+	/** @brief Above this share, the GPU, VSync or a frame limiter does. */
+	static constexpr float kGpuBoundWaitShare = 0.25f;
+	/** @brief What holds the frame rate, from the frame time and the render thread's wait in Present and Reflex. */
+	static Bound ClassifyBound(float frameMs, float waitMs);
+	/** @brief One line naming what holds the frame rate, and the frame and wait times behind it. */
+	static void RenderBoundIndicator();
 	/**
 	 * @brief Writes the profiler's per-pass GPU/CPU statistics, per-shader-type draw counts and the frame times to
 	 * CommunityShaders/Profiling: latest.csv (replaced) and session-<start>.csv (appended), with the current cell.
@@ -253,4 +279,8 @@ private:
 	/** @brief The popover's body: mode toggle, graph, per-pass table, overlay toggle and the Profiling page link. */
 	static void RenderFeatureTimersPopover(const std::string& featurePrefix, GraphState& state, const FeatureTimings& timings);
 	static bool IsFeatureTimerResult(const Profiler::TimerResult& result, std::string_view prefix);
+	/** @brief Main-thread ms per frame the sampler attributes to a feature's own code; refreshed once per statistics period. */
+	static float SampledFeatureMs(const std::string& featurePrefix);
+	static inline std::unordered_map<std::string, double> sampledFeatureMs;
+	static inline double sampledFeatureRefresh = -1.0;
 };

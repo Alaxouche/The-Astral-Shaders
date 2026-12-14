@@ -450,7 +450,8 @@ public:
 	enum class FeatureSortMode : std::uint8_t
 	{
 		Category = 0,  // Grouped under collapsible category headers
-		Alphabetical   // Flat A-Z list
+		Alphabetical,  // Flat A-Z list
+		Cost           // Flat list, most expensive first (measured GPU or CPU time, whichever is larger)
 	};
 
 	struct Settings
@@ -474,6 +475,7 @@ public:
 		float AnimationSpeed = 1.0f;                                                                                         // Menu animation speed multiplier (Util::Anim::Speed clamps it to the supported range)
 		bool ReduceUIAnimations = false;                                                                                     // Snap menu animations (hover fades, slides, expanding search) instead of easing
 		std::uint32_t FeatureListFilter = 0;                                                                                 // Feature list filters (FeatureListFilter bits); read in Load, unknown bits dropped
+		bool ShowFeatureCostInList = true;                                                                                   // Measured per-frame cost at the right of each feature row
 		FeatureSortMode FeatureListSort = FeatureSortMode::Category;                                                         // Feature list order in the left menu column
 		bool SkipConstraintWarning = false;                                                                                  // Skip popup when a setting change creates new constraints
 		bool RequireShiftToDock = true;                                                                                      // Require holding Shift to dock windows
@@ -634,10 +636,9 @@ private:
 	mutable std::shared_mutex _inputEventMutex;
 	std::atomic<int64_t> _directInputWheelDelta = 0;
 
-	// Keys whose key-down already fired a combo hotkey. Their matching key-up is
-	// suppressed so a shared single-key binding (e.g. End) doesn't also fire once
-	// the modifier is released first.
-	std::unordered_set<uint32_t> _comboFiredKeys;
+	// Keys whose key-down was consumed (a combo hotkey fired, or the setup's open popup owned it).
+	// Their matching key-up skips single-key hotkeys, e.g. End after releasing a combo's modifier first.
+	std::unordered_set<uint32_t> _consumedPressKeys;
 
 	enum class ToggleKeyRebind
 	{

@@ -1,8 +1,39 @@
 #include "Features/Skin.h"
+#include "Features/SnowDeformation.h"
+#include "Features/WetnessEffects.h"
 #include "Globals.h"
+#include "RE/B/bhkPickData.h"
 #include "State.h"
+#include "Utils/Game.h"
 #include <cmath>
 #include "Utils/Game.h"
+
+namespace
+{
+	constexpr uint32_t kMaxSkyPicksPerFrame = 4;
+	constexpr float kSkyPickInterval = 0.75f;
+	constexpr float kSkyPickHeight = 3000.0f;
+	constexpr float kRainThreshold = 0.01f;
+
+	bool IsUnderOpenSky(RE::Actor* a_actor)
+	{
+		auto* tes = RE::TES::GetSingleton();
+		if (!tes)
+			return true;
+		const float scale = RE::bhkWorld::GetWorldScale();
+		RE::NiPoint3 from = a_actor->GetPosition();
+		from.z += a_actor->GetHeight() + 24.0f;
+		RE::bhkPickData pick{};
+		pick.rayInput.from = RE::hkVector4(from.x * scale, from.y * scale, from.z * scale, 0.0f);
+		pick.rayInput.to = RE::hkVector4(from.x * scale, from.y * scale, (from.z + kSkyPickHeight) * scale, 0.0f);
+		pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kLOS);
+		tes->Pick(pick);
+		if (!pick.rayOutput.HasHit() || !pick.rayOutput.rootCollidable)
+			return !pick.rayOutput.HasHit();
+		const auto layer = pick.rayOutput.rootCollidable->GetCollisionLayer();
+		return layer == RE::COL_LAYER::kCharController || layer == RE::COL_LAYER::kBiped || layer == RE::COL_LAYER::kBipedNoCC || layer == RE::COL_LAYER::kDeadBip;
+	}
+}
 
 // By PO3
 // https://github.com/powerof3/Splashes-of-Skyrim/blob/master/src/Manager.cpp
@@ -44,9 +75,67 @@ float Skin::GetWaterHeight(const RE::TESObjectREFR* a_ref, const RE::NiPoint3& a
 	return waterHeight;
 }
 
-float4 Skin::GetWetness(RE::BSGeometry* a_geometry)
+void Skin::UpdateGearWetness(RE::Actor* a_actor, ActorWetnessCacheEntry& a_entry, bool a_inWater, float a_depth, float a_positionZ)
+{
+	const uint32_t frame = globals::state->frameCount;
+	if (gearWeather.frame != frame) {
+		gearWeather.frame = frame;
+		gearWeather.picks = 0;
+		gearWeather.clock += std::max(*globals::game::deltaTime, 0.0f);
+		gearWeather.rain = 0.0f;
+		gearWeather.wetness = 0.0f;
+		if (auto& wetnessEffects = globals::features::wetnessEffects; wetnessEffects.loaded && !Util::IsInterior()) {
+			const auto weather = wetnessEffects.GetCommonBufferData();
+			gearWeather.rain = std::clamp(weather.Raining, 0.0f, 1.0f);
+			gearWeather.wetness = std::clamp(weather.Wetness, 0.0f, 1.0f);
+		}
+	}
+
+	const bool fresh = a_entry.clock == 0.0;
+	const float elapsed = fresh ? 0.0f : static_cast<float>(std::clamp(gearWeather.clock - a_entry.clock, 0.0, 600.0));
+	a_entry.clock = gearWeather.clock;
+
+	const bool raining = gearWeather.rain > kRainThreshold;
+	if (!raining) {
+		a_entry.skyKnown = false;
+		a_entry.skyTimer = 0.0f;
+	} else {
+		a_entry.skyTimer -= elapsed;
+		if (a_entry.skyTimer <= 0.0f && gearWeather.picks < kMaxSkyPicksPerFrame) {
+			gearWeather.picks++;
+			const bool first = !a_entry.skyKnown;
+			a_entry.openSky = IsUnderOpenSky(a_actor);
+			a_entry.skyKnown = true;
+			a_entry.skyTimer = kSkyPickInterval;
+			if (first && a_entry.openSky)
+				a_entry.soak = std::max(a_entry.soak, gearWeather.wetness);
+		}
+	}
+
+	const float dry = elapsed / std::max(settings.GearDryTime, 1.0f);
+	if (raining && a_entry.skyKnown && a_entry.openSky)
+		a_entry.soak = std::min(1.0f, a_entry.soak + elapsed * std::lerp(0.4f, 1.0f, gearWeather.rain) / std::max(settings.GearSoakTime, 1.0f));
+	else
+		a_entry.soak = std::max(0.0f, a_entry.soak - dry);
+
+	if (a_inWater) {
+		a_entry.gearWater = 2.0f;
+		a_entry.gearDepth = std::max(a_entry.gearDepth, a_depth);
+	} else {
+		a_entry.gearWater = std::max(0.0f, a_entry.gearWater - 2.0f * dry);
+		if (a_entry.gearWater == 0.0f)
+			a_entry.gearDepth = 0.0f;
+	}
+
+	const float waterLine = a_entry.gearWater > 0.0f ? a_positionZ + a_entry.gearDepth : 0.0f;
+	a_entry.gearOutput = float4(a_entry.output.x, a_entry.gearWater, waterLine, std::max(a_entry.output.w, a_entry.soak));
+}
+
+float4 Skin::GetWetness(RE::BSGeometry* a_geometry, bool a_gear)
 {
 	float4 wetness = float4(0.0f, 0.0f, 0.0f, 0.0f);
+	lastMud = float4(0.0f, 0.0f, 0.0f, 0.0f);
+	lastGrime = float4(0.0f, 0.0f, 0.0f, 0.0f);
 	auto userData = Util::GetOwnerReference(a_geometry);
 	if (userData && userData->IsActor()) {
 		auto actor = static_cast<RE::Character*>(userData);
@@ -63,7 +152,9 @@ float4 Skin::GetWetness(RE::BSGeometry* a_geometry)
 		auto [it, inserted] = actorWetnessMap.try_emplace(actorFormID);
 		auto& cached = it->second;
 		if (!inserted && cached.frameCount == currentFrame) {
-			return cached.output;
+			lastMud = cached.mud;
+			lastGrime = cached.grime;
+			return a_gear ? cached.gearOutput : cached.output;
 		}
 		cached.frameCount = currentFrame;
 
@@ -90,6 +181,8 @@ float4 Skin::GetWetness(RE::BSGeometry* a_geometry)
 			wetness.y = 0.0f;
 			wetness.w = 0.0f;
 		}
+		const bool inWater = wetness.y > 0.0f;
+		const float waterDepth = wetness.w;
 
 		ExternalWetness external;
 		{
@@ -146,9 +239,68 @@ float4 Skin::GetWetness(RE::BSGeometry* a_geometry)
 
 		const float waterLine = wetness.y > 0.0f ? wetness.z + wetness.w : 0.0f;
 		cached.output = float4(std::max(wetness.x, cached.externalSweat), wetness.y, waterLine, cached.externalWet);
-		return cached.output;
+		const auto& snowDeformation = globals::features::snowDeformation;
+		cached.mud = snowDeformation.loaded ? snowDeformation.GetActorMud(actorFormID) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+		if (cached.mud.x > 0.0f)
+			cached.mud.w = positionZ;  // the shader measures the mud line from the feet
+		lastMud = cached.mud;
+		const float grime = UpdateGrime(actor, cached.mud.x, wetness.y > 0.0f ? wetness.w : 0.0f);
+		cached.grime = grime > 0.0f ? float4(grime, positionZ, 0.0f, 0.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+		lastGrime = cached.grime;
+		if (settings.GearWetness)
+			UpdateGearWetness(actor, cached, inWater, waterDepth, positionZ);
+		else
+			cached.gearOutput = cached.output;
+		return a_gear ? cached.gearOutput : cached.output;
 	}
 	return wetness;
+}
+
+namespace
+{
+	constexpr float kGrimeInteriorRate = 0.25f;  // indoors the road dust stops, only a slow build-up
+	constexpr float kGrimeMudGain = 1.0f / 600.0f;  // caked mud spreads its dirt over about 10 minutes
+	constexpr float kGrimeWaterWash = 0.25f;  // fully submerged: clean in about 4 s
+	constexpr float kGrimeRainWash = 1.0f / 900.0f;  // heavy rain: clean in about 15 minutes
+	constexpr float kGrimeBodyHeight = 120.0f;  // water depth that covers the whole body
+	constexpr float kGrimeMaxStepDays = 7.0f;  // longer jumps are save loads, not travel
+	constexpr uint32_t kGrimeForgetFrames = 36000;
+}
+
+float Skin::UpdateGrime(RE::Character* a_actor, float a_mud, float a_waterDepth)
+{
+	const float strength = std::clamp(settings.TravelGrime, 0.0f, 2.0f);
+	auto player = RE::PlayerCharacter::GetSingleton();
+	if (strength <= 0.0f || !a_actor || (a_actor != player && !a_actor->IsPlayerTeammate()))
+		return 0.0f;
+
+	const uint32_t frame = globals::state->frameCount;
+	if (actorGrime.size() > 64)
+		std::erase_if(actorGrime, [frame](const auto& entry) { return frame - entry.second.frame > kGrimeForgetFrames; });
+	auto& grime = actorGrime[a_actor->GetFormID()];
+	if (grime.frame == frame)
+		return std::min(1.0f, grime.amount * strength);
+	grime.frame = frame;
+
+	auto calendar = RE::Calendar::GetSingleton();
+	const float days = calendar ? calendar->GetDaysPassed() : 0.0f;
+	const float stepDays = grime.lastGameDays >= 0.0f ? days - grime.lastGameDays : 0.0f;
+	grime.lastGameDays = days;
+	const float deltaTime = std::max(*globals::game::deltaTime, 0.0f);
+	const bool interior = Util::IsInterior();
+
+	// Time on the road soils, sleeping and waiting included; a jump back or a huge jump is a save load.
+	if (stepDays > 0.0f && stepDays < kGrimeMaxStepDays)
+		grime.amount += stepDays / std::max(settings.GrimeDays, 0.1f) * (interior ? kGrimeInteriorRate : 1.0f);
+	grime.amount += deltaTime * kGrimeMudGain * a_mud;
+
+	if (a_waterDepth > 0.0f)
+		grime.amount -= deltaTime * kGrimeWaterWash * std::clamp(a_waterDepth / kGrimeBodyHeight, 0.0f, 1.0f);
+	const auto& wetness = globals::features::wetnessEffects;
+	if (!interior && wetness.loaded)
+		grime.amount -= deltaTime * kGrimeRainWash * std::clamp(wetness.lastPerFrame.Raining, 0.0f, 1.0f);
+	grime.amount = std::clamp(grime.amount, 0.0f, 1.0f);
+	return std::min(1.0f, grime.amount * strength);
 }
 
 void Skin::SetExternalWetness(uint32_t a_formID, float a_sweat, float a_wet)

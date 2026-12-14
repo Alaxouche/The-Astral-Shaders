@@ -130,6 +130,8 @@ public:
 
 	/** @brief Blends the main and terrain depth buffers using a compute shader dispatch. */
 	void BlendPrepassDepths();
+	/** @brief True for landscape passes close enough to the eye to take part in blending. */
+	bool IsBlendedTerrainPass(RE::BSRenderPass* a_pass) const;
 
 	Texture2D* blendedDepthTexture = nullptr;
 	Texture2D* blendedDepthTexture16 = nullptr;

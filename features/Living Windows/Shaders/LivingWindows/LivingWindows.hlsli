@@ -704,6 +704,8 @@ namespace LivingWindows
 			float3 day = SampleCell(OutdoorDayAtlas, samp, tile, cellUV, s.footprint * 0.36).rgb;
 			float3 nightView = HasAtlas(kAtlasOutdoorNight) ? SampleCell(OutdoorNightAtlas, samp, tile, cellUV, s.footprint * 0.36).rgb * 0.35 : day * 0.06;
 			result.color = lerp(day, nightView, night) * SharedData::livingWindowsSettings.OutdoorBrightness;
+			// A lightning strike lights the whole view for a moment, the night view most of all
+			result.color += (day * 0.6 + 0.15) * float3(0.8, 0.88, 1.0) * SharedData::livingWindowsSettings.StormFlash;
 			result.weight = s.roomWeight * grazing;
 			return result;
 		}

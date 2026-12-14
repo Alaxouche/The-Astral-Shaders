@@ -7,6 +7,7 @@
 #include "Utils/DebugSection.h"
 #include "Utils/UI.h"
 #include "Utils/Game.h"
+#include "WetnessEffects.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Seasons::Settings,
@@ -35,6 +36,7 @@ namespace
 	constexpr std::uint32_t kFlagTrees = 1u << 0;
 	constexpr std::uint32_t kFlagTreeLOD = 1u << 1;
 	constexpr std::uint32_t kFlagGrass = 1u << 2;
+	constexpr std::uint32_t kFlagKeepConifers = 1u << 3;  // Mirrors SeasonsKeepConifersFlag in Seasons.hlsli
 
 	constexpr float kMinPatchSize = 256.0f;
 	constexpr float kMaxPatchSize = 16384.0f;
@@ -70,6 +72,8 @@ namespace
 	constexpr std::uint32_t kEvergreenFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsEvergreen);
 	constexpr std::uint32_t kFoliageFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsFoliage);
 	constexpr std::uint32_t kGrassFlag = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SeasonsGrass);
+	// Stone is the grass bit without the foliage bit: grass statics always carry both, so the pair stays unambiguous.
+	constexpr std::uint32_t kStoneFlag = kGrassFlag;
 
 	struct BSLightingShader_SetupGeometry
 	{
@@ -118,7 +122,12 @@ void Seasons::UpdatePermutation(RE::BSRenderPass* a_pass)
 {
 	auto& extra = globals::state->permutationData.ExtraShaderDescriptor;
 	extra &= ~(kEvergreenFlag | kFoliageFlag | kGrassFlag);
-	if (!settings.Enabled || !settings.AffectTrees || !a_pass || !a_pass->geometry)
+	if (!a_pass || !a_pass->geometry)
+		return;
+	const bool vegetation = settings.Enabled && settings.AffectTrees;
+	const auto& wetness = globals::features::wetnessEffects;
+	const bool stone = wetness.loaded && (wetness.surfaceWeather.Moss > 0.0f || wetness.surfaceWeather.Lichen > 0.0f);
+	if (!vegetation && !stone)
 		return;
 	auto* reference = Util::GetOwnerReference(a_pass->geometry);
 	auto* base = reference ? reference->GetBaseObject() : nullptr;
@@ -134,6 +143,8 @@ void Seasons::UpdatePermutation(RE::BSRenderPass* a_pass)
 				it->second = tree ? Vegetation::Evergreen : Vegetation::None;
 			else if (tree)
 				it->second = Vegetation::Broadleaf;
+			else if (IsStoneModel(path))
+				it->second = Vegetation::Stone;
 			else if (IsFoliageModel(path)) {
 				// Grass placed as a static (cliff grass) takes the grass palette, so it matches the grass around it.
 				std::string lower(path);
@@ -142,12 +153,35 @@ void Seasons::UpdatePermutation(RE::BSRenderPass* a_pass)
 			}
 		}
 	}
+	if (it->second == Vegetation::Stone) {
+		if (stone)
+			extra |= kStoneFlag;
+		return;
+	}
+	if (!vegetation)
+		return;
 	if (it->second == Vegetation::Evergreen && settings.KeepConifersGreen)
 		extra |= kEvergreenFlag;
 	else if (it->second == Vegetation::Foliage)
 		extra |= kFoliageFlag;
 	else if (it->second == Vegetation::Grass)
 		extra |= kFoliageFlag | kGrassFlag;
+}
+
+bool Seasons::IsStoneModel(std::string_view a_model)
+{
+	std::string lower(a_model);
+	std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	// Ice, volcanic rock and worked metal grow nothing; Dwemer ruins are metal-clad.
+	static constexpr std::array<std::string_view, 9> kNot{ "glacier", "ice\\", "icecliff", "iceberg", "lava", "volcanic", "ashpile", "dwemer", "dwarven" };
+	for (const auto word : kNot)
+		if (lower.find(word) != std::string::npos)
+			return false;
+	static constexpr std::array<std::string_view, 12> kStone{ "rocks\\", "rock", "boulder", "cliff", "mountain", "ruins", "stonewall", "stonebridge", "standingstone", "cairn", "nordicruin", "fortwall" };
+	for (const auto word : kStone)
+		if (lower.find(word) != std::string::npos)
+			return true;
+	return false;
 }
 
 bool Seasons::IsFoliageModel(std::string_view a_model)
@@ -203,8 +237,10 @@ Seasons::GPUSettings Seasons::GetCommonBufferData()
 		curves.z * settings.AutumnStrength,
 		curves.w * settings.WinterStrength
 	};
-	data.Flags = (settings.AffectTrees ? kFlagTrees : 0u) | (settings.AffectTreeLOD ? kFlagTreeLOD : 0u) | (settings.AffectGrass ? kFlagGrass : 0u);
+	data.Flags = (settings.AffectTrees ? kFlagTrees : 0u) | (settings.AffectTreeLOD ? kFlagTreeLOD : 0u) | (settings.AffectGrass ? kFlagGrass : 0u) |
+	             (settings.KeepConifersGreen ? kFlagKeepConifers : 0u);
 	data.InvPatchSize = 1.0f / std::clamp(settings.PatchSize, kMinPatchSize, kMaxPatchSize);
+	FillTreeGrid(data);
 	return data;
 }
 

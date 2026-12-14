@@ -6,6 +6,7 @@
 #include "SnowCover.h"
 #include "State.h"
 #include "Utils/D3D.h"
+#include "Utils/StepTimer.h"
 #include "Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.ice_cover."
@@ -48,6 +49,9 @@ namespace
 	constexpr float CrackSpread = 3.0f;
 	// under MinShardThreshold in IceCover.hlsli, so a walker cracks the ice and never opens a hole
 	constexpr float WalkerCrack = 0.7f;
+	// year-round ice is thick: a walker only leaves hairline cracks on it, and no crack sound
+	constexpr float PermanentWalkerCrack = 0.35f;
+	constexpr float PermanentWalkerWidth = 0.75f;
 	constexpr float FireBreak = 1.0f;
 	constexpr float ThinIceBreak = 1.0f;
 	// actors this far over the ice still get probed, so a jump lands back on it
@@ -1458,12 +1462,16 @@ void IceCover::AddActor(RE::Actor* a_actor, const RE::NiPoint3& a_eye)
 		}
 		AddFooting(*a_actor, *lake, position);
 	}
-	if (lake->permanent || position.z > lake->height + ActorSurfaceReach || position.GetSquaredDistance(a_eye) > BreakReach * BreakReach || !IsOnIce(*lake, position.x, position.y, 1.0f)) {
+	if (position.z > lake->height + ActorSurfaceReach || position.GetSquaredDistance(a_eye) > BreakReach * BreakReach || !IsOnIce(*lake, position.x, position.y, 1.0f)) {
 		return;
 	}
 	const auto boundMin = a_actor->GetBoundMin();
 	const auto boundMax = a_actor->GetBoundMax();
 	const float width = std::max(ActorMinRadius, std::max(boundMax.x - boundMin.x, boundMax.y - boundMin.y));
+	if (lake->permanent) {
+		AddStamp(position.x, position.y, width * PermanentWalkerWidth, PermanentWalkerCrack);
+		return;
+	}
 	AddStamp(position.x, position.y, width, thin ? ThinIceBreak : WalkerCrack);
 	// past the thin rim of a fast reach the shader may show open water, so it stays quiet there
 	if (IsOnIce(*lake, position.x, position.y, FastShelf)) {
@@ -1534,12 +1542,15 @@ void IceCover::Prepass()
 	if (!globals::features::snowCover.loaded) {
 		return;
 	}
+	Util::StepTimer stepTimer("IceCover::Prepass");
 	// lighting reads the placed water under its snow even when nothing is frozen
 	ID3D11ShaderResourceView* landView = GetLandView();
 	globals::d3d::context->PSSetShaderResources(LAND_SLOT, 1, &landView);
 	ID3D11ShaderResourceView* vertexView = GetLandVertexView();
 	globals::d3d::context->PSSetShaderResources(LAND_VERTEX_SLOT, 1, &vertexView);
+	stepTimer.Mark("land");
 	UpdateShaders();
+	stepTimer.Mark("shaders");
 	if (perFrame.LakeCount == 0 && !perFrame.FarIce) {
 		return;
 	}
@@ -1548,14 +1559,18 @@ void IceCover::Prepass()
 	}
 	if (!baked && !bakeFailed) {
 		Bake();
+		stepTimer.Mark("bake");
 	}
 	if (!baked) {
 		return;
 	}
 	ReadProbes();
+	stepTimer.Mark("probe readback");
 	UpdateBreakMap();
+	stepTimer.Mark("break map");
 	DispatchProbes();
 	BindTextures();
+	stepTimer.Mark("probes and bind");
 }
 
 void IceCover::UpdateBreakMap()
@@ -1656,7 +1671,8 @@ void IceCover::RunProbes(ID3D11ComputeShader* a_shader, ID3D11Buffer* a_staging)
 	context->CSSetShaderResources(LAND_VERTEX_SLOT, 1, &nullSrv);
 	ID3D11Buffer* nullBuffer = nullptr;
 	context->CSSetConstantBuffers(0, 1, &nullBuffer);
-	context->CSSetConstantBuffers(6, 1, &nullBuffer);
+	// b6 stays on the shared FeatureData buffer: engine compute passes that CS replaces (volumetric
+	// lighting generate) read it without rebinding, so nulling it zeroed their feature settings.
 	context->CopyResource(a_staging, probeBuffer->resource.get());
 }
 

@@ -8,6 +8,11 @@
 
 using namespace SkinMaterials;
 
+namespace
+{
+	constexpr float kGearPatchScale = 0.15f;
+}
+
 void Skin::Invalidate(bool a_resources)
 {
 	++revision;
@@ -285,9 +290,16 @@ void Skin::Prepass()
 		if (!entry.ready || entry.revision != revision || entry.characterRevision != characters->revision)
 			Prepare(entry, *characters);
 	}
+	// Loaded off the render thread: a new character's textures stalled the frame for over 100 ms.
+	// Until one arrives its view stays null, which draws as no texture.
 	for (auto& [path, entry] : textures) {
-		if (!entry->prepared) {
-			entry->resource = SkinTextures::Load(path);
+		if (entry->prepared)
+			continue;
+		if (!entry->loading.valid())
+			entry->loading = std::async(std::launch::async, [path] { return SkinTextures::Load(path); }).share();
+		if (entry->loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+			entry->resource = entry->loading.get();
+			entry->loading = {};
 			entry->prepared = true;
 		}
 	}
@@ -298,7 +310,8 @@ void Skin::Prepass()
 			return frame - item.second.frame > 600 &&
 			       std::none_of(editor.surfaces.begin(), editor.surfaces.end(), [&](const auto& surface) { return surface.geometry.get() == item.first; });
 		});
-		std::erase_if(textures, [](const auto& item) { return item.second.use_count() == 1; });
+		// A load still in flight is kept: dropping its last future would block until the worker finishes.
+		std::erase_if(textures, [](const auto& item) { return item.second.use_count() == 1 && !item.second->loading.valid(); });
 	}
 }
 
@@ -369,7 +382,12 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	if (a_pass && a_pass->geometry && !SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {
 		// GetWetness walks the parent chain to find the actor; skip statics, which are never skinned.
 		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned)) {
-			data.skinPerGeometry = GetWetness(a_pass->geometry);
+			const bool gear = settings.GearWetness && SkinMaterials::IsGear(a_pass->shaderProperty);
+			data.skinPerGeometry = GetWetness(a_pass->geometry, gear);
+			if (gear && (data.skinPerGeometry.y > 0.0f || data.skinPerGeometry.w > 0.0f))
+				data.gearParams = { settings.GearDarkening, settings.GearGloss, kGearPatchScale, 1.0f };
+			data.skinMud = lastMud;
+			data.skinGrime = lastGrime;
 			// SkinFlow simulates skinned actor surfaces only; Bind leaves t117/t118 alone and returns zeros otherwise.
 			const auto flow = skinFlow.Bind(globals::d3d::context, a_pass);
 			data.skinFlowParams = flow.params;

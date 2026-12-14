@@ -10,6 +10,7 @@
 #include "EngineFix.h"
 #include "Feature.h"
 #include "Globals.h"
+#include "Profiler.h"
 #include "Menu.h"
 #include "Menu/BackgroundBlur.h"
 #include "ShaderCache.h"
@@ -615,15 +616,37 @@ struct IDXGISwapChain_Present
 		// Nsight Perf passes span one frame's rendering: ended before the overlay and Present, begun after.
 		NvPerf::OnPresentBegin();
 
+		// Hitch reports put this whole hook under "GPU": split it so a slow frame names our part
+		using Clock = std::chrono::steady_clock;
+		const auto hookStart = Clock::now();
+		Clock::duration presentTime{};
+
 		HRESULT retval = globals::features::hdrDisplay.HandleSwapChainPresent(
 			This,
 			SyncInterval,
 			Flags,
 			[&](IDXGISwapChain* swapChain, UINT syncInterval, UINT presentFlags) {
-				return func(swapChain, syncInterval, presentFlags);
+				const auto presentStart = Clock::now();
+				const auto hr = func(swapChain, syncInterval, presentFlags);
+				presentTime += Clock::now() - presentStart;
+				return hr;
 			});
 
+		const auto resetStart = Clock::now();
+		// Present blocks while the GPU or VSync holds the frame queue: the profiler's CPU/GPU-bound reading
+		globals::profiler->NoteFrameWait(static_cast<float>(std::chrono::duration<double, std::milli>(presentTime).count()));
 		globals::state->Reset();
+
+		const auto end = Clock::now();
+		const auto toMs = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+		const double resetMs = toMs(end - resetStart);
+		const double overlayMs = toMs(resetStart - hookStart - presentTime);
+		const double presentMs = toMs(presentTime);
+		static Clock::time_point lastSlowLog{};
+		if (std::max({ resetMs, overlayMs, presentMs }) >= Feature::kSlowCallMs && end - lastSlowLog >= std::chrono::seconds(1)) {
+			lastSlowLog = end;
+			logger::warn("[Slow hook] Present: menu and overlay {:.0f} ms, swap chain Present {:.0f} ms, frame reset {:.0f} ms", overlayMs, presentMs, resetMs);
+		}
 
 		FrameRecorder::OnPresentEnd();
 
@@ -873,6 +896,54 @@ struct BSInputDeviceManager_PollInputDevices
 
 namespace Hooks
 {
+	template <int N>
+	struct BSBatchRenderer_RenderPassImmediately
+	{
+		static void thunk(RE::BSRenderPass* pass, uint32_t technique, bool alphaTest, uint32_t renderFlags)
+		{
+			if (globals::shaderCache->IsEnabled() && Feature::ShouldSkipRenderPassForFeatures(pass))
+				return;
+			func(pass, technique, alphaTest, renderFlags);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// AE inlines the persistent pass loop. Only hook an unambiguous draw.
+	static std::uintptr_t FindPersistentPassListDrawCall()
+	{
+		constexpr std::size_t scanBytes = 0x200;
+		constexpr std::size_t callSize = 5;
+		const auto function = REL::RelocationID(100840, 107630).address();
+		const auto target = REL::RelocationID(100854, 107644).address();
+
+		std::uintptr_t found = 0;
+		for (auto site = function; site + callSize <= function + scanBytes; ++site) {
+			if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8)
+				continue;
+			if (site + callSize + *reinterpret_cast<const std::int32_t*>(site + 1) != target)
+				continue;
+			if (found)
+				return 0;
+			found = site;
+		}
+		return found;
+	}
+
+	static void InstallRenderPassHooks()
+	{
+		logger::info("Hooking BSBatchRenderer::RenderPassImmediately");
+		// Terrain Blending and Interior Sun wrap the second call site later.
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<1>>(REL::RelocationID(100877, 107673).address() + REL::Relocate(0x1E5, 0x1EE));
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<2>>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
+		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<3>>(REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED));
+		if (REL::Module::IsAE()) {
+			if (const auto persistentPassCall = FindPersistentPassListDrawCall(); persistentPassCall && SKSE::GetTrampoline().free_size() >= 14)
+				stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately<4>>(persistentPassCall);
+			else
+				logger::warn("Persistent pass list hook not installed; alpha groups bypass pass skipping and particle light detection");
+		}
+	}
+
 	struct BSGraphics_Renderer_Init_InitD3D
 	{
 		static void thunk()
@@ -946,6 +1017,8 @@ namespace Hooks
 	{
 		static void thunk(int64_t a1)
 		{
+			// Loading screens can render the UI without a world or shadow pass.
+			globals::state->DispatchSceneTransitions();
 			const bool temporal = Util::GetTemporal();
 			globals::state->UpdateSharedData(false, false);
 			Util::SetTemporal(temporal && globals::state->isLoadingMenuOpen);
@@ -1198,6 +1271,10 @@ namespace Hooks
 
 		static uint64_t Register(RE::BSGraphics::BSShaderAccumulator* accum, RE::NiAVObject* object, uint64_t flags)
 		{
+			const auto& interiorSun = globals::features::interiorSun;
+			if (interiorSun.CullsToWindowShafts() && HiZOcclusion::GetPassKind(static_cast<uint32_t>(accum->GetRuntimeData().renderMode)) == HiZOcclusion::kSunShadowPass && interiorSun.IsOutsideWindowShafts(accum->camera, object))
+				return 0;
+
 			auto& hiz = globals::features::hiZOcclusion;
 			if (hiz.loaded && hiz.settings.enableHiZCulling) {
 				const auto renderMode = static_cast<uint32_t>(accum->GetRuntimeData().renderMode);
@@ -1228,7 +1305,9 @@ namespace Hooks
 				if (collectStats)
 					hiz.stats.renderModeCalls[renderMode].fetch_add(1, std::memory_order_relaxed);
 
+				// Opening detection reads the whole sun map, so a caster hidden from the camera still has to close its hole
 				const bool allowCulling = pass != 0 && hiz.CullsRenderMode(renderMode) &&
+				                          !(pass == HiZOcclusion::kSunShadowPass && interiorSun.DrawsIntoSunCascades()) &&
 				                          (pass != HiZOcclusion::kCameraPass || HiZOcclusion::IsMainViewRegistration(renderMode, accum)) &&
 				                          !globals::features::skylighting.inOcclusion &&
 				                          !(globals::state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections)) &&
@@ -1435,6 +1514,8 @@ namespace Hooks
 
 		logger::info("Hooking BSGraphics::SetDirtyStates");
 		stl::detour_thunk<BSGraphics_SetDirtyStates>(REL::RelocationID(75580, 77386));
+
+		InstallRenderPassHooks();
 
 		logger::info("Hooking BSGraphics::Renderer::InitD3D");
 		stl::write_thunk_call<BSGraphics_Renderer_Init_InitD3D>(REL::RelocationID(75595, 77226).address() + REL::Relocate(0x50, 0x2BC));

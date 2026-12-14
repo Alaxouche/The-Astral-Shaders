@@ -13,6 +13,8 @@ namespace SeasonsParticles
 	static const uint TypePollen = 1;
 	static const uint TypePetal = 2;
 	static const uint TypeSeed = 3;
+	// Dead conifer needles, which fall in pine woods where broadleaf trees would drop leaves.
+	static const uint TypeNeedle = 4;
 
 	// Particle flags, in Packed bits 28-31.
 	static const uint FlagLanded = 1u << 0;
@@ -48,13 +50,15 @@ namespace SeasonsParticles
 		float4 TreeGrid;  // xy min corner of cell (0, 0) (absolute), z 1 / cell size, w cell size
 		float4 Shares;    // Cumulative spawn shares: leaves, + pollen, + petals, + seeds
 		float4 Params;    // x max distance, y size scale, z delta time, w time
-		float4 Params2;   // x share of leaves spawned in the open, y rain 0-1, z autumn 0-1, w unused
+		float4 Params2;   // x share of leaves spawned in the open, y rain 0-1, z autumn 0-1, w viewport height in pixels
+		float4 Params3;   // x share of conifers among the trees around the player, yzw unused
 		uint ActiveCount;
 		uint SlotCount;
 		uint FrameSeed;
 		uint FrameFlags;
 		float4 TreeCdf[64];    // Cumulative leaf spawn weight of the 256 tree cells, 0 to 1
 		float4 TreeBaseZ[64];  // Mean trunk base height per tree cell (absolute)
+		float4 TreeNeedle[64];  // Share of conifers per tree cell, 0 to 1: the share of its falling foliage that is needles
 	};
 
 	uint Mix(uint seed)
@@ -127,7 +131,7 @@ namespace SeasonsParticles
 
 	bool IsFlat(uint type)
 	{
-		return type == TypeLeaf || type == TypePetal;
+		return type == TypeLeaf || type == TypePetal || type == TypeNeedle;
 	}
 }
 

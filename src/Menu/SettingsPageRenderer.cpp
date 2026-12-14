@@ -14,6 +14,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
+#include "QualityProfiles.h"
 #include "SettingsSections.h"
 #include "ThemeManager.h"
 #include "Utils/UI.h"
@@ -44,6 +45,13 @@ namespace
 
 	// Sub-nav order. Each group's sections are contiguous; the first section is the fallback for unknown IDs.
 	constexpr std::array kSections = {
+		Section{ Ids::kQualityProfiles, Group::General, false, [](PageState&) {
+					QualityProfiles::DrawCard();
+					ImGui::Spacing();
+					QualityProfiles::Governor::DrawCard();
+					ImGui::Spacing();
+					QualityProfiles::DrawTable();
+				} },
 		Section{ Ids::kShadersCache, Group::General, false, [](PageState&) {
 					SettingsTabRenderer::RenderShadersSection();
 					AdvancedSettingsRenderer::RenderCompilerSection();
@@ -92,6 +100,8 @@ namespace
 
 	const char* GetSectionTitle(std::string_view id)
 	{
+		if (id == Ids::kQualityProfiles)
+			return T("menu.settings.tab_profiles", "Quality Profiles");
 		if (id == Ids::kShadersCache)
 			return T("menu.settings.nav_shaders_cache", "Shaders & Cache");
 		if (id == Ids::kKeybindings)
@@ -126,6 +136,8 @@ namespace
 	/** @brief One-line summary shown under a section's title, or nullptr to show the group name instead. */
 	const char* GetSectionDescription(std::string_view id)
 	{
+		if (id == Ids::kQualityProfiles)
+			return T("menu.settings.desc_quality_profiles", "Performance, Standard and Ultra in one click, and the governor that holds a target frame rate by moving between them.");
 		if (id == Ids::kShadersCache)
 			return T("menu.settings.desc_shaders_cache", "Whether Community Shaders replaces the game's shaders, how compiled shaders are cached, and how many threads compile them.");
 		if (id == Ids::kKeybindings)

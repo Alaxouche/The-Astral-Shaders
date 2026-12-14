@@ -10,6 +10,8 @@
 
 #include "../../Deferred.h"
 #include "../../Hooks.h"
+#include "../../Profiler.h"
+#include "Globals.h"
 #include "../../State.h"
 #include "../../Util.h"
 #include "../../Utils/NvApiDrs.h"
@@ -819,6 +821,8 @@ void Streamline::UpdateReflex()
 		logger::warn("[Streamline {}] Reflex sleep call failed: {}", instanceTag, magic_enum::enum_name(result));
 	}
 	lastReflexSleepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - sleepStart).count();
+	// Reflex holds the render thread here instead of in Present
+	globals::profiler->NoteFrameWait(static_cast<float>(lastReflexSleepMs));
 
 	// The frame's simulation begins right after the Reflex sleep returns; the matching
 	// eSimulationEnd (and the render/present markers) are emitted on the present path.

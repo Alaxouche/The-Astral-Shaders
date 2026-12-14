@@ -77,6 +77,11 @@ public:
 	 */
 	static void RenderKeybindingsSection(
 		SettingsState& state);
+	/**
+	 * @brief Language dropdown listing every available locale; selecting one switches the interface language.
+	 * @param label ImGui label of the combo; use a ##id to hide it.
+	 */
+	static void RenderLanguageCombo(const char* label);
 	/** @brief Interface language picker. */
 	static void RenderLanguageSection();
 	/** @brief General interface options (animations, window and layout, tooltips); drawn on the Behavior tab. */
@@ -98,6 +103,8 @@ private:
 	/** @brief Draws the active setting-constraint table; renders nothing when no constraints are active. */
 	static void RenderActiveConstraintsSection();
 
+	/** @brief The Quality Profiles tab: the one-click tier card and the table of what each tier sets. */
+	static void RenderProfilesTab();
 	static void RenderShadersTab();
 	static void RenderKeybindingsTab(
 		SettingsState& state);

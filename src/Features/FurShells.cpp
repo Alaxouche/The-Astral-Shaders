@@ -6,6 +6,7 @@
 #include "Utils/OpenShadersCompat.h"
 
 #include "Features/FurShells/AssetScan.h"
+#include "Features/SnowCover.h"
 #include "Features/Wind/Wind.h"
 #include "Globals.h"
 #include "GpuPass.h"
@@ -49,7 +50,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	InertiaDroopExponent,
 	InertiaMaxBend,
 	TouchStrength,
-	ShowTouchEdges)
+	ShowTouchEdges,
+	RoofSnow,
+	RoofSnowDepth,
+	RoofSnowShells,
+	RoofSnowDistance)
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FurShells::ShellOverride,
@@ -78,6 +83,7 @@ namespace
 	constexpr uint32_t VertexPerPassSlot = 13;
 	constexpr uint32_t PixelPerPassSlot = 13;
 	constexpr uint32_t ResolvesPerFrame = 16;
+	constexpr uint32_t DepthCopyIdleReleaseFrames = 600;
 	constexpr size_t MaxEntries = 8192;
 	constexpr size_t MaxMissingShells = 65536;
 	constexpr uint32_t InertiaExpireFrames = 120;
@@ -436,6 +442,9 @@ void FurShells::LoadSettings(json& o_json)
 	settings.ShellColor = std::clamp(settings.ShellColor, 0.0f, 1.0f);
 	settings.FadeStart = std::clamp(settings.FadeStart, 0.0f, 8000.0f);
 	settings.FadeEnd = std::clamp(settings.FadeEnd, 0.0f, 8000.0f);
+	settings.RoofSnowDepth = Util::ClampFiniteRange(settings.RoofSnowDepth, 1.0f, 20.0f, Settings{}.RoofSnowDepth);
+	settings.RoofSnowShells = std::clamp(settings.RoofSnowShells, 2u, MaxShells);
+	settings.RoofSnowDistance = Util::ClampFiniteRange(settings.RoofSnowDistance, 500.0f, 8000.0f, Settings{}.RoofSnowDistance);
 }
 
 void FurShells::SaveSettings(json& o_json)
@@ -513,6 +522,25 @@ void FurShells::DrawSettings()
 	ImGui::Checkbox(T(TKEY("show_touch_edges"), "Show Touch Edges"), &settings.ShowTouchEdges);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped("%s", T(TKEY("show_touch_edges_tooltip"), "Tints touched fur to show how far a hand or body reaches: red inside the touching shape, magenta along the edge of the affected fur, cyan to yellow as the push grows. For tuning only."));
+
+	ImGui::SeparatorText(T(TKEY("roof_snow_header"), "Roof Snow"));
+	ImGui::Checkbox(T(TKEY("roof_snow"), "Snow Slabs On Roofs"), &settings.RoofSnow);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("roof_snow_tooltip"), "Gives the snow Snow Cover lays on building roofs real thickness: a lumpy slab that stands above the roof and shows its edge along eaves and ridges. Needs Snow Cover with Rooftop Snow above 0. Each layer is another lighting pass over the roof."));
+	{
+		Util::DisableGuard disable(!settings.RoofSnow);
+		ImGui::SliderFloat(T(TKEY("roof_snow_depth"), "Slab Depth"), &settings.RoofSnowDepth, 1.0f, 20.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("roof_snow_depth_tooltip"), "Thickness of a full snow slab in game units. Thin snow at the edge of the cover keeps a thinner slab."));
+		int roofShells = static_cast<int>(settings.RoofSnowShells);
+		if (ImGui::SliderInt(T(TKEY("roof_snow_shells"), "Slab Layers"), &roofShells, 2, static_cast<int>(MaxShells), "%d", ImGuiSliderFlags_AlwaysClamp))
+			settings.RoofSnowShells = static_cast<uint32_t>(roofShells);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("roof_snow_shells_tooltip"), "Layers drawn up close. More layers hide the steps along a slab's edge at a higher cost."));
+		ImGui::SliderFloat(T(TKEY("roof_snow_distance"), "Slab Distance"), &settings.RoofSnowDistance, 500.0f, 8000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("roof_snow_distance_tooltip"), "Roofs farther than this keep flat snow. Slabs sink into the roof over the last quarter of the distance."));
+	}
 
 	ImGui::Checkbox(T(TKEY("overlay_fur"), "Show Overlays On Fur"), &settings.OverlayFur);
 	if (auto _tt = Util::HoverTooltipWrapper())
@@ -732,6 +760,13 @@ void FurShells::Reset()
 	monoDraws = 0;
 	lastDiffuse = nullptr;
 	lastLookup = {};
+	if (depthCopy && ++depthCopyIdleFrames > DepthCopyIdleReleaseFrames) {
+		ID3D11ShaderResourceView* none = nullptr;
+		globals::d3d::context->PSSetShaderResources(DepthTextureSlot, 1, &none);
+		depthCopy = nullptr;
+		depthCopyView = nullptr;
+		rootTest = false;
+	}
 	if (!entries.empty() && globals::state->IsMainOrLoadingMenuOpen())
 		entries.clear();
 	deferredPasses.clear();
@@ -904,7 +939,8 @@ void FurShells::BeginPass(RE::BSShader* a_shader, RE::BSRenderPass* a_pass)
 	if (instanceCount != 0)
 		EndPass();
 
-	if (!settings.Enabled || !shellAssetsPresent.load(std::memory_order_relaxed) || !perPassCB || !noColorWrite || !a_pass || !globals::shaderCache->IsEnabled())
+	const bool shellAssets = shellAssetsPresent.load(std::memory_order_relaxed);
+	if (!settings.Enabled || (!shellAssets && !settings.RoofSnow) || !perPassCB || !noColorWrite || !a_pass || !globals::shaderCache->IsEnabled())
 		return;
 
 	auto* state = globals::state;
@@ -926,6 +962,8 @@ void FurShells::BeginPass(RE::BSShader* a_shader, RE::BSRenderPass* a_pass)
 		return;
 
 	const float distance = IsFirstPersonPass() ? 0.0f : std::max(0.0f, geometry->worldBound.center.GetDistance(Util::GetEyePosition()) - geometry->worldBound.radius);
+	if (BeginSnowPass(a_shader, geometry, distance) || !shellAssets)
+		return;
 	if (distance >= std::max(settings.FadeEnd, overrideFadeEnd) || !CanDrawShells(geometry))
 		return;
 
@@ -1006,6 +1044,56 @@ void FurShells::BeginPass(RE::BSShader* a_shader, RE::BSRenderPass* a_pass)
 	furPixelShader = reinterpret_cast<ID3D11PixelShader*>(pixelShader->shader);
 	depthPixelShader = reinterpret_cast<ID3D11PixelShader*>(depthShader->shader);
 	BindPass(perPass, shellView, normalView);
+}
+
+bool FurShells::BeginSnowPass(RE::BSShader* a_shader, RE::BSGeometry* a_geometry, float a_distance)
+{
+	constexpr uint32_t RooftopFlag = static_cast<uint32_t>(State::ExtraShaderDescriptors::SnowRooftop);
+	constexpr uint32_t SnowFreeFlags = static_cast<uint32_t>(State::ExtraShaderDescriptors::NoSnow) | static_cast<uint32_t>(State::ExtraShaderDescriptors::SnowInactive);
+
+	auto* state = globals::state;
+	const uint32_t extra = state->permutationData.ExtraShaderDescriptor;
+	if (!settings.RoofSnow || !globals::features::snowCover.loaded || (extra & RooftopFlag) == 0 || (extra & SnowFreeFlags) != 0)
+		return false;
+
+	// Static architecture only, with tangent-space normals: the snow mode lift reads the vertex normal.
+	const auto type = a_geometry->GetType().get();
+	if (a_geometry->GetGeometryRuntimeData().skinInstance || (type != RE::BSGeometry::Type::kTriShape && type != RE::BSGeometry::Type::kMeshLODTriShape) ||
+		(state->modifiedVertexDescriptor & ModelSpaceNormalsFlag) != 0)
+		return false;
+	if (a_distance >= settings.RoofSnowDistance)
+		return true;
+
+	// The slab sinks into the roof over the last quarter of the distance rather than popping off.
+	const float fade = std::clamp((settings.RoofSnowDistance - a_distance) / (settings.RoofSnowDistance * 0.25f), 0.0f, 1.0f);
+	const float length = settings.RoofSnowDepth * fade;
+	const float pixels = GetFurPixels(length, a_distance);
+	if (pixels < 0.5f)
+		return true;
+
+	const float layers = std::clamp(pixels / PixelsPerShell, 1.0f, static_cast<float>(std::min(settings.RoofSnowShells, MaxShells)));
+	const auto shells = static_cast<uint32_t>(std::ceil(layers));
+
+	auto* shaderCache = globals::shaderCache;
+	auto* vertexShader = shaderCache->GetVertexShader(*a_shader, state->modifiedVertexDescriptor | FurFlag);
+	auto* pixelShader = shaderCache->GetPixelShader(*a_shader, state->modifiedPixelDescriptor | FurFlag);
+	auto* depthShader = shaderCache->GetPixelShader(*a_shader, state->modifiedPixelDescriptor | FurDepthFlag);
+	if (!vertexShader || !pixelShader || !depthShader)
+		return true;
+
+	// No shell texture, wind, inertia or touch: the slab is solid and still, and Snow Cover's snow factor trims it in the PS.
+	PerPass perPass{ length, static_cast<float>(shells), 0.0f, 0.0f, 1.0f, 0.8f, 0.0f, 0.0f, 1.0f, layers - static_cast<float>(shells - 1) };
+	perPass.Wind = float4(0.0f, 0.0f, 0.0f, 0.0f);
+	perPass.WetStrength = 0.0f;
+	perPass.Inertia = float3(0.0f, 0.0f, 0.0f);
+	perPass.SnowMode = 1.0f;
+	maxShells = std::max(maxShells, shells);
+
+	furVertexShader = reinterpret_cast<ID3D11VertexShader*>(vertexShader->shader);
+	furPixelShader = reinterpret_cast<ID3D11PixelShader*>(pixelShader->shader);
+	depthPixelShader = reinterpret_cast<ID3D11PixelShader*>(depthShader->shader);
+	BindPass(perPass, nullptr, nullptr);
+	return true;
 }
 
 void FurShells::FillTouch(PerPass& a_perPass, const RE::BSGeometry* a_geometry)
@@ -1468,6 +1556,7 @@ bool FurShells::CopySceneDepth()
 		Util::SetResourceName(depthCopyView.get(), "FurShells::DepthCopy SRV");
 	}
 
+	depthCopyIdleFrames = 0;
 	globals::d3d::context->CopyResource(depthCopy.get(), texture);
 	return true;
 }

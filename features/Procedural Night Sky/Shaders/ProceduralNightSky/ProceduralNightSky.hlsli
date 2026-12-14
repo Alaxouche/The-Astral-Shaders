@@ -43,6 +43,9 @@ namespace ProceduralNightSky
 	static const float3x3 GalaxyOctaveRotation = float3x3(0.0, 0.8, 0.6, -0.8, 0.36, -0.48, -0.6, -0.48, 0.64);
 	static const float GalaxyNebulaCells = 48.0;
 	static const float GalaxyClusterCells = 90.0;
+	// Latitudes past which no nebula or cluster reaches, from their largest center offset and radius
+	static const float GalaxyNebulaReach = 0.171;
+	static const float GalaxyClusterReach = 0.2;
 	static const float3 GalaxyNebulaColor = float3(1.0, 0.42, 0.5);
 	static const float3 GalaxyNebulaCoreColor = float3(0.75, 1.0, 0.95);
 	static const float3 NeighbourDirection = float3(0.11217, -0.43583, 0.89302);
@@ -71,6 +74,12 @@ namespace ProceduralNightSky
 		return cell - AuroraPeriod * floor(cell / AuroraPeriod);
 	}
 
+	float2 NextWrappedCell(float2 wrapped)
+	{
+		float2 next = wrapped + 1.0;
+		return next >= AuroraPeriod ? 0.0 : next;
+	}
+
 	float GradientNoise(float2 p)
 	{
 		float2 cell = floor(p);
@@ -78,7 +87,7 @@ namespace ProceduralNightSky
 		float2 blend = offset * offset * offset * (offset * (offset * 6.0 - 15.0) + 10.0);
 
 		float2 low = WrapCell(cell);
-		float2 high = WrapCell(cell + 1.0);
+		float2 high = NextWrappedCell(low);
 		float bottom = lerp(dot(Hash22(low) * 2.0 - 1.0, offset), dot(Hash22(float2(high.x, low.y)) * 2.0 - 1.0, offset - float2(1.0, 0.0)), blend.x);
 		float top = lerp(dot(Hash22(float2(low.x, high.y)) * 2.0 - 1.0, offset - float2(0.0, 1.0)), dot(Hash22(high) * 2.0 - 1.0, offset - 1.0), blend.x);
 		return lerp(bottom, top, blend.y);
@@ -90,13 +99,14 @@ namespace ProceduralNightSky
 		float blend = x - cell;
 		blend = blend * blend * blend * (blend * (blend * 6.0 - 15.0) + 10.0);
 
-		float2 wrapped = WrapCell(float2(cell, cell + 1.0));
-		return lerp(Hash12(float2(wrapped.x, row)), Hash12(float2(wrapped.y, row)), blend);
+		float low = WrapCell(cell).x;
+		float high = NextWrappedCell(low).x;
+		return lerp(Hash12(float2(low, row)), Hash12(float2(high, row)), blend);
 	}
 
+	// Takes a cell already scaled by GradientNoise3, which shares the scaling between its eight corners
 	float3 Hash33(float3 p)
 	{
-		p = frac(p * float3(0.1031, 0.1030, 0.0973));
 		p += dot(p, p.yxz + 33.33);
 		return frac((p.xxy + p.yxx) * p.zyx);
 	}
@@ -107,14 +117,16 @@ namespace ProceduralNightSky
 		float3 offset = p - cell;
 		float3 blend = offset * offset * offset * (offset * (offset * 6.0 - 15.0) + 10.0);
 
-		float n000 = dot(Hash33(cell) * 2.0 - 1.0, offset);
-		float n100 = dot(Hash33(cell + float3(1.0, 0.0, 0.0)) * 2.0 - 1.0, offset - float3(1.0, 0.0, 0.0));
-		float n010 = dot(Hash33(cell + float3(0.0, 1.0, 0.0)) * 2.0 - 1.0, offset - float3(0.0, 1.0, 0.0));
-		float n110 = dot(Hash33(cell + float3(1.0, 1.0, 0.0)) * 2.0 - 1.0, offset - float3(1.0, 1.0, 0.0));
-		float n001 = dot(Hash33(cell + float3(0.0, 0.0, 1.0)) * 2.0 - 1.0, offset - float3(0.0, 0.0, 1.0));
-		float n101 = dot(Hash33(cell + float3(1.0, 0.0, 1.0)) * 2.0 - 1.0, offset - float3(1.0, 0.0, 1.0));
-		float n011 = dot(Hash33(cell + float3(0.0, 1.0, 1.0)) * 2.0 - 1.0, offset - float3(0.0, 1.0, 1.0));
-		float n111 = dot(Hash33(cell + 1.0) * 2.0 - 1.0, offset - 1.0);
+		float3 low = frac(cell * float3(0.1031, 0.1030, 0.0973));
+		float3 high = frac((cell + 1.0) * float3(0.1031, 0.1030, 0.0973));
+		float n000 = dot(Hash33(low) * 2.0 - 1.0, offset);
+		float n100 = dot(Hash33(float3(high.x, low.yz)) * 2.0 - 1.0, offset - float3(1.0, 0.0, 0.0));
+		float n010 = dot(Hash33(float3(low.x, high.y, low.z)) * 2.0 - 1.0, offset - float3(0.0, 1.0, 0.0));
+		float n110 = dot(Hash33(float3(high.xy, low.z)) * 2.0 - 1.0, offset - float3(1.0, 1.0, 0.0));
+		float n001 = dot(Hash33(float3(low.xy, high.z)) * 2.0 - 1.0, offset - float3(0.0, 0.0, 1.0));
+		float n101 = dot(Hash33(float3(high.x, low.y, high.z)) * 2.0 - 1.0, offset - float3(1.0, 0.0, 1.0));
+		float n011 = dot(Hash33(float3(low.x, high.yz)) * 2.0 - 1.0, offset - float3(0.0, 1.0, 1.0));
+		float n111 = dot(Hash33(high) * 2.0 - 1.0, offset - 1.0);
 
 		float front = lerp(lerp(n000, n100, blend.x), lerp(n010, n110, blend.x), blend.y);
 		float back = lerp(lerp(n001, n101, blend.x), lerp(n011, n111, blend.x), blend.y);
@@ -127,7 +139,11 @@ namespace ProceduralNightSky
 		float amplitude = 0.5;
 		float frequency = 1.0;
 		for (uint i = 0; i < octaves; i++) {
-			sum += GradientNoise3(p) * amplitude * saturate(1.5 - 2.0 * footprint * frequency);
+			// Every octave after one too fine for the pixel is finer still
+			float weight = saturate(1.5 - 2.0 * footprint * frequency);
+			if (weight <= 0.0)
+				break;
+			sum += GradientNoise3(p) * amplitude * weight;
 			p = mul(GalaxyOctaveRotation, p) * 2.03 + 11.7;
 			amplitude *= 0.5;
 			frequency *= 2.03;
@@ -324,6 +340,12 @@ namespace ProceduralNightSky
 		return light;
 	}
 
+	float Sech(float x)
+	{
+		float decay = exp(-abs(x));
+		return 2.0 * decay / (1.0 + decay * decay);
+	}
+
 	struct GalaxySample
 	{
 		float3 light;
@@ -362,6 +384,7 @@ namespace ProceduralNightSky
 
 			float tMax = min(GalaxyDepth, GalaxyLayerTop / max(abs(s), 0.02));
 			float2 barAxis = float2(cos(GalaxyBarAngle), sin(GalaxyBarAngle));
+			float2 dustLead = float2(cos(GalaxyDustLead), -sin(GalaxyDustLead));
 			float3 transmittance = 1.0;
 			float3 light = 0.0;
 			for (uint i = 0; i < GalaxySteps; i++) {
@@ -371,13 +394,19 @@ namespace ProceduralNightSky
 				float3 x = GalaxyObserver + ray * t;
 
 				float radius = max(length(x.xy), 1e-3);
-				float spiral = atan2(x.y, x.x) - log(radius) * GalaxyArmWinding;
-				float crest = pow(0.5 + 0.5 * cos(GalaxyArmCount * spiral + GalaxyArmPhase), GalaxyArmSharpness) * smoothstep(0.25, 0.55, radius);
-				float dustCrest = pow(0.5 + 0.5 * cos(GalaxyArmCount * spiral + GalaxyArmPhase + GalaxyDustLead), GalaxyArmSharpness);
+				// Cosine and sine of the spiral phase without atan2: squaring the direction twice turns it by GalaxyArmCount, which has to stay 4
+				float2 arm = x.xy / radius;
+				arm = float2(arm.x * arm.x - arm.y * arm.y, 2.0 * arm.x * arm.y);
+				arm = float2(arm.x * arm.x - arm.y * arm.y, 2.0 * arm.x * arm.y);
+				float2 twist;
+				sincos(GalaxyArmCount * GalaxyArmWinding * log(radius) - GalaxyArmPhase, twist.y, twist.x);
+				float2 spiral = float2(dot(arm, twist), arm.y * twist.x - arm.x * twist.y);
+				float crest = pow(saturate(0.5 + 0.5 * spiral.x), GalaxyArmSharpness) * smoothstep(0.25, 0.55, radius);
+				float dustCrest = pow(saturate(0.5 + 0.5 * dot(spiral, dustLead)), GalaxyArmSharpness);
 
 				float scaleHeight = GalaxyStarHeight * (1.0 + 0.5 * max(radius - 1.0, 0.0));
-				float starSech = 1.0 / cosh(x.z / scaleHeight);
-				float dustSech = 1.0 / cosh(x.z / GalaxyDustHeight);
+				float starSech = Sech(x.z / scaleHeight);
+				float dustSech = Sech(x.z / GalaxyDustHeight);
 				float disk = exp((1.0 - radius) / GalaxyStarLength) * starSech * starSech * smoothstep(0.12, 0.4, radius) * smoothstep(2.0, 1.5, radius);
 
 				float2 barPlane = float2(dot(x.xy, barAxis), dot(x.xy, float2(-barAxis.y, barAxis.x)));
@@ -390,9 +419,9 @@ namespace ProceduralNightSky
 				unresolved *= unresolved;
 				float3 emission = (GalaxyOldColor * disk + youngColor * disk * crest * 1.2) * lerp(1.0, starClouds, saturate(t * 2.0)) + GalaxyBulgeColor * bulge;
 
-				float3 depth = dust * dt * GalaxyReddening;
-				light += transmittance * exp(-0.5 * depth) * emission * unresolved * dt;
-				transmittance *= exp(-depth);
+				float3 halfStep = exp(-0.5 * dust * dt * GalaxyReddening);
+				light += transmittance * halfStep * emission * unresolved * dt;
+				transmittance *= halfStep * halfStep;
 			}
 
 			float fade = smoothstep(GalaxyReach, GalaxyReach - 0.07, abs(latitude));
@@ -404,9 +433,9 @@ namespace ProceduralNightSky
 			float longitude = atan2(ray.y, ray.x);
 			float featureScale = 0.35 + shaped;
 			float3 features = 0.0;
-			[branch] if (style.nebulae > 0.0)
+			[branch] if (style.nebulae > 0.0 && abs(latitude) < GalaxyNebulaReach)
 				features += GalaxyNebulae(direction, longitude, latitude, pixelAngle) * style.nebulae * 0.5;
-			[branch] if (style.clusters > 0.0)
+			[branch] if (style.clusters > 0.0 && abs(latitude) < GalaxyClusterReach)
 				features += GalaxyClusters(starUv, longitude, latitude, pixelAngle) * style.clusters;
 			features *= featureScale * sqrt(transmittance);
 
@@ -472,9 +501,20 @@ namespace ProceduralNightSky
 			float presence = 0.42 + 0.58 * smoothstep(-0.12, 0.2, GradientNoise(float2(along * 0.17 + timer * 0.013, arc * 3.7 + 40.0)));
 			float pulse = 0.8 + 0.4 * RibbonNoise(along * 0.45 - timer * 0.09, arc + 50.0);
 			float base = 0.03 + 0.16 * RibbonNoise(along * 0.9 + timer * 0.04, arc + 60.0);
-			float rays = lerp(0.5, RibbonNoise(along * 6.5 + timer * 0.21, arc + 70.0), detail.x);
-			float strands = lerp(0.5, RibbonNoise(along * 13.7 - timer * 0.33, arc + 75.0), detail.y);
-			float fine = lerp(0.5, RibbonNoise(along * 29.0 - timer * 0.47, arc + 80.0), detail.z);
+			float rays = 0.5;
+			float strands = 0.5;
+			float fine = 0.5;
+			// detail falls with frequency, so a faded layer means every finer one is faded too
+			[branch] if (detail.x > 0.0)
+			{
+				rays = lerp(0.5, RibbonNoise(along * 6.5 + timer * 0.21, arc + 70.0), detail.x);
+				[branch] if (detail.y > 0.0)
+				{
+					strands = lerp(0.5, RibbonNoise(along * 13.7 - timer * 0.33, arc + 75.0), detail.y);
+					[branch] if (detail.z > 0.0)
+						fine = lerp(0.5, RibbonNoise(along * 29.0 - timer * 0.47, arc + 80.0), detail.z);
+				}
+			}
 			float streak = 0.12 + 1.5 * rays * rays * rays + 0.5 * strands * strands * (0.25 + rays) + 0.7 * fine * fine * fine * (0.3 + rays);
 
 			// Brighter rays reach higher
@@ -516,7 +556,9 @@ namespace ProceduralNightSky
 		const SharedData::ProceduralNightSkySettings settings = SharedData::proceduralNightSkySettings;
 
 		GalaxyStyle galaxyStyle = GetGalaxyStyle(settings.galaxyStyle);
-		bool proceduralGalaxy = settings.galaxyProcedural != 0 && settings.galaxyIntensity > 0.0;
+		// Below the horizon and by day everything here is multiplied by zero
+		bool visible = horizon > 0.0 && any(starTint > 0.0);
+		bool proceduralGalaxy = visible && settings.galaxyProcedural != 0 && settings.galaxyIntensity > 0.0;
 
 		float3 starDensity = 1.0;
 		[branch] if (proceduralGalaxy)
@@ -526,7 +568,7 @@ namespace ProceduralNightSky
 		}
 
 		float3 starLight = 0.0;
-		[branch] if (settings.starIntensity > 0.0)
+		[branch] if (visible && settings.starIntensity > 0.0)
 			starLight = Stars(starDirection, pixelAngle, settings.starTwinkle, SharedData::Timer, starDensity) * settings.starIntensity;
 
 		float3 galaxyLight = 0.0;
@@ -540,7 +582,7 @@ namespace ProceduralNightSky
 			galaxyLight *= settings.galaxyIntensity;
 		}
 
-		[branch] if (settings.shootingStarIntensity > 0.0)
+		[branch] if (visible && settings.shootingStarIntensity > 0.0)
 			starLight += ShootingStar(view, pixelAngle, settings.shootingStarHead, settings.shootingStarTail, settings.shootingStarWidth) * settings.shootingStarIntensity;
 
 		float3 emitted = (ColorManagement::SRGBToWorking(starLight) + ColorManagement::SRGBToWorking(galaxyLight)) * starTint;

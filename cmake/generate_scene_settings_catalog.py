@@ -45,6 +45,8 @@ UNCATALOGED_PERSISTED_AGGREGATE_TYPES = {
     "PhysicalSky::WeatherCloudSettings",
     # World-map fog: scene layers never resolve while the map is open.
     "ExponentialHeightFog::MapFogSettings",
+    # Astral: Surface Weather strengths; the calendar and live weather already drive the effects per scene.
+    "WetnessEffects::SurfaceWeather",
 }
 
 PRIMITIVE_TYPES = {

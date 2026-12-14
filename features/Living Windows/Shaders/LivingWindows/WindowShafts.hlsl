@@ -1,4 +1,5 @@
-// Window light shafts: volumetric sun rays entering through Living Windows glass.
+// Window light shafts: volumetric sun rays entering through Living Windows glass, and the light of a
+// lightning strike thrown into the room through the same panes during a thunderstorm.
 //
 // renderShafts (CS, half dynamic res): reconstructs each pixel's world ray from the camera
 // basis and frustum slopes, marches it up to the scene depth, and accumulates in-scattering
@@ -30,6 +31,7 @@ cbuffer ShaftCB : register(b0)
 	float4 Dims;         // dynamic half-res W, H, dynamic full-res W, H
 	float4 Dims2;        // allocated half-res texture W, H; unused zw
 	float4 Params;       // beam length, density, window count, frame (jitter)
+	float4 FlashColor;   // rgb lightning flash through the panes (0 between strikes), w = reach in pane radii
 	float4 WindowCenter[MAX_SHAFT_WINDOWS];  // xyz camera-relative center, w = lateral radius
 	float4 WindowNormal[MAX_SHAFT_WINDOWS];  // xyz pane normal (0 = unknown), w unused
 };
@@ -73,7 +75,26 @@ float PhaseHG(float cosTheta, float g)
 	const float phase = PhaseHG(dot(rayNorm, SunDir.xyz), SunDir.w);
 	const uint count = min(uint(Params.z), MAX_SHAFT_WINDOWS);
 
+	// Storm flash: each pane throws the strike's light into the room, falling off with distance and the angle
+	// to the pane. No surface normals here, so the light lands on whatever the pixel shows, plus a glow in the air.
+	float3 flashLum = 0.0;
+	[branch] if (any(FlashColor.rgb > 0.0))
+	{
+		const float3 surface = rayPerZ * min(viewZ, DepthParams.z * 4.0);
+		float light = 0.0;
+		for (uint f = 0; f < count; f++) {
+			const float3 d = surface - WindowCenter[f].xyz;
+			const float dist2 = dot(d, d);
+			const float reach = WindowCenter[f].w * FlashColor.w;
+			const float3 n = WindowNormal[f].xyz;
+			const float facing = dot(n, n) > 0.1 ? lerp(0.2, 1.0, abs(dot(n, d * rsqrt(max(dist2, 1e-4))))) : 0.6;
+			light += facing * reach * reach / (dist2 + reach * reach);
+		}
+		flashLum = FlashColor.rgb * light;
+	}
+
 	float accum = 0.0;
+	[branch] if (any(SunColor.rgb > 0.0))
 	for (float s = 0.0; s < steps; s += 1.0) {
 		const float z = (s + jitter) * stepZ;
 		const float3 p = rayPerZ * z;  // camera-relative sample point
@@ -97,7 +118,7 @@ float PhaseHG(float cosTheta, float g)
 		}
 	}
 
-	const float3 lum = SunColor.rgb * (accum * Params.y * 0.001 * phase);
+	const float3 lum = SunColor.rgb * (accum * Params.y * 0.001 * phase) + flashLum;
 	ShaftOut[tid] = float4(lum, 0.0);
 }
 

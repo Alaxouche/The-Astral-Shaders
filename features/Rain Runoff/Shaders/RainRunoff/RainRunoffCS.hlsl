@@ -228,7 +228,8 @@ RWTexture2D<float> SoilOut : register(u3);
 	const int2 world = WorldTexel(stored);
 	const float4 here = Terrain[stored];
 	float depth = WaterOut[stored];
-	float damp = DampOut[stored];
+	float damp;
+	float swept = RainRunoff::DecodeSwept(DampOut[stored], damp);
 	float soil = SoilOut[stored];
 
 	if (here.x >= Wall) {
@@ -288,10 +289,16 @@ RWTexture2D<float> SoilOut : register(u3);
 	// saturated soil darkens a little on its own, after the water is gone
 	const float soaked = 0.35 * smoothstep(0.6, 1.0, soil);
 
+	// running water carries the fallen leaves off, and they drift back slowly once it is gone
+	const float carry = saturate(length(velocity) / max(SpeedLimit * RainRunoff::SweepSpeedShare, 1e-3)) *
+	                    smoothstep(RainRunoff::MinFlowDepth, RainRunoff::SweepDepth, averageDepth);
+	swept = max(swept - RainRunoff::SweptRegrow * DeltaTime, carry);
+
 	WaterOut[stored] = depth;
-	DampOut[stored] = damp;
+	DampOut[stored] = RainRunoff::EncodeSwept(swept, damp);
 	SoilOut[stored] = soil;
-	SurfaceOut[stored] = float4(standing, velocity, max(damp, soaked));
+	// x carries the standing water, or where there is none, minus the share of leaves swept away
+	SurfaceOut[stored] = float4(standing > 1e-4 ? standing : -swept, velocity, max(damp, soaked));
 }
 
 #endif

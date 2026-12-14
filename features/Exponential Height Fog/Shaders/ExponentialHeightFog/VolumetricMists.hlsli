@@ -74,6 +74,39 @@ namespace ExponentialHeightFog
 		return extinction;
 	}
 
+	// Water mist (fork, Wetness Effects' Mist on Water): a thin layer lying on the nearest lakes and rivers on cold,
+	// calm mornings. Water planes come as boxes from the CPU (TESWaterSystem multibounds).
+	static const float kWaterMistHeight = 90.0f;              // e-folding height above the water surface
+	static const float kWaterMistExtinction = 1.0f / 300.0f;  // at the surface and full strength: optical depth 1 per 300 units
+	static const float kWaterMistEdge = 300.0f;               // the layer spills this far past a plane's edge onto the banks
+
+	float EvaluateWaterMistExtinction(float3 positionWS)
+	{
+		const float amount = SharedData::wetnessEffectsSettings.WaterMist;
+		const uint count = min(SharedData::wetnessEffectsSettings.MistBoxCount, 8u);
+		[branch] if (amount <= 0.0f || count == 0u || SharedData::InInterior)
+			return 0.0f;
+		const float3 p = positionWS + FrameBuffer::CameraPosAdjust.xyz;
+		float density = 0.0f;
+		[loop] for (uint i = 0; i < count; ++i)
+		{
+			const float4 box = SharedData::wetnessEffectsSettings.MistBoxes[i];
+			const float above = p.z - SharedData::wetnessEffectsSettings.MistHeights[i >> 2][i & 3u];
+			[branch] if (above < -16.0f || above > kWaterMistHeight * 4.0f)
+				continue;
+			// Linear ramps across plane edges: two planes sharing an edge sum to one there, so no seam shows
+			const float2 inside = min(p.xy - box.xy, box.zw - p.xy);
+			const float edge = saturate((min(inside.x, inside.y) + kWaterMistEdge) / (2.0f * kWaterMistEdge));
+			density += edge * exp(-max(above, 0.0f) / kWaterMistHeight);
+		}
+		[branch] if (density <= 0.0f)
+			return 0.0f;
+		// Wisps drifting with the breeze
+		const float2 drift = SharedData::WindFieldAmbient.xy * (SharedData::Timer * 60.0f);
+		const float wisps = ValueNoise::Evaluate3(float3((p.xy - drift) / 700.0f, p.z / 150.0f + SharedData::Timer * 0.02f)).x;
+		return min(density, 1.0f) * smoothstep(0.25f, 0.75f, wisps) * amount * kWaterMistExtinction;
+	}
+
 	// Rain curtains: nearer rain is the precipitation particles, so the shafts fade in past them.
 	static const float2 kRainCurtainNearFade = float2(1024.0f, 4096.0f);
 	// Distance over which a full-strength curtain in full rain reaches an optical depth of one.

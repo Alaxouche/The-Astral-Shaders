@@ -1525,6 +1525,7 @@
     "feature.ibl.dalc_mode": "Tryb DALC",
     "feature.ibl.dalc_mode_color_ratio": "Stosunek kolorów",
     "feature.ibl.dalc_mode_dalc_plus_sky": "DALC + Kolor nieba",
+    "feature.ibl.dalc_mode_dalc_plus_sky_directional": "DALC + Kierunkowe niebo",
     "feature.ibl.dalc_mode_luminance_ratio": "Stosunek luminancji",
     "feature.ibl.dalc_mode_tooltip": "Określa matematyczną metodę łączenia oświetlenia otoczenia z mapą nieba",
     "feature.ibl.description": "Oświetlenie oparte na obrazie (Image-Based Lighting). Projektuje barwy oraz jasność nieba i horyzontu na obiekty jako realistyczne światło otoczenia.",
@@ -5413,5 +5414,8 @@
     "ui.subrect.size_uv": "Rozmiar UV (szer., wys.)",
     "ui.table_filter.all_columns": "Wszystkie kolumny",
     "ui.table_filter.filter_tooltip": "Filtruj tabelę według wybranej kolumny. Bez rozróżniania wielkości liter.",
-    "ui.table_filter.search_in": "Szukaj w"
+    "ui.table_filter.search_in": "Szukaj w",
+    "ui.worldspace_list.add_current": "Dodaj bieżący świat ({name})",
+    "ui.worldspace_list.editor_id": "ID edytora świata",
+    "ui.worldspace_list.remove_tooltip": "Usuń z listy"
 }

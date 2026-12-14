@@ -330,7 +330,9 @@ RE::NiColor LinearLighting::LightColorToWorking(const RE::NiLight* light, bool e
 		bool effect = false;
 		bool aces = false;
 	};
-	static thread_local Memo memo;
+	// Draws alternate between several lights, so one entry per light slot: direct-mapped on the pointer
+	static thread_local std::array<Memo, 16> memos;
+	auto& memo = memos[(reinterpret_cast<std::uintptr_t>(light) >> 4) & (memos.size() - 1)];
 	const bool aces = IsACEScgActive();
 	const uint32_t frame = globals::state->frameCount;
 	if (memo.light == light && memo.frame == frame && memo.effect == effect && memo.aces == aces && memo.source == color)
@@ -463,9 +465,25 @@ namespace
 	{
 		if (!pass || !pass->sceneLights || !pass->numLights || !pass->sceneLights[0])
 			return;
-		const auto* light = skyrim_cast<RE::NiDirectionalLight*>(pass->sceneLights[0]->light.get());
+		// Runs on every Lighting draw: the RTTI cast waits until there is something to write
 		auto& ll = globals::features::linearLighting;
-		if (light && (ll.IsLinearLightingActive() || ll.IsSunlightOverridden(light)))
+		if (!ll.IsLinearLightingActive() && !ll.HasSunlightOverride())
+			return;
+		// Every draw of a frame passes the same sun: cast once per light and frame. The frame stamp keeps a freed
+		// light's address, reused by another light type, from answering with the old cast.
+		struct CastMemo
+		{
+			const RE::NiLight* source = nullptr;
+			RE::NiDirectionalLight* result = nullptr;
+			uint32_t frame = 0;
+		};
+		static thread_local CastMemo castMemo;
+		auto* const source = pass->sceneLights[0]->light.get();
+		const uint32_t frame = globals::state->frameCount;
+		if (castMemo.source != source || castMemo.frame != frame)
+			castMemo = { source, skyrim_cast<RE::NiDirectionalLight*>(source), frame };
+		const auto* light = castMemo.result;
+		if (light &&(ll.IsLinearLightingActive() || ll.IsSunlightOverridden(light)))
 			WriteRGB(Group::PerGeometry, index, ll.LightColorToWorking(light, effect) * (light->GetLightRuntimeData().fade * ll.GetSunlightScale(light)));
 	}
 

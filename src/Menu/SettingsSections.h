@@ -11,6 +11,7 @@
 namespace SettingsSectionIds
 {
 	// General
+	inline constexpr std::string_view kQualityProfiles = "QualityProfiles";
 	inline constexpr std::string_view kShadersCache = "ShadersCache";
 	inline constexpr std::string_view kKeybindings = "Keybindings";
 	inline constexpr std::string_view kLanguage = "Language";

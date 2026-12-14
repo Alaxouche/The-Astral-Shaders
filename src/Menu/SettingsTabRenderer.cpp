@@ -17,6 +17,7 @@
 #include "Features/ReverseZ.h"
 #include "Features/ScreenshotFeature.h"
 #include "FontAtlasState.h"
+#include "Menu/QualityProfiles.h"
 #include "FontSelector.h"
 #include "Fonts.h"
 #include "Globals.h"
@@ -810,6 +811,7 @@ void SettingsTabRenderer::RenderGeneralSettings(SettingsState& state)
 
 	g_fontsTabDrawn = false;
 	if (Util::BeginPillTabBar("##GeneralTabBar")) {
+		RenderProfilesTab();
 		RenderShadersTab();
 		RenderKeybindingsTab(state);
 		RenderInterfaceTab();
@@ -819,6 +821,19 @@ void SettingsTabRenderer::RenderGeneralSettings(SettingsState& state)
 	if (auto& atlas = MenuFonts::GetAtlasState(); !g_fontsTabDrawn && atlas.wantsFontPreviewAtlas) {
 		atlas.wantsFontPreviewAtlas = false;
 		atlas.pendingFontReload = true;
+	}
+}
+
+void SettingsTabRenderer::RenderProfilesTab()
+{
+	auto tabLabel = std::format("{}##{}", T("menu.settings.tab_profiles", "Quality Profiles"), "GeneralProfilesTab");
+	if (BeginTabItemWithFont(tabLabel.c_str(), Menu::FontRole::Heading)) {
+		QualityProfiles::DrawCard();
+		ImGui::Spacing();
+		QualityProfiles::Governor::DrawCard();
+		ImGui::Spacing();
+		QualityProfiles::DrawTable();
+		MenuFonts::EndTabItem();
 	}
 }
 
@@ -1041,7 +1056,7 @@ void SettingsTabRenderer::RenderKeybindingsSection(SettingsState& state)
 	}
 }
 
-void SettingsTabRenderer::RenderLanguageSection()
+void SettingsTabRenderer::RenderLanguageCombo(const char* label)
 {
 	auto* i18n = I18n::GetSingleton();
 	auto locales = i18n->GetAvailableLocales();
@@ -1056,7 +1071,7 @@ void SettingsTabRenderer::RenderLanguageSection()
 		}
 	}
 
-	if (ImGui::BeginCombo(T("menu.settings.language", "Language"), currentDisplayName.c_str())) {
+	if (ImGui::BeginCombo(label, currentDisplayName.c_str())) {
 		for (const auto& [code, name] : locales) {
 			bool isSelected = (code == currentLocale);
 			auto displayName = GetLocaleDisplayLabel(code, name);
@@ -1072,6 +1087,12 @@ void SettingsTabRenderer::RenderLanguageSection()
 		}
 		ImGui::EndCombo();
 	}
+}
+
+void SettingsTabRenderer::RenderLanguageSection()
+{
+	auto* i18n = I18n::GetSingleton();
+	RenderLanguageCombo(T("menu.settings.language", "Language"));
 	if (const int coverage = i18n->GetCoveragePercent(); coverage < 100) {
 		ImGui::TextDisabled("%s", i18n->Format("menu.settings.language_coverage",
 										  { { "percent", std::to_string(coverage) } },
@@ -1106,13 +1127,16 @@ void SettingsTabRenderer::RenderInterfaceOptions()
 		FontRoleGuard comboFont(Menu::FontRole::Body);
 		const char* sortModes[] = {
 			T("menu.features.sort_by_category", "By Category"),
-			T("menu.features.sort_alphabetically", "Alphabetical")
+			T("menu.features.sort_alphabetically", "Alphabetical"),
+			T("menu.features.sort_by_cost", "By Cost")
 		};
 		auto& sort = globals::menu->GetSettings().FeatureListSort;
 		// Unknown values from a hand-edited config show as the category order the list falls back to
-		int sortIndex = sort == Menu::FeatureSortMode::Alphabetical ? 1 : 0;
+		int sortIndex = sort == Menu::FeatureSortMode::Alphabetical ? 1 : sort == Menu::FeatureSortMode::Cost ? 2 : 0;
 		if (ImGui::Combo(T("menu.settings.feature_list_order", "Feature List Order"), &sortIndex, sortModes, IM_ARRAYSIZE(sortModes)))
-			sort = sortIndex == 1 ? Menu::FeatureSortMode::Alphabetical : Menu::FeatureSortMode::Category;
+			sort = sortIndex == 1 ? Menu::FeatureSortMode::Alphabetical : sortIndex == 2 ? Menu::FeatureSortMode::Cost : Menu::FeatureSortMode::Category;
+		Util::CheckboxTip(T("menu.settings.show_feature_cost", "Show Feature Costs in the List"), &globals::menu->GetSettings().ShowFeatureCostInList,
+			T("menu.settings.show_feature_cost_tooltip", "Shows each feature's measured cost per frame at the right of its row: the larger of its GPU time and its CPU time, hooks included. Keeps the profiler running while the menu is open."));
 	}
 
 	if (Util::Button(T("menu.settings.reset_window_layout", "Reset Window Layout")))

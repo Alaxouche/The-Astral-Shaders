@@ -54,7 +54,7 @@ VS_OUTPUT main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 			SeasonsParticles::GetLandedFrame(particle.Seed, axisX, axisY, normal);
 		else
 			SeasonsParticles::GetLeafFrame(particle.Seed, particle.Spin, axisX, axisY, normal);
-		axisX *= type == SeasonsParticles::TypeLeaf ? 0.8 : 0.7;
+		axisX *= type == SeasonsParticles::TypeLeaf ? 0.8 : (type == SeasonsParticles::TypeNeedle ? 0.3 : 0.7);
 	} else {
 		float3 right = FrameBuffer::ViewToWorld(float3(1.0, 0.0, 0.0), false);
 		float3 up = FrameBuffer::ViewToWorld(float3(0.0, 1.0, 0.0), false);

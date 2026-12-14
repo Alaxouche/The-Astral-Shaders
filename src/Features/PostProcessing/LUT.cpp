@@ -23,7 +23,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	LUT::Settings,
 	LutPath,
 	InputMin,
-	InputMax)
+	InputMax,
+	Strength)
 
 namespace
 {
@@ -89,6 +90,9 @@ void LUT::DrawSettings()
 		}
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_min", "Input Min"), &settings.InputMin.x);
 	ImGui::InputFloat3(T("feature.post_processing.lut.input_max", "Input Max"), &settings.InputMax.x);
+	ImGui::SliderFloat(T("feature.post_processing.lut.strength", "Strength"), &settings.Strength, 0.f, 1.f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T("feature.post_processing.lut.strength_tooltip", "Mix between the ungraded image (0) and the full LUT result (1)."));
 }
 
 void LUT::RestoreDefaultSettings()
@@ -100,8 +104,10 @@ void LUT::RestoreDefaultSettings()
 
 void LUT::LoadSettings(json& o_json)
 {
+	const auto previousPath = settings.LutPath;
 	settings = o_json;
-	tempPath = settings.LutPath;
+	if (settings.LutPath != previousPath)
+		tempPath = settings.LutPath;
 }
 
 void LUT::UpdateTexture()
@@ -295,7 +301,8 @@ void LUT::Draw(TextureInfo& inout_tex)
 		.InputMin = settings.InputMin,
 		.InputGamut = static_cast<uint>(inputGamut),
 		.InputMax = settings.InputMax,
-		.LutType = LutType
+		.LutType = LutType,
+		.Strength = settings.Strength
 	};
 	lutCB->Update(data);
 

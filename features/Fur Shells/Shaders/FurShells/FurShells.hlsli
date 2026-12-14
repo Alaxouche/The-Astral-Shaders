@@ -29,8 +29,25 @@ namespace FurShells
 		float4 TouchMove[12];
 		float SingleChannel;  // shell texture holds coverage in red (BC4)
 		float ShellEncoding;
-		float2 SingleChannelPad;
+		float SnowMode;  // 1: snow slab on a roof (no shell texture, shells rise straight up, Snow Cover decides the depth)
+		float SnowPad;
 	};
+
+	/** @brief Snow mode: how much a face looks at the sky, 0 below about 20 degrees of tilt from vertical. */
+	float GetSnowFacing(float3 worldNormal)
+	{
+		return saturate(worldNormal.z * 1.6 - 0.3);
+	}
+
+	/**
+	 * @brief Snow mode: world height of a shell above its roof face.
+	 * Shells rise along world up rather than the vertex normal, so the layers of adjacent faces stay joined at
+	 * ridges and eaves; faces that do not look at the sky get no lift (their shells are discarded in the PS).
+	 */
+	float GetSnowLift(float3 worldNormal, float shell)
+	{
+		return SnowMode > 0.0 ? Length * shell * GetSnowFacing(worldNormal) : 0.0;
+	}
 
 #if defined(PSHADER)
 	Texture2D<float4> TexShell : register(t122);
@@ -357,6 +374,19 @@ namespace FurShells
 	float GetLayerWeight(float shell)
 	{
 		return Density * (shell >= 0.999 ? TipWeight : 1.0);
+	}
+#endif
+
+#if defined(PSHADER)
+	/**
+	 * @brief Snow mode: fraction of the full depth the slab reaches here, a soft lumpy top so the edge of a roof
+	 * reads as heaped snow rather than a flat board.
+	 */
+	float GetSnowProfile(float3 positionWS)
+	{
+		const float lumps = Random::perlinNoise(float3(positionWS.xy * (1.0 / 70.0), 0.0)) * 0.5 + 0.5;
+		const float grain = Random::perlinNoise(float3(positionWS.xy * (1.0 / 9.0), 3.1)) * 0.5 + 0.5;
+		return saturate(0.62 + 0.3 * lumps + 0.08 * grain);
 	}
 #endif
 

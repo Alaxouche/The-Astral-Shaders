@@ -37,10 +37,6 @@
 
 namespace
 {
-}
-
-namespace
-{
 	/** The sun's cascaded shadow map depth array, which the engine renders before any shadow mask pass. */
 	ID3D11ShaderResourceView* GetSunCascadeDepth()
 	{
@@ -919,17 +915,22 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 
 void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
+	globals::state->DispatchSceneTransitions();
 	// The engine renders on its main thread: this is the thread the sampler profiles
 	MainThreadSampler::RegisterMainThread();
 	if (globals::features::snowDeformation.loaded)
 		globals::features::snowDeformation.UpdateFieldOnce();
-	Feature::ApplyPreShadowMapsHooks();
+	// Pair setup and cleanup even if the toggle changes during rendering.
+	const bool enabled = globals::shaderCache->IsEnabled();
+	if (enabled)
+		Feature::ForEachLoadedFeature("PreShadowMaps", [](Feature* feature) { feature->PreShadowMaps(); }, true, &Feature::WantsPreShadowMapsHook);
 	{
 		// Engine shadow-map submission (sun cascades and shadow-casting lights), feature passes excluded
 		CS_CPU_COUNTER("Scene::CPU Shadow Maps");
 		func();
 	}
-	Feature::ApplyPostShadowMapsHooks();
+	if (enabled)
+		Feature::ForEachLoadedFeature("PostShadowMaps", [](Feature* feature) { feature->PostShadowMaps(); }, true, &Feature::WantsPostShadowMapsHook);
 	globals::deferred->EarlyPrepasses();
 };
 
@@ -1044,6 +1045,7 @@ template struct Deferred::Hooks::ShadowLight_RenderShadowmaps<2>;
 void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 {
 	auto* const state = globals::state;
+	state->DispatchSceneTransitions();
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::InWorld);
 	state->inWorld = true;
 	state->lastWorldFrame = state->frameCount;

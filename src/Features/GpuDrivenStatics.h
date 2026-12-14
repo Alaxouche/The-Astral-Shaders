@@ -89,9 +89,16 @@ struct GpuDrivenStatics : Feature
 
 	struct Settings
 	{
-		bool Instancing = true;    // Draw repeated static meshes instanced in the main world pass
+		bool Instancing = true;     // Draw repeated static meshes instanced in the main world pass
+		bool DepthPrepass = true;   // Also in the engine's depth prepass, where copies share far more (no lights, no normal map)
+		bool SunShadows = true;     // Also in the sun shadow cascades, where the far cascade is the largest draw cost
 		uint32_t MinInstances = 2;  // Smallest group drawn instanced; smaller groups are drawn pass by pass
 	} settings;
+
+	/** @brief True while the engine's depth prepass (Main::RenderDepth) is submitting; set by its hook. */
+	bool inDepthPrepass = false;
+	/** @brief True while the engine renders a sun shadow cascade (BSShadowLight::RenderMap for the directional light); set by its hook. */
+	bool inSunShadowMap = false;
 
 	/**
 	 * @brief Holds an eligible pass back from RenderBatches to draw it with its group later.
@@ -188,7 +195,9 @@ private:
 		bool previousIsWorld = false;  // the engine gave the first pass PreviousWorld = World: every instance gets the same
 		bool verified = false;         // the first pass's PerGeometry upload was seen and checked
 		bool transformsSafe = false;   // that upload had PreviousWorld = World and the World instance 0 would get
-		std::array<float, 24> expected{};  // World then PreviousWorld rows instance 0 would get from the instance buffer
+		bool utility = false;          // a depth-only group (prepass or sun shadow map): Utility shader, 4x4 World and no PreviousWorld
+		bool sunShadow = false;        // a sun shadow cascade group: the shadow map descriptor flags are allowed
+		std::array<float, 24> expected{};  // World then PreviousWorld rows instance 0 would get; Utility: the 4x4 World
 	};
 
 	/** @brief Counts of the instancing path for one frame. */
@@ -200,6 +209,10 @@ private:
 		uint32_t instanced = 0;       // passes drawn by those groups
 		uint32_t fallback = 0;        // passes of groups drawn pass by pass because the variant was not ready or refused
 		uint32_t rejectedKeys = 0;    // keys refused for per-draw feature data
+		uint32_t prepassGroups = 0;     // of the instanced draws, those of the depth prepass
+		uint32_t prepassInstanced = 0;  // passes those prepass draws covered
+		uint32_t shadowGroups = 0;      // of the instanced draws, those of the sun shadow cascades
+		uint32_t shadowInstanced = 0;   // passes those shadow draws covered
 	};
 
 	bool IsInstanceable(const RE::BSRenderPass* a_pass, uint32_t a_technique) const;
@@ -240,7 +253,7 @@ private:
 		winrt::com_ptr<ID3D11VertexShader> shader;
 	};
 	// Touched on the render thread only; a worker fills an entry's shader, then sets ready.
-	ankerl::unordered_dense::map<uint32_t, std::unique_ptr<InstancedShader>> instancedShaders;  // by vertex descriptor
+	ankerl::unordered_dense::map<uint64_t, std::unique_ptr<InstancedShader>> instancedShaders;  // by shader type << 32 | vertex descriptor
 
 	InstancingStats frameStats;      // the frame being drawn
 	InstancingStats lastFrameStats;  // the previous frame, shown in the Debug section

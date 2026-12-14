@@ -1,4 +1,4 @@
-// GPU-Driven Statics: instanced Lighting vertex shader (GPU_INSTANCED).
+// GPU-Driven Statics: instanced Lighting and Utility vertex shaders (GPU_INSTANCED).
 //
 // One draw covers every instance of a group of identical static passes. The engine set PerGeometry
 // for the group's first pass; every other instance carries its own camera-relative World and
@@ -9,6 +9,8 @@
 //
 // Included after the PerGeometry cbuffer. From here on World and PreviousWorld name the
 // instance's matrices; GpuInstancing_Setup must run first in main.
+// Utility.hlsl (depth prepass) defines GPU_INSTANCED_WORLD4X4 first: its World is a row_major
+// float4x4 whose last row is (0, 0, 0, 1), and it has no PreviousWorld.
 // Mirrors GpuDrivenStatics::GpuInstance and the slots in GpuDrivenStatics/Instancing.cpp.
 
 struct GpuInstanceData
@@ -31,6 +33,20 @@ cbuffer GpuInstanceBatch : register(b7)
 	uint GpuInstancePad;
 };
 
+#if defined(GPU_INSTANCED_WORLD4X4)
+static float4x4 gGpuInstanceWorld;
+
+void GpuInstancing_Setup(uint a_instanceID)
+{
+	gGpuInstanceWorld = World;
+	if (a_instanceID != 0) {
+		const GpuInstanceData instance = GpuInstances[GpuInstanceBase + a_instanceID];
+		gGpuInstanceWorld = float4x4(instance.World0, instance.World1, instance.World2, float4(0.0, 0.0, 0.0, 1.0));
+	}
+}
+
+#	define World gGpuInstanceWorld
+#else
 static float3x4 gGpuInstanceWorld;
 static float3x4 gGpuInstancePreviousWorld;
 
@@ -45,5 +61,6 @@ void GpuInstancing_Setup(uint a_instanceID)
 	}
 }
 
-#define World gGpuInstanceWorld
-#define PreviousWorld gGpuInstancePreviousWorld
+#	define World gGpuInstanceWorld
+#	define PreviousWorld gGpuInstancePreviousWorld
+#endif

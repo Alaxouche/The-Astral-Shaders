@@ -3,6 +3,7 @@
 #include "Buffer.h"
 #include "Feature.h"
 #include "IceCover.h"
+#include "SnowShake.h"
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/HeightMap.h"
@@ -185,9 +186,10 @@ public:
 		WorldSettings wsettings;
 		FireMeltData fireMelt;
 		LandscapeGrid landscapeGrid;
+		SnowShake::GPUData shake;
 	};
 	static_assert(sizeof(PerFrame) % 16 == 0);
-	static_assert(sizeof(PerFrame) == 192 + sizeof(FireMeltData) + sizeof(LandscapeGrid));
+	static_assert(sizeof(PerFrame) == 192 + sizeof(FireMeltData) + sizeof(LandscapeGrid) + sizeof(SnowShake::GPUData));
 
 	struct FireMeltSettings
 	{
@@ -202,6 +204,10 @@ public:
 	bool survivalEnabled = true;
 	PerFrame perFrame{};
 	IceCover ice;
+	SnowShake shake;
+
+	/** @brief Runs Snow Shake's contact detection for this frame. Main thread only (the engine's main update). */
+	void UpdateShake();
 
 	struct TrackedFire
 	{

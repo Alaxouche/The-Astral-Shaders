@@ -69,6 +69,20 @@ namespace SeasonsParticles
 		return max(blade, stem);
 	}
 
+	// A pair of pine needles joined at the sheath (-y), splayed a little; the quad is already narrow across x.
+	float NeedleShape(float2 uv, uint seed, out float tint)
+	{
+		float splay = lerp(0.15, 0.45, Hash(seed, 23));
+		float t = saturate((uv.y + 0.95) / 1.9);
+		float taper = lerp(0.3, 0.08, t * t);
+		float a = abs(uv.x - splay * t) - taper;
+		float b = abs(uv.x + splay * t) - taper;
+		float distance = max(min(a, b), max(-0.95 - uv.y, uv.y - 0.95));
+		float sheath = Coverage(max(abs(uv.x) - 0.22, abs(uv.y + 0.88) - 0.08));
+		tint = lerp(1.0 - 0.2 * t, 0.55, sheath);
+		return max(Coverage(distance), sheath);
+	}
+
 	float PetalShape(float2 uv, out float tint)
 	{
 		float2 q = uv * float2(1.0, 0.85) - float2(0.0, 0.1);
@@ -100,6 +114,8 @@ PS_OUTPUT main(PS_INPUT input)
 	float shape;
 	if (type == SeasonsParticles::TypeLeaf) {
 		shape = SeasonsParticles::LeafShape(uv, seed, tint);
+	} else if (type == SeasonsParticles::TypeNeedle) {
+		shape = SeasonsParticles::NeedleShape(uv, seed, tint);
 	} else if (type == SeasonsParticles::TypePetal) {
 		shape = SeasonsParticles::PetalShape(uv, tint);
 	} else if (type == SeasonsParticles::TypePollen) {

@@ -22,7 +22,7 @@ Texture2D<float> FarZenithDepth : register(FAR_ZENITH_REGISTER);
 
 int FarCoverage(float3 positionMS, out float positionDepth, out float occluderDepth)
 {
-	if (!Skylighting::SampleZenith(FarZenithDepth, positionMS, positionDepth, occluderDepth))
+	if (!Skylighting::SampleZenithDepths(FarZenithDepth, positionMS, positionDepth, occluderDepth))
 		return -1;
 	return positionDepth > occluderDepth ? 1 : 0;
 }

@@ -184,6 +184,20 @@ public:
 	 */
 	FrameStats GetFrameStats() const;
 
+	/**
+	 * @brief Adds time the render thread spent blocked on the GPU or a frame limiter this frame: the swap chain's
+	 * Present and the Reflex sleep. Pushed into its own history at EndFrame, tracked while GPU timing is off.
+	 * @param ms Blocked time in milliseconds. Call on the thread that calls EndFrame.
+	 */
+	void NoteFrameWait(float ms) { pendingWaitMs += ms; }
+
+	/**
+	 * @brief Rolling statistics of NoteFrameWait's per-frame totals, sampled like GetFrameStats.
+	 * A frame that waits little while frames stay slow is CPU bound; one that waits a large share of its
+	 * time is held by the GPU, VSync or a frame limiter.
+	 */
+	FrameStats GetWaitStats() const;
+
 	/** @brief Gets the total GPU time in milliseconds for the last collected frame. */
 	float GetTotalTimeMs() const { return totalTimeMs; }
 
@@ -262,6 +276,8 @@ private:
 	std::atomic<uint64_t> frameCounter{ 0 };
 	std::atomic<uint64_t> activeUntilFrame{ 0 };
 	RollingHistory frameHistory;
+	RollingHistory waitHistory;
+	float pendingWaitMs = 0.0f;
 	int64_t lastFrameTicks = 0;
 
 	PerfEventCallback beginPerfEvent;

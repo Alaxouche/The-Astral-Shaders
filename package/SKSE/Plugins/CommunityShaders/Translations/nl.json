@@ -1525,6 +1525,7 @@
     "feature.ibl.dalc_mode": "DALC-modus",
     "feature.ibl.dalc_mode_color_ratio": "Kleurverhouding",
     "feature.ibl.dalc_mode_dalc_plus_sky": "DALC + lucht",
+    "feature.ibl.dalc_mode_dalc_plus_sky_directional": "DALC + lucht (richting)",
     "feature.ibl.dalc_mode_luminance_ratio": "Helderheidsverhouding",
     "feature.ibl.dalc_mode_tooltip": "Hoe de verhouding tussen DALC en IBL-helderheid wordt berekend:\nHelderheidsverhouding: scalaire verhouding op basis van de totale helderheid (verliest de kleurtint van DALC).\nKleurverhouding: verhouding per kanaal (behoudt de kleurtint van DALC).\nDALC + lucht: gebruikt de vanilla-omgeving als basis, met lucht-IBL erbovenop. Skylighting beïnvloedt alleen de lucht.\nDALC + lucht (richting): hetzelfde, maar Skylighting verduistert ook de vanilla-omgeving per richting.",
     "feature.ibl.description": "Vervangt de omgevingsverlichting van het spel door op natuurkunde gebaseerde IBL, afgeleid van sferische harmonischen van cubemaps.",
@@ -5413,5 +5414,8 @@
     "ui.subrect.size_uv": "Grootte UV (B, H)",
     "ui.table_filter.all_columns": "Alle kolommen",
     "ui.table_filter.filter_tooltip": "Filter de tabel op de geselecteerde kolom. Hoofdletterongevoelig.",
-    "ui.table_filter.search_in": "Zoeken in"
+    "ui.table_filter.search_in": "Zoeken in",
+    "ui.worldspace_list.add_current": "Huidige wereldruimte toevoegen ({name})",
+    "ui.worldspace_list.editor_id": "Editor-ID wereldruimte",
+    "ui.worldspace_list.remove_tooltip": "Uit de lijst verwijderen"
 }

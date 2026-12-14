@@ -50,6 +50,8 @@ namespace
 	// Dry-weather sleep: game hours added for the damp fade after the water is gone, and the longest wait
 	constexpr float kDampSettleHours = 1.0f;
 	constexpr float kMaxSettleHours = 24.0f;
+	// Real seconds over which the water, wetness and swept leaves ease out once the settle time has run out
+	constexpr float kSleepFadeSeconds = 40.0f;
 	// Longest soil step on the CPU, in game hours, so a long skip integrates in several steps.
 	constexpr float kSoilStepHours = 0.25f;
 	constexpr uint32_t kMaxSoilSteps = 96;
@@ -153,10 +155,22 @@ void RainRunoff::UpdateWindow()
 		wetHoursLeft = 0.0f;
 	else
 		wetHoursLeft = std::max(wetHoursLeft - elapsedHours, 0.0f);
+	// The settle time is an estimate: whatever the grid still shows then eases out instead of vanishing
+	const bool paused = globals::game::ui && globals::game::ui->GameIsPaused();
+	const float frameTime = paused || !globals::game::deltaTime ? 0.0f : std::clamp(*globals::game::deltaTime, 0.0f, 0.1f);
+	if (!wasActive)
+		sleepFade = 1.0f;
 	if (weather.raining <= 0.0f && wetHoursLeft <= 0.0f) {
-		stop(Idle::Dry);
-		return;
+		sleepFade = std::max(sleepFade - frameTime / kSleepFadeSeconds, 0.0f);
+		if (sleepFade <= 0.0f) {
+			stop(Idle::Dry);
+			return;
+		}
+	} else {
+		// rain back during the fade: ease the grid back in rather than snapping it
+		sleepFade = std::min(sleepFade + frameTime / 5.0f, 1.0f);
 	}
+	gpuSettings.Fade = sleepFade;
 
 	const auto position = player->GetPosition();
 	gpuSettings.Origin[0] = static_cast<int32_t>(std::floor(position.x / kTexelSize)) - static_cast<int32_t>(kGridSize / 2);

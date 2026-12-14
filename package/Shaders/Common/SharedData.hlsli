@@ -249,7 +249,25 @@ namespace SharedData
 
 		float CharacterImpactIntensity;
 		float CharacterRetainedWetness;
-		float3 CharacterTailPadding;
+		// Surface weather (fork), see WetnessEffects/SurfaceWeather.hlsli
+		float SurfaceDrying;
+		float SurfaceFrost;
+		float SurfaceLeafLitter;
+		uint StepCount;     // footsteps in Steps
+		float SurfaceDust;  // dust in old ruins, interiors only
+		float SurfaceSoot;  // soot above Fires, interiors only
+		uint FireCount;     // fires in Fires
+		float4 Steps[8];    // recent footsteps for puddle ripples: xyz absolute foot position, w Time the foot came down
+		float4 Fires[8];    // nearest fires: xyz absolute centre, w radius
+		float SurfaceMoss;     // moss on damp, shaded rock and old stone (exteriors)
+		float SurfaceLichen;   // lichen crusts on exposed rock and old stone (exteriors)
+		float PuddleIce;       // standing water frozen over, 0 to 1
+		float SnowDrift;       // spindrift and leeward drifts on snow, scaled by wind here
+		float WaterMist;       // dawn mist over water, drawn by the volumetric fog
+		uint MistBoxCount;     // water planes in MistBoxes
+		float2 NaturePad;
+		float4 MistBoxes[8];   // nearest water planes: xy min corner, zw max corner (absolute)
+		float4 MistHeights[2];  // water surface height of each MistBoxes entry
 	};
 
 	struct SkylightingSettings
@@ -610,7 +628,6 @@ namespace SharedData
 		uint3 pad;
 	};
 
-
 	struct SkinData
 	{
 		float4 skinParams;
@@ -694,6 +711,12 @@ namespace SharedData
 		int2 LandscapeGridOrigin;
 		uint LandscapeGridWidth;
 		uint LandscapeMaterialMode;
+		// Mirrors SnowShake::GPUData: patches of tree foliage whose snow was shaken off.
+		uint ShakeCount;
+		float ShakeStrength;
+		uint2 ShakePad;
+		float4 ShakeSpheres[16];  // xyz absolute world centre, w horizontal radius
+		float4 ShakeShapes[16];   // x vertical half-height, y cleared amount
 	};
 
 	struct LivingWindowsSettings
@@ -731,7 +754,7 @@ namespace SharedData
 		float FrostStrength;
 		float FrostAmount;
 		float CondensationStrength;
-		float padLivingWindows;
+		float StormFlash;  // interior storm flash brightness this frame, 0 between strikes
 	};
 
 	// Seasons (fork): x spring, y late-summer dryness, z autumn, w winter; see Seasons.cpp.
@@ -741,6 +764,8 @@ namespace SharedData
 		uint Flags;
 		float InvPatchSize;
 		float2 padSeasons;
+		float4 TreeGrid;        // xy: world origin of the 16x16 tree grid, z: 1 / cell size, w: 1 when the grid is valid
+		float4 TreeNeedle[64];  // conifer share per tree cell, 0 to 1, row-major
 	};
 
 	// Procedural Lightning world flash (fork); mirrors ProceduralLightning::FlashSettings.
@@ -788,7 +813,7 @@ namespace SharedData
 		float DepthFull;   // depth at which it covers the ground
 		float DampStrength;
 		float FlowStrength;
-		float pad;
+		float Fade;  // 1 while simulated, eases to 0 over the seconds before the simulation sleeps
 	};
 
 	struct VolumetricLightingSettings

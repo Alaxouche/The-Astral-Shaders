@@ -1518,6 +1518,7 @@
     "feature.ibl.dalc_mode": "DALC模式",
     "feature.ibl.dalc_mode_color_ratio": "颜色比例",
     "feature.ibl.dalc_mode_dalc_plus_sky": "DALC + 天空",
+    "feature.ibl.dalc_mode_dalc_plus_sky_directional": "DALC + 天空（定向）",
     "feature.ibl.dalc_mode_luminance_ratio": "亮度比例",
     "feature.ibl.dalc_mode_tooltip": "DALC与IBL亮度比率的计算方式：\n亮度比：来自总亮度的标量比率（丢失DALC颜色色调）。\n颜色比：逐通道比率（保留DALC颜色色调）。\nDALC + 天空：使用原版环境光作为基础，天空IBL叠加。天光仅影响天空。\nDALC + 天空（方向性）：相同，但天光也按方向降低原版环境光。",
     "feature.ibl.description": "用基于物理的IBL替代游戏的环境光照，IBL从立方体贴图的球谐函数中推导得出。",
@@ -5413,5 +5414,8 @@
     "ui.subrect.size_uv": "尺寸 UV（宽，高）",
     "ui.table_filter.all_columns": "所有列",
     "ui.table_filter.filter_tooltip": "按所选列筛选表格。不区分大小写。",
-    "ui.table_filter.search_in": "搜索范围"
+    "ui.table_filter.search_in": "搜索范围",
+    "ui.worldspace_list.add_current": "添加当前世界空间（{name}）",
+    "ui.worldspace_list.editor_id": "世界空间编辑器 ID",
+    "ui.worldspace_list.remove_tooltip": "从列表中移除"
 }

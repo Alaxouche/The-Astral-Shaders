@@ -92,7 +92,7 @@ struct RainRunoff : Feature
 		float DepthFull = 1.0f;
 		float DampStrength = 0.0f;
 		float FlowStrength = 0.0f;
-		float pad = 0.0f;
+		float Fade = 1.0f;  ///< Eases the water and wetness out over the seconds before the simulation sleeps
 	};
 	static_assert(sizeof(GPUSettings) == 32);
 
@@ -200,6 +200,8 @@ private:
 	Idle idle = Idle::Off;
 	/** @brief Game hours of standing water the grid may still hold after the rain stopped; 0 lets it sleep. */
 	float wetHoursLeft = 0.0f;
+	/** Dry weather: 1 while the grid shows, falls to 0 before the simulation sleeps so nothing pops out. */
+	float sleepFade = 1.0f;
 	/** @brief Game hours the deepest water and the damp take to go in dry weather. */
 	float GetSettleHours() const;
 };

@@ -412,7 +412,9 @@
 		float2 rayDir = L.xy * 0.1;
 		float4 multipliers = rcp(float4(1, 2, 3, 4) + noise);
 		float occlusion = 0.0;
-		[unroll] for (uint i = 0; i < 4; i++)
+		// [loop]: each tap inlines a full six-layer GetTerrainHeight with stochastic taps; unrolling
+		// four of them at both call sites dominated the runtime compile of landscape pixel shaders.
+		[loop] for (uint i = 0; i < 4; i++)
 		{
 			[branch] if (i < tapCount && occlusion * shadowStrength < 1.0)
 			{

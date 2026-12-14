@@ -230,7 +230,7 @@ void GpuDrivenStatics::BuildTopGroups()
 
 #define I18N_KEY_PREFIX "feature.gpu_driven_statics."
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(GpuDrivenStatics::Settings, Instancing, MinInstances)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(GpuDrivenStatics::Settings, Instancing, DepthPrepass, SunShadows, MinInstances)
 
 void GpuDrivenStatics::LoadSettings(json& o_json)
 {
@@ -256,6 +256,18 @@ void GpuDrivenStatics::DrawSettings()
 	}
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("instancing_tooltip"), "Draws repeated static meshes of the main world pass (rocks, fences, clutter, plants) in one instanced draw per mesh, which removes most of their CPU draw cost. Objects still fading in, trees, actors, transparent and LOD objects are drawn as before."));
+	{
+		Util::DisableGuard disable(!hooksInstalled || !settings.Instancing);
+		ImGui::Checkbox(T(TKEY("depth_prepass"), "Instanced Depth Prepass"), &settings.DepthPrepass);
+	}
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("depth_prepass_tooltip"), "Also draws repeated static meshes of the engine's depth prepass instanced. Depth-only copies of a mesh need no lights or normal map, so far more of them share one draw. Every instance gets the exact transform the engine would upload, checked bit for bit on each group."));
+	{
+		Util::DisableGuard disable(!hooksInstalled || !settings.Instancing);
+		ImGui::Checkbox(T(TKEY("sun_shadows"), "Instanced Sun Shadows"), &settings.SunShadows);
+	}
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("sun_shadows_tooltip"), "Also draws repeated static casters of the sun shadow cascades instanced. The far cascade holds the most draws of the frame. Each group's transform is checked bit for bit against the engine's; a mismatch draws that group as before."));
 	int minInstances = static_cast<int>(settings.MinInstances);
 	if (ImGui::SliderInt(T(TKEY("min_instances"), "Smallest Group"), &minInstances, 2, 16))
 		settings.MinInstances = static_cast<uint32_t>(minInstances);
@@ -276,6 +288,8 @@ void GpuDrivenStatics::DrawDebugSection()
 	ImGui::Text(T(TKEY("stats_solo"), "Passes drawn at once, too few copies last frame: %u"), lastFrameStats.solo);
 	ImGui::Text(T(TKEY("stats_groups"), "Instanced draws: %u covering %u passes (%u draws saved)"), lastFrameStats.groups, lastFrameStats.instanced,
 		lastFrameStats.instanced - lastFrameStats.groups);
+	ImGui::Text(T(TKEY("stats_prepass"), "Of those, depth prepass: %u instanced draws covering %u passes"), lastFrameStats.prepassGroups, lastFrameStats.prepassInstanced);
+	ImGui::Text(T(TKEY("stats_sun_shadows"), "Of those, sun shadow cascades: %u instanced draws covering %u passes"), lastFrameStats.shadowGroups, lastFrameStats.shadowInstanced);
 	ImGui::Text(T(TKEY("stats_fallback"), "Passes drawn one by one in groups that could not be instanced: %u"), lastFrameStats.fallback);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("stats_fallback_tooltip"), "Their instanced vertex shader is still compiling, the draw carried per-draw feature data (Tree Wind, Living Windows, Detail Maps), or the engine drew the first copy as moving, whose motion the other copies cannot share."));

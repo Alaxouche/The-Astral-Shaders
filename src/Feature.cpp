@@ -341,22 +341,6 @@ namespace
 	}
 }
 
-void Feature::ApplyPreShadowMapsHooks()
-{
-	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsPreShadowMapsHook(); });
-	for (auto* feature : features)
-		if (feature->loaded)
-			feature->PreShadowMaps();
-}
-
-void Feature::ApplyPostShadowMapsHooks()
-{
-	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsPostShadowMapsHook(); });
-	for (auto* feature : features)
-		if (feature->loaded)
-			feature->PostShadowMaps();
-}
-
 void Feature::ApplyDrawHooks()
 {
 	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsDrawHook(); });
@@ -386,6 +370,29 @@ Feature* Feature::FindFeatureByShortName(const std::string& shortName)
 
 	const auto it = featuresByShortName.find(shortName);
 	return it != featuresByShortName.end() && it->second->loaded ? it->second : nullptr;
+}
+
+void Feature::LogSlowCall(Feature* a_feature, std::string_view a_method, double a_ms) noexcept
+{
+	static std::mutex lock;
+	static std::unordered_map<std::string, std::chrono::steady_clock::time_point> lastLogged;
+	constexpr auto kLogInterval = std::chrono::seconds(10);
+	try {
+		auto key = a_feature->GetShortName();
+		key.append("::").append(a_method);
+		const auto now = std::chrono::steady_clock::now();
+		{
+			std::scoped_lock guard(lock);
+			auto [it, inserted] = lastLogged.try_emplace(std::move(key), now);
+			if (!inserted) {
+				if (now - it->second < kLogInterval)
+					return;
+				it->second = now;
+			}
+		}
+		logger::warn("[Slow hook] {}::{} took {:.0f} ms (frame {})", a_feature->GetShortName(), a_method, a_ms, globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0u);
+	} catch (...) {
+	}
 }
 
 std::vector<std::string> Feature::GetLoadedFeatureNames()

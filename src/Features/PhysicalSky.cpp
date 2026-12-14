@@ -27,6 +27,7 @@
 #define I18N_KEY_PREFIX "feature.physical_sky."
 #include "Util.h"
 #include "Utils/DebugSection.h"
+#include "Utils/StepTimer.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	PhysicalSky::WorldspaceInfo,
@@ -418,15 +419,21 @@ namespace
 		const std::string_view boundPath = bound ? bound->name.c_str() : "";
 		if (boundPath == photometry.texturePath && linearLighting == photometry.linearLighting)
 			return;
-		photometry = { .texturePath = std::string(boundPath), .linearLighting = linearLighting };
-		const auto full = bound ? MoonTexture::GetMeanColor(moon->stateTextures[RE::Moon::Phases::Phase::kFull].c_str(), linearLighting) : std::nullopt;
-		const auto current = full ? MoonTexture::GetMeanColor(boundPath, linearLighting) : std::nullopt;
-		const float fullLuminance = full ? GetWorkingLuminance(*full) : 0.f;
-		if (current && fullLuminance > 0.f) {
-			photometry.phase = GetWorkingLuminance(*current) / fullLuminance;
-			photometry.fullMean = *full;
-			photometry.currentMean = *current;
+		PhysicalSky::MoonPhotometry next{ .texturePath = std::string(boundPath), .linearLighting = linearLighting };
+		if (bound) {
+			// Measured on a worker thread: keep the previous phase until both textures are done
+			const auto full = MoonTexture::GetMeanColor(moon->stateTextures[RE::Moon::Phases::Phase::kFull].c_str(), linearLighting);
+			const auto current = MoonTexture::GetMeanColor(boundPath, linearLighting);
+			if (full.pending || current.pending)
+				return;
+			const float fullLuminance = full.mean ? GetWorkingLuminance(*full.mean) : 0.f;
+			if (current.mean && fullLuminance > 0.f) {
+				next.phase = GetWorkingLuminance(*current.mean) / fullLuminance;
+				next.fullMean = *full.mean;
+				next.currentMean = *current.mean;
+			}
 		}
+		photometry = std::move(next);
 	}
 
 	/** @brief Solid angle of a square sky billboard whose half-width subtends the given angle. */
@@ -2171,18 +2178,30 @@ bool PhysicalSky::SetLocalCloudState(const LocalNdfState& state)
 
 void PhysicalSky::Reset()
 {
+	Util::StepTimer stepTimer("PhysicalSky::Reset");
 	UpdateShaders();
+	stepTimer.Mark("shaders");
 	const auto worldspaceID = GetCurrentWorldspaceEditorID();
 	if (cloudAmbientWorldspace != worldspaceID) {
 		cloudAmbientValid = false;
 		cloudAmbientWorldspace = worldspaceID;
 	}
 	UpdateCloudWind();
+	stepTimer.Mark("wind");
 	UpdateCloudStorm(worldspaceID);
-	const bool volumetricCloudsActive = IsActive() && VolumetricCloudsEnabled() && EnsureVolumetricScreenResources();
+	stepTimer.Mark("storms");
+	const bool volumetricCloudsWanted = IsActive() && VolumetricCloudsEnabled();
+	if (volumetricCloudsWanted)
+		volumetricIdleFrames = 0;
+	else if (texVolTr && ++volumetricIdleFrames > kVolumetricIdleReleaseFrames)
+		ReleaseVolumetricScreenResources();
+	const bool volumetricCloudsActive = volumetricCloudsWanted && EnsureVolumetricScreenResources();
+	stepTimer.Mark("screen resources");
 	voxelCloudManager.Update(settings.voxelClouds, worldspaceID, volumetricCloudsActive);
+	stepTimer.Mark("voxel clouds");
 	if (volumetricCloudsActive)
 		localNdfManager.Update(settings.cloudMap, ndfTexManager, worldspaceID);
+	stepTimer.Mark("local clouds");
 	const float2 lowAltitudeRange = settings.cloudLayer.low.GetNdfAltitudeRangeKm();
 	const auto localAltitude = localNdfManager.GetAltitude();
 	float lowCloudBaseKm = localAltitude.y > 0.f ? std::min(lowAltitudeRange.x, localAltitude.x * 0.001f) : lowAltitudeRange.x;
@@ -2337,7 +2356,9 @@ void PhysicalSky::Reset()
 		.lightSkyStatics = settings.lightSkyStatics ? 1u : 0u,
 		.skyStaticsBrightness = settings.skyStaticsBrightness,
 	};
+	stepTimer.Mark("sky state");
 	lightning.Update(*this, worldspaceID, allGood && !inInterior && !globals::state->isMapMenuOpen && VolumetricCloudsEnabled() && csLightningQuery && csLightningComposite && csLightningCubeComposite);
+	stepTimer.Mark("lightning");
 	auto lightningColor = sRGBToWorkingGamut({ cbData.lightningColorIntensity.x, cbData.lightningColorIntensity.y, cbData.lightningColorIntensity.z });
 	// Same working-gamut Y and photometric scale as the solar illuminance control.
 	const float lightningY = wideGamut ? lightningColor.x * 0.2722287168f + lightningColor.y * 0.6740817658f + lightningColor.z * 0.0536895174f :
